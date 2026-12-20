@@ -264,6 +264,8 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	l.pkg.Reserve("math")
 	l.pkg.Reserve("strings")
 	l.scope = l.pkg
+	// The structs' names come first: see registerShapes.
+	l.registerShapes()
 
 	stmts := l.file.Statements.Nodes
 	// Every top-level name goes into the package scope, also those of
@@ -311,6 +313,7 @@ func (l *lowerer) lowerFile() *emit.Unit {
 		imports.Lparen = 1 // print as a parenthesized list
 	}
 	file.Decls = append(file.Decls, imports)
+	file.Decls = append(file.Decls, l.shapeDecls()...)
 	file.Decls = append(file.Decls, vars...)
 	file.Decls = append(file.Decls, funcs...)
 	file.Decls = append(file.Decls, mainDecl)

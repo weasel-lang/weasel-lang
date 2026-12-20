@@ -10,15 +10,16 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/emit"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/names"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
 )
 
 // TestGoTypesCheck declares a package-level variable of every supported Go
 // type of mapCases, and applies every conversion to a variable of its from
-// type, then runs emit's self-check (go/types against the real runtime
+// type, and the struct of every data shape, then runs emit's self-check (go/types against the real runtime
 // package): GoType and Apply must produce Go that type-checks.
 func TestGoTypesCheck(t *testing.T) {
-	var src string
+	src := "interface Point { x: number; y: number }\n"
 	for i, tc := range mapCases {
 		if tc.want != "" {
 			src += fmt.Sprintf("declare const v%d: %s;\n", i, tc.ts)
@@ -79,6 +80,10 @@ func TestGoTypesCheck(t *testing.T) {
 		convert(opt, typemap.Undefined, ast.NewIdent(optVar))
 	}
 
+	m.NameShapes(names.NewScope(nil).Fresh)
+	for _, s := range m.Shapes() {
+		decls = append(decls, s.GoDecl())
+	}
 	main := &ast.FuncDecl{Name: ast.NewIdent("main"), Type: &ast.FuncType{}, Body: &ast.BlockStmt{}}
 	imp := &ast.GenDecl{Tok: token.IMPORT, Specs: []ast.Spec{&ast.ImportSpec{Path: &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(emit.RTImportPath)}}}}
 	file := &ast.File{Name: ast.NewIdent("main"), Decls: append(append([]ast.Decl{imp}, decls...), main)}

@@ -3,6 +3,7 @@
 {
     // @expect WSL1001 @line 5
     "compilerOptions": {
+        "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true
     }
 }

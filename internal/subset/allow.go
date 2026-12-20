@@ -179,5 +179,16 @@ func init() {
 		ast.KindTypeOperator:      {conformance: "arrays.ts", check: (*validator).typeOperator},            // readonly T[]
 		ast.KindTypeReference:     {conformance: "arrays.ts errors.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError
 		ast.KindFunctionType:      {conformance: "closures.ts types.ts parameters.ts", check: (*validator).functionType},
+
+		// Data shapes: interfaces and type aliases with only properties,
+		// object type literals, and object literals (see objects.go).
+		ast.KindInterfaceDeclaration:        {conformance: "objects.ts object_optional.ts", check: (*validator).interfaceDeclaration},
+		ast.KindTypeAliasDeclaration:        {conformance: "objects.ts object_nested.ts", check: (*validator).typeAliasDeclaration},
+		ast.KindTypeLiteral:                 {conformance: "objects.ts object_nested.ts object_functions.ts", check: (*validator).typeLiteral},
+		ast.KindPropertySignature:           {conformance: "objects.ts object_optional.ts object_nested.ts", check: (*validator).propertySignature},
+		ast.KindReadonlyKeyword:             {conformance: "objects.ts", check: (*validator).readonlyModifier}, // on property signatures
+		ast.KindObjectLiteralExpression:     {conformance: "objects.ts object_order.ts object_optional.ts object_nested.ts object_functions.ts", check: (*validator).objectLiteral},
+		ast.KindPropertyAssignment:          {conformance: "objects.ts object_order.ts", check: (*validator).propertyAssignment},
+		ast.KindShorthandPropertyAssignment: {conformance: "objects.ts object_order.ts", check: (*validator).shorthandPropertyAssignment},
 	}
 }

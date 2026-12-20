@@ -191,6 +191,10 @@ func (p *Program) checkRequiredOptions() []diag.Diagnostic {
 		ds = append(ds, p.optionDiagnostic("noUncheckedIndexedAccess",
 			"Compiler option 'noUncheckedIndexedAccess' must be set to true: weasel-ts relies on index reads having type 'T | undefined'."))
 	}
+	if !opts.ExactOptionalPropertyTypes.IsTrue() {
+		ds = append(ds, p.optionDiagnostic("exactOptionalPropertyTypes",
+			"Compiler option 'exactOptionalPropertyTypes' must be set to true: weasel-ts relies on an optional property 'p?: T' being either missing or a 'T'."))
+	}
 	for _, o := range strictFamily {
 		if o.value(opts).IsFalse() {
 			ds = append(ds, p.optionDiagnostic(o.name,

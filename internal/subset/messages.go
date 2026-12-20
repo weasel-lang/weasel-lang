@@ -15,8 +15,6 @@ import (
 var unsupportedMessages = map[ast.Kind]string{
 	// Declarations and modules.
 	ast.KindClassDeclaration:        "Class declarations are",
-	ast.KindInterfaceDeclaration:    "Interface declarations are",
-	ast.KindTypeAliasDeclaration:    "Type alias declarations are",
 	ast.KindEnumDeclaration:         "Enum declarations are",
 	ast.KindModuleDeclaration:       "Namespace and module declarations are",
 	ast.KindImportDeclaration:       "Imports are",
@@ -31,7 +29,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindAsyncKeyword:     "Async functions are",
 	ast.KindConstKeyword:     "Const enums are",
 	ast.KindAbstractKeyword:  "'abstract' is",
-	ast.KindReadonlyKeyword:  "'readonly' modifiers are",
 	ast.KindPublicKeyword:    "Accessibility modifiers are",
 	ast.KindPrivateKeyword:   "Accessibility modifiers are",
 	ast.KindProtectedKeyword: "Accessibility modifiers are",
@@ -46,7 +43,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	// Expressions.
 	ast.KindThisKeyword:                 "'this' is",
 	ast.KindSuperKeyword:                "'super' is",
-	ast.KindObjectLiteralExpression:     "Object literals are",
 	ast.KindFunctionExpression:          "Function expressions are",
 	ast.KindClassExpression:             "Class expressions are",
 	ast.KindTaggedTemplateExpression:    "Tagged templates are",
@@ -64,6 +60,11 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindObjectBindingPattern:        "Destructuring patterns are",
 	ast.KindArrayBindingPattern:         "Destructuring patterns are",
 	ast.KindPrivateIdentifier:           "Private names are",
+	ast.KindSpreadAssignment:            "Object spread ('...o' in an object literal) is",
+	ast.KindComputedPropertyName:        "Computed property names are",
+	ast.KindMethodDeclaration:           "Methods are",
+	ast.KindGetAccessor:                 "Getters are",
+	ast.KindSetAccessor:                 "Setters are",
 
 	// Operators that are not on the allow-list.
 	ast.KindAmpersandAmpersandEqualsToken: "The logical assignment '&&=' is",
@@ -76,7 +77,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindSymbolKeyword:       "The type 'symbol' is",
 	ast.KindBigIntKeyword:       "The type 'bigint' is",
 	ast.KindTupleType:           "Tuple types are",
-	ast.KindTypeLiteral:         "Object types are",
 	ast.KindIntersectionType:    "Intersection types are",
 	ast.KindConditionalType:     "Conditional types are",
 	ast.KindMappedType:          "Mapped types are",
@@ -89,6 +89,10 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindThisType:            "The type 'this' is",
 	ast.KindInferType:           "'infer' types are",
 	ast.KindTypeParameter:       "Type parameters are",
+	ast.KindMethodSignature:     "Method signatures (interfaces with methods) are",
+	ast.KindIndexSignature:      "Index signatures are",
+	ast.KindCallSignature:       "Call signatures in object types are",
+	ast.KindConstructSignature:  "Construct signatures are",
 }
 
 // unsupportedMessage returns the "not supported yet" message for a node

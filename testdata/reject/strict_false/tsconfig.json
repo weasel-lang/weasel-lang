@@ -1,7 +1,11 @@
-// WSL1001 points at the value of an option that is set but not true.
+// WSL1001 points at the value of an option that is set but not true. An
+// option that is not set at all is reported at the "compilerOptions" key:
+// exactOptionalPropertyTypes, which tsc does not accept without
+// strictNullChecks (TS5052), so this project leaves it out.
 {
+    // @expect WSL1001 @line 7
     "compilerOptions": {
-        // @expect WSL1001 @line 5
+        // @expect WSL1001 @line 9
         "strict": false,
         "noUncheckedIndexedAccess": true
     }

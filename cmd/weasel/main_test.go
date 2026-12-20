@@ -21,6 +21,7 @@ import (
 const tsconfig = `{
     "compilerOptions": {
         "strict": true,
+        "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true
     }
 }

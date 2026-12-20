@@ -18,6 +18,7 @@ import (
 const StandardTSConfig = `{
     "compilerOptions": {
         "strict": true,
+        "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true,
         "target": "esnext",
         "module": "esnext"

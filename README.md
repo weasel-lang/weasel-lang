@@ -23,7 +23,11 @@ results Go reproduces exactly), and exceptions from
 [`WSL-I-0003`](.vloom/WSL-I-0003.md) (`throw` and `new` of `Error`,
 `TypeError` and `RangeError`, and `try`/`catch`/`finally` with `instanceof`,
 including `return`, `break` and `continue` out of `try` and `catch` blocks,
-but not out of `finally` blocks), to
+but not out of `finally` blocks), and the first constructs of
+[`WSL-I-0005`](.vloom/WSL-I-0005.md) (data shapes: interfaces and type
+aliases with only properties, object type literals, object literals,
+property reads and writes, optional properties, and identity with `===`;
+printing objects is not supported yet), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
@@ -91,9 +95,9 @@ on a copy in a temporary directory, so nothing is written into the
 repository.
 
 A case is either a single file `name.ts`, compiled with the harness's standard
-`tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `target` and `module`
-`esnext`), or a directory `name/` with its own `tsconfig.json` and source
-files. Either is given a `package.json` with `"type": "module"` unless it has
+`tsconfig.json` (`strict`, `noUncheckedIndexedAccess`,
+`exactOptionalPropertyTypes`, `target` and `module` `esnext`), or a directory
+`name/` with its own `tsconfig.json` and source files. Either is given a `package.json` with `"type": "module"` unless it has
 one, so Node.js runs the emitted JavaScript as an ES module. The subtest is
 named after the file or directory, without `.ts`. Names starting with `.` or
 `_` are ignored.
@@ -162,8 +166,8 @@ weasel run   [-p project] [-gen-dir dir] [-- args...] # build and run
 ```
 
 The project is a `tsconfig.json` or a directory that contains one (default:
-the current directory). It must set `strict` and `noUncheckedIndexedAccess`,
-and have a single source file.
+the current directory). It must set `strict`, `noUncheckedIndexedAccess` and
+`exactOptionalPropertyTypes`, and have a single source file.
 
 - `build` writes a self-contained Go module (`go.mod`, `main.go` and the
   runtime package in `rt/`) to the generation directory, by default

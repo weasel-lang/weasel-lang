@@ -24,12 +24,12 @@ import (
 // JavaScript's left-to-right order is kept (see lowerer.operands), and the
 // && and || around it still short-circuit.
 
-// target is the place an assignment stores to: a variable, or an element of
-// an array.
+// target is the place an assignment stores to: a variable, an element of
+// an array, or a property of a data shape.
 type target struct {
 	node *tsast.Node
 	// rep is the representation of the stored value: the variable's
-	// declared type, or the array's element type.
+	// declared type, the array's element type, or the property's field.
 	rep typemap.Rep
 	// For a variable:
 	sym  tsc.Symbol
@@ -40,16 +40,30 @@ type target struct {
 	// For an element: the array and the index, as expressions that may be
 	// evaluated more than once (variables or constants).
 	array, index ast.Expr
+	// For a property: the object, as an expression that may be evaluated
+	// more than once, and the field's Go name.
+	object ast.Expr
+	objRep typemap.Rep
+	field  string
 }
 
-func (t *target) isElement() bool { return t.array != nil }
+func (t *target) isElement() bool  { return t.array != nil }
+func (t *target) isProperty() bool { return t.object != nil }
+
+// lhs returns the Go expression of a variable or property target.
+func (t *target) lhs() ast.Expr {
+	if t.isProperty() {
+		return &ast.SelectorExpr{X: operand(t.object, precPrimary), Sel: ident(t.field)}
+	}
+	return ident(t.name)
+}
 
 // store returns the statement that stores x, of representation t.rep.
 func (t *target) store(x ast.Expr) ast.Stmt {
 	if t.isElement() {
 		return &ast.ExprStmt{X: methodCall(t.array, "Set", t.index, x)}
 	}
-	return assignStmt(ident(t.name), token.ASSIGN, x)
+	return assignStmt(t.lhs(), token.ASSIGN, x)
 }
 
 // variableTarget returns the target for an identifier.
@@ -94,6 +108,48 @@ func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) 
 	return t, pre, true
 }
 
+// propertyTarget evaluates the object of the property access n (o.p), a
+// data shape, whose property is assigned (and read) after rhs is evaluated,
+// into an expression that can be used more than once: the object's variable,
+// or a chain of property reads (a.b in a.b.c), stays as it is, unless rhs
+// may assign the variable or (for a chain) a property; anything else goes
+// into a temporary. It returns the statement that sets the temporary.
+func (l *lowerer) propertyTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) {
+	writes := map[tsc.Symbol]bool{}
+	if rhs != nil {
+		writes = l.a.mayWrite(rhs)
+	}
+	recvNode := n.Expression()
+	recv := l.expr(recvNode)
+	f, ok := l.field(n, recv.rep)
+	if !ok {
+		return nil, nil, false
+	}
+	t := &target{node: n, rep: f.Rep, field: f.GoName, object: recv.x, objRep: recv.rep}
+	var pre []ast.Stmt
+	if !(recv.pure && isSelectorChain(recv.x) && !intersects(l.a.readsUnordered(recvNode), writes)) {
+		tmp := l.scope.Fresh("o")
+		pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, recv.x), recvNode))
+		t.object = ident(tmp)
+	}
+	return t, pre, true
+}
+
+// isSelectorChain reports whether x is a variable or a chain of field
+// selectors on one (a, a.b, a.b.c).
+func isSelectorChain(x ast.Expr) bool {
+	for {
+		switch e := x.(type) {
+		case *ast.Ident:
+			return true
+		case *ast.SelectorExpr:
+			x = e.X
+		default:
+			return false
+		}
+	}
+}
+
 func isIdent(x ast.Expr) bool {
 	_, ok := x.(*ast.Ident)
 	return ok
@@ -112,8 +168,11 @@ func (l *lowerer) numberIndexOperands(arr, index *tsast.Node) []value {
 // load reads the current value of t, as narrowed by the checker at the
 // target (Rule 0): a compound assignment or ++ reads before it writes.
 func (l *lowerer) load(t *target) value {
-	if t.isElement() {
+	switch {
+	case t.isElement():
 		return l.narrowElement(t.node, methodCall(t.array, "Get", t.index), t.rep)
+	case t.isProperty():
+		return l.fieldRead(t.node, value{x: t.object, rep: t.objRep, pure: true})
 	}
 	return l.reference(t.node)
 }
@@ -243,9 +302,80 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 			out = []ast.Stmt{at(l, &ast.BlockStmt{List: out}, n)}
 		}
 		return out, value{x: l.typed(v, t.rep, n), rep: t.rep}
+
+	case tsast.KindPropertyAccessExpression:
+		return l.assignProperty(n, op, lhs, rhs, asValue)
 	}
 	l.internal(lhs, "assigning to %s", describeKind(lhs))
 	return nil, bad(typemap.Float64)
+}
+
+// assignProperty lowers the assignment or compound assignment n of the
+// property lhs (o.p) of a data shape. JavaScript evaluates o, then the
+// right-hand side, then (for a compound assignment) reads o.p, computes and
+// stores. As a statement, o.p = v is o.P = v, with o pinned if v may
+// assign it (see operands); o.p op= v reads the field before v is evaluated
+// (pinned if v may write any property: Go orders memory reads only against
+// calls), unless o.P op= v is the same (a number or string field, and v
+// writes no property).
+func (l *lowerer) assignProperty(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, asValue bool) ([]ast.Stmt, value) {
+	if op == tsast.KindEqualsToken && !asValue {
+		var f typemap.Field
+		vals := l.operands([]*tsast.Node{lhs.Expression(), rhs}, func(i int, x *tsast.Node) value {
+			if i == 0 {
+				v := l.expr(x)
+				var ok bool
+				if f, ok = l.field(lhs, v.rep); !ok {
+					return bad(v.rep)
+				}
+				return v
+			}
+			return l.convert(l.expr(x), f.Rep, x)
+		})
+		s := assignStmt(&ast.SelectorExpr{X: operand(vals[0].x, precPrimary), Sel: ident(f.GoName)}, token.ASSIGN, l.typed(vals[1], f.Rep, rhs))
+		return []ast.Stmt{at(l, s, n)}, value{}
+	}
+	t, pre, ok := l.propertyTarget(lhs, rhs)
+	if !ok {
+		return nil, bad(typemap.Float64)
+	}
+	heapWritten := l.a.mayWrite(rhs)[heap]
+	var v value
+	switch {
+	case op == tsast.KindEqualsToken:
+		v = l.convert(l.expr(rhs), t.rep, rhs)
+	case !heapWritten && t.rep.Kind() == typemap.KindFloat64 && op != tsast.KindAsteriskEqualsToken && goOp[op] != 0:
+		// o.P += y, o.P -= y, o.P /= y.
+		y := l.convert(l.expr(rhs), typemap.Float64, rhs)
+		s := assignStmt(t.lhs(), goOp[op]+token.ADD_ASSIGN-token.ADD, y.x)
+		return l.propertyResult(n, t, append(pre, at(l, s, n)), asValue)
+	case !heapWritten && t.rep.Kind() == typemap.KindString && op == tsast.KindPlusEqualsToken:
+		y := l.concatValues(nil, l.concatParts(rhs, nil))
+		s := assignStmt(t.lhs(), token.ADD_ASSIGN, y.x)
+		return l.propertyResult(n, t, append(pre, at(l, s, n)), asValue)
+	default:
+		cur := l.load(t)
+		if heapWritten {
+			cur = pin(cur)
+		}
+		v = l.convert(l.combine(op, cur, rhs), t.rep, n)
+	}
+	if asValue && !v.pure {
+		tmp := l.scope.Fresh("v")
+		pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, t.rep, n)), n))
+		v = value{x: ident(tmp), rep: t.rep, pure: true}
+	}
+	return l.propertyResult(n, t, append(pre, at(l, t.store(l.typed(v, t.rep, n)), n)), asValue)
+}
+
+// propertyResult returns the statements of an assignment to the property
+// target t, in a block of their own if they declare a temporary and the
+// assignment is a statement, and the assignment's value: the field.
+func (l *lowerer) propertyResult(n *tsast.Node, t *target, stmts []ast.Stmt, asValue bool) ([]ast.Stmt, value) {
+	if len(stmts) > 1 && !asValue {
+		stmts = []ast.Stmt{at(l, &ast.BlockStmt{List: stmts}, n)}
+	}
+	return stmts, value{x: t.lhs(), rep: t.rep}
 }
 
 // combine returns cur op rhs for a compound assignment operator op: string
@@ -303,6 +433,8 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 		t, ok = l.variableTarget(operand)
 	case tsast.KindElementAccessExpression:
 		t, stmts, ok = l.elementTarget(operand, nil)
+	case tsast.KindPropertyAccessExpression:
+		t, stmts, ok = l.propertyTarget(operand, nil)
 	default:
 		l.internal(operand, "incrementing %s", describeKind(operand))
 	}
@@ -311,14 +443,17 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	}
 
 	if !t.isElement() && t.rep.Kind() == typemap.KindFloat64 && t.tdz == "" {
-		x := ident(t.name)
-		result := value{x: ident(t.name), rep: typemap.Float64}
+		result := value{x: t.lhs(), rep: typemap.Float64}
 		if asValue && postfix {
 			old := l.scope.Fresh("old")
-			stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, ident(t.name)), n))
+			stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, t.lhs()), n))
 			result = value{x: ident(old), rep: typemap.Float64}
 		}
-		return append(stmts, at(l, &ast.IncDecStmt{X: x, Tok: tok}, n)), result
+		stmts = append(stmts, at(l, &ast.IncDecStmt{X: t.lhs(), Tok: tok}, n))
+		if !asValue && len(stmts) > 1 {
+			stmts = []ast.Stmt{at(l, &ast.BlockStmt{List: stmts}, n)}
+		}
+		return stmts, result
 	}
 
 	// Any other target: load, add or subtract one, store.

@@ -4,14 +4,17 @@
 // Load reads a tsconfig.json, builds the program with the bundled lib files,
 // and reports tsc's own config, syntactic, options, global and semantic
 // diagnostics exactly as stock tsc prints them (see the golden tests). It also
-// enforces the subset's project rules: strict and noUncheckedIndexedAccess must
-// be true (WSL1001), and the program must have a single source file (WSL1002).
+// enforces the subset's project rules: strict, noUncheckedIndexedAccess and
+// exactOptionalPropertyTypes must be true (WSL1001), and the program must have
+// a single source file (WSL1002).
 //
 // Program.Checker answers checker queries: the type, symbol and signature at
 // a node, return types, contextual types, arrays and their element types, type
 // arguments, union members, call and construct signatures, properties and
-// index signatures, a TypeKind classification, and type- and
-// signature-to-string. Types, symbols and signatures are the wrapper types
+// index signatures, the declared type of an interface or type alias, a
+// property's type without exactOptionalPropertyTypes' "missing" undefined,
+// the variable a shorthand property reads, a TypeKind classification, and
+// type- and signature-to-string. Types, symbols and signatures are the wrapper types
 // Type, Symbol and Signature, so no other package depends on tsc's checker.
 //
 // PositionOf gives the Position (file, line, UTF-16 column) at which to report

@@ -54,6 +54,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.elementRead(n)
 	case tsast.KindArrayLiteralExpression:
 		return l.arrayLiteral(n)
+	case tsast.KindObjectLiteralExpression:
+		return l.objectLiteral(n)
 	case tsast.KindArrowFunction:
 		return l.arrowFunction(n)
 	case tsast.KindConditionalExpression:
@@ -122,7 +124,13 @@ func fitsAs(own, want typemap.Rep) bool {
 // or an absent rt.Nullish). A reference that may run before
 // the variable's declaration in a switch is checked (see switchStmt).
 func (l *lowerer) reference(id *tsast.Node) value {
-	s := l.c.SymbolAtLocation(id)
+	return l.referenceTo(l.c.SymbolAtLocation(id), id)
+}
+
+// referenceTo lowers the reference id to the symbol s, as reference does:
+// for the name of a shorthand property assignment ({ x }), s is the
+// variable it reads, not the property it declares.
+func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 	if _, ok := l.a.decls[s]; !ok {
 		if id.Text() == "undefined" {
 			return value{rep: typemap.Undefined, pure: true}
@@ -166,6 +174,10 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	if !ok {
 		if v.rep.Kind() == typemap.KindFunc && to.Kind() == typemap.KindFunc {
 			return l.adapt(v, to, node)
+		}
+		if involvesShape(to) {
+			l.rule5(node, v.rep, to)
+			return bad(to)
 		}
 		l.internal(node, "no conversion from %s to %s", v.rep, to)
 		return bad(to)
@@ -767,6 +779,10 @@ func (l *lowerer) call(n *tsast.Node) value {
 		if l.baseKind(recv) == tsc.KindString {
 			return l.stringMethod(n, recv, member, args)
 		}
+		if l.isShapeAccess(callee) {
+			// A property of a function type: a function value.
+			return l.callFunc(n, callee, args)
+		}
 		return l.arrayMethod(n, recv, member, args)
 	}
 	return l.callFunc(n, callee, args)
@@ -807,15 +823,19 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 	return !declared
 }
 
-// property lowers the property access of the subset: the length of an
-// array, the constants of Math and Number (see libraryConstant), and the
-// message and name of an error (see errorMember).
+// property lowers the property access of the subset: a property of a data
+// shape (see fieldRead), the length of an array, the constants of Math and
+// Number (see libraryConstant), and the message and name of an error (see
+// errorMember).
 func (l *lowerer) property(n *tsast.Node) value {
 	if v, ok := l.libraryConstant(n); ok {
 		return v
 	}
 	if v, ok := l.errorMember(n); ok {
 		return v
+	}
+	if l.isShapeAccess(n) {
+		return l.fieldRead(n, l.expr(n.Expression()))
 	}
 	if name := n.Name().Text(); name != "length" {
 		l.internal(n, "unexpected property '%s'", name)

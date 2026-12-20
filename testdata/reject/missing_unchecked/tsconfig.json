@@ -2,6 +2,7 @@
 {
     // @expect WSL1001 @line 4
     "compilerOptions": {
-        "strict": true
+        "strict": true,
+        "exactOptionalPropertyTypes": true
     }
 }

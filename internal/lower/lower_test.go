@@ -22,6 +22,7 @@ import (
 const tsconfig = `{
     "compilerOptions": {
         "strict": true,
+        "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true,
         "target": "esnext",
         "module": "esnext"
@@ -1259,4 +1260,55 @@ console.log(first([0, 5, 6], 5), first([-1], 5), every([1, 2]), once());
 	)
 	lacks(t, src, "switch", "panic(")
 	wantOutput(t, source, "simple\nevery 1\nevery 2\n2 -3 2 1\n")
+}
+
+// TestObjects checks the lowering of data shapes (WSL-T-0031): one struct
+// per structure, named after the first declaration that names it, declared
+// once; a literal written out of the struct's field order keeps its own
+// order (Go evaluates keyed elements as written); a contextual type with an
+// optional property left out; property reads with Rule 0; compound
+// assignments and ++ on fields; a field read pinned before a call that may
+// write it; and a shape struct named like a local variable does not clash.
+func TestObjects(t *testing.T) {
+	source := `const anon = { y: 0, x: 0 };
+interface Point { x: number; y: number }
+type P = { x: number; y: number };
+interface Tagged { label: string; at: { x: number; y: number }; note?: string }
+function seq(s: string): number {
+    console.log(s);
+    return 1;
+}
+function f(): number {
+    const Point = 1;
+    const p: P = { y: seq("y"), x: seq("x") };
+    return p.x + Point;
+}
+const t: Tagged = { at: anon, label: "a" };
+t.at.x += 2;
+t.at.y++;
+let n = 0;
+function bump(): number {
+    t.at.x = 10;
+    return 1;
+}
+n = t.at.x + bump();
+if (t.note === undefined) {
+    t.note = "set";
+}
+console.log(f(), t.at === anon, anon.x, anon.y, n, t.note);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"type Point struct {\n\tx float64\n\ty float64\n}",
+		"type Tagged struct {\n\tlabel string\n\tat    *Point\n\tnote  rt.Opt[string]\n}",
+		"anon := &Point{y: 0.0, x: 0.0}",
+		"p := &Point{y: seq(\"y\"), x: seq(\"x\")}",
+		"t = &Tagged{at: anon, label: \"a\"}",
+		"t.at.x += 2",
+		"t.at.y++",
+		"n = rt.Num(t.at.x) + bump()",
+		"if !t.note.IsSome() {\n\t\t\tt.note = rt.Some[string](\"set\")",
+	)
+	lacks(t, src, "type P ", "Obj_", "type Point_2")
+	wantOutput(t, source, "y\nx\n2 true 10 1 3 set\n")
 }

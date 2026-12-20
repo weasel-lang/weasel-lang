@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/names"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
 )
@@ -20,6 +21,7 @@ import (
 const tsconfig = `{
     "compilerOptions": {
         "strict": true,
+        "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true
     }
 }
@@ -173,8 +175,22 @@ var mapCases = []struct {
 	{ts: "object", err: "Type 'object' is not supported yet."},
 	{ts: "void", err: "Type 'void' is not supported yet: 'void' is supported only as the return type of a function."},
 	{ts: "undefined", err: "Type 'undefined' is not supported yet: 'undefined' is supported only in a union 'T | undefined'."},
-	{ts: "{ a: number }", err: "Type '{ a: number; }' is not supported yet."},
-	{ts: "Point", err: "Type 'Point' is not supported yet."},
+	// data shapes: one struct per structure (named only by DeclareShape)
+	{ts: "{ a: number }", want: "*Obj_a"},
+	{ts: "Point", want: "*Obj_x_y"},
+	{ts: "{ y: number; x: number }", want: "*Obj_x_y"},
+	{ts: "{ readonly x: number; y: number }", want: "*Obj_x_y"},
+	{ts: "{ a?: number }", want: "*Obj_a"},
+	{ts: "Point | undefined", want: "*Obj_x_y", desc: "*Obj_x_y(undefined)"},
+	{ts: "Point[] | null", want: "*rt.Array[*Obj_x_y]", desc: "*rt.Array[*Obj_x_y](null)"},
+	{ts: "{ p: Point; q?: Point }", want: "*Obj_p_q"},
+	{ts: "{ a: number; b: number; c: number; d: number; e: number }", want: "*Obj_a_b_c_d_etc"},
+	{ts: "{}", err: "Type '{}' is not supported yet: an object type without properties is not supported: '{}' also admits numbers, strings and booleans."},
+	{ts: "{ a?: number | undefined }", err: "Type '{ a?: number | undefined; }' is not supported yet: the optional property 'a?: number | undefined' is not supported yet: an optional property may not have undefined in its type, as it could then be both missing and present holding undefined; write 'a?: number'."},
+	{ts: "{ m(): void }", err: "Type '{ m(): void; }' is not supported yet: methods ('m') are not supported yet: a data shape has only properties."},
+	{ts: "{ get a(): number }", err: "Type '{ readonly a: number; }' is not supported yet: the member 'a' is not supported yet: a data shape has only properties."},
+	{ts: "{ [k: string]: number }", err: "Type '{ [k: string]: number; }' is not supported yet."},
+	{ts: "{ a: Map<string, number> }", err: "Type '{ a: Map<string, number>; }' is not supported yet because of 'Map<string, number>'."},
 	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
 	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
 	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, and unions of error types, are not supported yet."},
@@ -203,7 +219,7 @@ var mapCases = []struct {
 	{ts: "{ (x: number): void; (x: string): void }", err: "Type '{ (x: number): void; (x: string): void; }' is not supported yet: overloaded function types are not supported yet."},
 	{ts: "{ (): void; p: number }", err: "Type '{ (): void; p: number; }' is not supported yet."},
 	{ts: "new () => object", err: "Type 'new () => object' is not supported yet."},
-	{ts: "(p: Point) => void", err: "Type '(p: Point) => void' is not supported yet because of 'Point'."},
+	{ts: "(p: Point) => Point", want: "func(*Obj_x_y) *Obj_x_y"},
 	{ts: "() => Map<string, number>[]", err: "Type '() => Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
 	{ts: "(x: void) => void", err: "Type '(x: void) => void' is not supported yet because of 'void': 'void' is supported only as the return type of a function."},
 }
@@ -214,8 +230,8 @@ var mapCases = []struct {
 func TestErrorTypeBySymbol(t *testing.T) {
 	p := load(t, "export {};\ntype Error = { message: string };\ndeclare const mine: Error;\ndeclare const lib: globalThis.Error;\n")
 	m := typemap.New(p.Checker())
-	if rep, err := m.Of(declaredType(t, p, "mine")); err == nil {
-		t.Errorf("the module's own type Error maps to %s, want an error", rep)
+	if rep, err := m.Of(declaredType(t, p, "mine")); err != nil || rep.Kind() != typemap.KindStruct {
+		t.Errorf("the module's own type Error maps to %s, %v; want a struct", rep, err)
 	}
 	if rep, err := m.Of(declaredType(t, p, "lib")); err != nil || rep.Kind() != typemap.KindError {
 		t.Errorf("globalThis.Error maps to %s, %v; want *rt.Error", rep, err)
@@ -449,7 +465,7 @@ const restType: (a: number, ...bs: string[][]) => number = (a, ...bs) => a;
 		{name: "optionalType", want: "func(float64, rt.Opt[string])", variable: true, describe: "func(float64, rt.Opt[string](undefined))"},
 		{name: "restType", want: "func(float64, *rt.Array[*rt.Array[string]]) float64", variable: true, describe: "func(float64, ...*rt.Array[*rt.Array[string]]) float64"},
 		{name: "generic", err: "Function signature '<T>(x: T) => T' is not supported yet: generic functions are not supported yet."},
-		{name: "obj", err: "Function signature '(p: { a: number; }) => number' is not supported yet because of '{ a: number; }'."},
+		{name: "obj", want: "func(*Obj_a) float64"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -828,5 +844,81 @@ func TestRep(t *testing.T) {
 	}
 	if typemap.KindOpt.String() != "opt" || typemap.Kind(42).String() != "Kind(?)" {
 		t.Error("Kind.String")
+	}
+}
+
+// TestOneStructPerStructure checks WSL-I-0005 decision A: an interface, a
+// type alias and an inline object type literal with the same properties,
+// optionality and representations are one Go type, named after the first
+// declaration that DeclareShape names it with, whatever the order of the
+// properties; a different optionality or representation is another struct.
+func TestOneStructPerStructure(t *testing.T) {
+	p := load(t, `
+declare const inline: { y: number; x: number };
+interface Point { x: number; y: number }
+type P = { readonly x: number; y: number };
+interface Later { x: number; y: number }
+declare const viaAlias: P;
+declare const opt: { x: number; y?: number };
+declare const str: { x: string; y: number };
+declare const nested: { a: { x: number; y: number }; b?: Point; c: Point[] | null };
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	// The inline literal is mapped before any declaration names it.
+	inline, err := m.Of(declaredType(t, p, "inline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Point", "P", "Later"} {
+		if err := m.DeclareShape(typeOf(name), name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.NameShapes(names.NewScope(nil).Fresh)
+	point, _ := m.Of(typeOf("Point"))
+	alias, _ := m.Of(declaredType(t, p, "viaAlias"))
+	later, _ := m.Of(typeOf("Later"))
+	for _, r := range []typemap.Rep{inline, alias, later} {
+		if !r.Equal(point) || r.Shape() != point.Shape() {
+			t.Errorf("%s is not the struct of Point, %s", r.Describe(), point.Describe())
+		}
+	}
+	if got := point.String(); got != "*Point" {
+		t.Errorf("the struct of Point is %s, want *Point", got)
+	}
+	// Fields in the order of the first type mapped: the inline literal's.
+	var fields []string
+	for _, f := range point.Shape().Fields() {
+		fields = append(fields, f.GoName+" "+f.Rep.Describe())
+	}
+	if got, want := strings.Join(fields, "; "), "y float64; x float64"; got != want {
+		t.Errorf("fields of Point: %s, want %s", got, want)
+	}
+
+	opt, _ := m.Of(declaredType(t, p, "opt"))
+	str, _ := m.Of(declaredType(t, p, "str"))
+	for _, r := range []typemap.Rep{opt, str} {
+		if r.Equal(point) {
+			t.Errorf("%s is the struct of Point", r)
+		}
+	}
+	if f, ok := opt.Shape().Field("y"); !ok || !f.Optional || f.Rep.Describe() != "rt.Opt[float64](undefined)" {
+		t.Errorf("the optional field y is %+v", f)
+	}
+	nested, _ := m.Of(declaredType(t, p, "nested"))
+	var got []string
+	for _, f := range nested.Shape().Fields() {
+		got = append(got, f.Name+" "+f.Rep.Describe())
+	}
+	want := "a *Point; b *Point(undefined); c *rt.Array[*Point](null)"
+	if strings.Join(got, "; ") != want {
+		t.Errorf("fields of nested: %s, want %s", strings.Join(got, "; "), want)
+	}
+	if !strings.HasPrefix(nested.String(), "*Obj_a_b_c") {
+		t.Errorf("the synthesized name is %s", nested)
 	}
 }

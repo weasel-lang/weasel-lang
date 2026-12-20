@@ -45,7 +45,7 @@ func TestEmitJSOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("tsconfig.json", `{"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true,
+	write("tsconfig.json", `{"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true,
 		"target": "es2022", "module": "esnext", "outDir": "out", "noEmit": true, "sourceMap": true}}`)
 	write("main.ts", "enum E { A = 1 }\nconsole.log(E.A as number);\n")
 	p, ds := tsc.Load(context.Background(), dir)

@@ -54,6 +54,12 @@ type Mapper struct {
 	c       *tsc.Checker
 	cache   map[tsc.Type]result
 	pending map[tsc.Type]bool // types being mapped, to detect recursive types
+	// shapes maps the key of each structure (see shapeKey) to its Shape;
+	// order lists them in the order they were mapped.
+	shapes map[string]*Shape
+	order  []*Shape
+	// namer names the shapes, once NameShapes has been called.
+	namer func(string) string
 }
 
 type result struct {
@@ -63,7 +69,7 @@ type result struct {
 
 // New returns a Mapper for the types of c.
 func New(c *tsc.Checker) *Mapper {
-	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}}
+	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}}
 }
 
 // Of returns the representation of a stored value of type t: a variable,
@@ -285,9 +291,9 @@ func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
 	return rep, true
 }
 
-// object maps arrays, function types and the error types of ErrorName;
-// every other object type (tuples, classes, interfaces, object literal
-// types, Map, …) is not supported yet.
+// object maps arrays, function types, the error types of ErrorName, and
+// data shapes (see shape); every other object type (tuples, classes,
+// behavioural interfaces, Map, …) is not supported yet.
 func (m *Mapper) object(t tsc.Type) result {
 	if IsErrorType(t) {
 		return result{rep: Error}
@@ -300,6 +306,9 @@ func (m *Mapper) object(t tsc.Type) result {
 		return result{rep: ArrayOf(elem.rep)}
 	}
 	calls := m.c.CallSignatures(t)
+	if len(calls) == 0 && len(m.c.ConstructSignatures(t)) == 0 && !m.c.HasIndexSignatures(t) && t.Symbol().IsObjectShape() {
+		return m.shape(t)
+	}
 	if len(calls) == 0 || len(m.c.ConstructSignatures(t)) > 0 || len(m.c.Properties(t)) > 0 || m.c.HasIndexSignatures(t) {
 		return m.unsupported(t, "")
 	}

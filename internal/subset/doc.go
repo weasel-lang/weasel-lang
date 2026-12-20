@@ -38,7 +38,8 @@
 // WSL-T-0025; and of WSL-I-0003, throw and new of Error, TypeError and
 // RangeError, WSL-T-0015, and try, catch, finally and instanceof,
 // WSL-T-0016, with return, break and continue out of try and catch
-// blocks, WSL-T-0017).
+// blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
+// property access, WSL-T-0031).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -75,6 +76,27 @@
 //     block is not supported (it would discard the pending exception or
 //     return value: ESLint's no-unsafe-finally), WSL2002 (leavesFinally);
 //     one whose target is inside the finally block stays allowed;
+//   - data shapes (objects.go, WSL-T-0031): interfaces and type aliases
+//     without type parameters, an interface without an extends clause and
+//     with property signatures only (method, index, call and construct
+//     signatures are not supported yet), object type literals, and object
+//     literals with plain (x: e) and shorthand ({ x }) properties, all with
+//     identifier names (string, numeric and computed names, spread,
+//     methods, getters and setters are not supported yet, WSL2002); readonly
+//     on property signatures. Whether a type is a data shape is the type
+//     mapping's decision: it must have at least one property ('{}' admits
+//     primitives), no recursion yet, and an optional property must not
+//     include undefined in its type (p?: T | undefined), WSL2001, which is
+//     reported at the property signature, or at the interface, alias or
+//     type literal. A shorthand property must read a variable, parameter or
+//     function of the program. A property of a data shape may be read and
+//     written (tsc rejects writes to readonly ones), and a property of a
+//     function type called. An object literal's type is checked unless a
+//     declaration or a contextual data shape decides it. Comparing objects
+//     of two different shapes is rejected (WSL2002): one object is only
+//     ever one shape. Assigning one shape to a shape with different
+//     properties (WSL-A-0003 rule 5) is reported by the lowering (WSL2002),
+//     which sees every place a value flows into a slot;
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the
@@ -131,9 +153,9 @@
 //     operand of '!' and the left operand of '&&' and '||' are tested with
 //     JavaScript's truthiness, which is supported for numbers, strings,
 //     booleans, their literal types, null and undefined, and these or an
-//     array or function that may be null or undefined. An array or function
-//     that cannot be either is always truthy, and testing it is rejected as
-//     a mistake.
+//     array, function, error or object that may be null or undefined. An
+//     array, function, error or object that cannot be either is always
+//     truthy, and testing it is rejected as a mistake.
 //     A '&&' or '||' whose value is only tested (a condition, the operand of
 //     '!') may join any testable operands; one used as a value must have a
 //     type with a Go representation (n && s, of type 'string | 0', has
@@ -195,8 +217,8 @@
 //   - A type that comes from something already reported is not reported
 //     again: a variable's inferred type when its initializer was rejected, a
 //     function's inferred result type when a parameter or its body was
-//     rejected, a reference to a type the program declares (the declaration
-//     is rejected), a member of a value whose type has no representation,
+//     rejected, a reference to a type the program declares that has no
+//     representation (the declaration is reported), a member of a value whose type has no representation,
 //     and operands of type any, or of type unknown (a catch binding, reported
 //     where it is used). The exception is any itself: the type of a
 //     variable or result that is inferred as any is reported (WSL2004) even

@@ -1,0 +1,10 @@
+// WSL1001: an optional property 'p?: T' must be either missing or a T, so
+// exactOptionalPropertyTypes must be on. Without it the diagnostic points at
+// the "compilerOptions" key.
+{
+    // @expect WSL1001 @line 6
+    "compilerOptions": {
+        "strict": true,
+        "noUncheckedIndexedAccess": true
+    }
+}

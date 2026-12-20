@@ -1,7 +1,7 @@
 // Package typemap maps TypeScript types to their Go representations, as
 // decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
-// and the error types (WSL-T-0015).
+// the error types (WSL-T-0015), and data shapes (WSL-T-0031).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -19,13 +19,14 @@
 //	literal unions of one primitive          that primitive (1 | 2 → float64)
 //	Error, TypeError, RangeError             *rt.Error (and unions of them)
 //	(a: A, b: B) => R                        func(A', B') R'
+//	interface / type / { x: A; y?: B }       *S, a struct per structure (see Data shapes)
 //	(a?: A, ...bs: B[]) => R                 func((A | undefined)', *rt.Array[B']) R'
 //	void, as a function's return type        no result
 //	never, as a function's return type       no result (the function never returns)
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
-// func and *rt.Error. The error types are those of the standard library
+// func, *rt.Error and the *S of a data shape. The error types are those of the standard library
 // (lib.es5.d.ts and the later lib files that extend them), recognised by
 // the declarations of their symbol (ErrorName, IsErrorType), not by name; the
 // other error types of the library (SyntaxError, …) are not supported yet. tsc flattens unions, so boolean | undefined arrives as
@@ -76,6 +77,34 @@
 // which the lowering declares itself, so Of does not map it; ValueOf does,
 // for a reference to the binding where it is not narrowed. Narrowed with
 // instanceof to an error type, the binding converts with AssertError.
+//
+// # Data shapes
+//
+// A data shape is an object type whose symbol is an interface, a type
+// literal or an object literal that the program declares (not the library),
+// with at least one property ('{}' also admits primitives), only properties
+// (no methods, accessors, call, construct or index signatures), and no
+// recursion yet. It maps to a Shape, the Go struct S used as *S (KindStruct),
+// one per structure (WSL-I-0005 decision A): two shapes with the same
+// property names, the same optionality and the same representations are
+// the same Shape, whatever their names, and Reps of it are Equal. The key
+// of a structure (shapeKey) lists the properties sorted by name, so the
+// order of the properties does not matter; the struct's fields are in the
+// order of the first type mapped to it. An optional property p?: T (whose
+// type the checker gives without the "missing" undefined that
+// exactOptionalPropertyTypes adds) is a field of T's representation with
+// undefined added (Rep.WithUndefined): rt.Opt[T'], rt.Nullish[T'] or a
+// reference that may be nil, where the absent value is the missing property.
+// p?: T | undefined, which could be missing or present holding undefined,
+// is not supported yet.
+//
+// A shape is named after its first named declaration: the lowering calls
+// Mapper.DeclareShape for every interface and type alias in source order
+// before it maps anything else; a shape no declaration names gets a name
+// from its properties (Obj_x_y). Mapper.NameShapes gives every shape its Go
+// name through a namer (the lowering's package scope), and Mapper.Shapes
+// lists them for their declarations (Shape.GoDecl); Shape.Used says which the
+// generated code refers to.
 //
 // # Rule 0
 //

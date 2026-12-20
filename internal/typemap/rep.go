@@ -64,6 +64,10 @@ const (
 	// only as the type of a catch binding, which the lowering declares
 	// itself.
 	KindUnknown
+	// KindStruct is *S, for a data shape: an interface, type alias or
+	// object type literal with only properties, and the type of an object
+	// literal (WSL-A-0003 rule 2). Shape says which struct. A reference.
+	KindStruct
 )
 
 var kindNames = [...]string{
@@ -82,6 +86,7 @@ var kindNames = [...]string{
 	KindNullOrUndefined: "null-or-undefined",
 	KindError:           "error",
 	KindUnknown:         "unknown",
+	KindStruct:          "struct",
 }
 
 func (k Kind) String() string {
@@ -104,6 +109,9 @@ type Rep struct {
 	// stands for: KindUndefined or KindNull, or for a reference that cannot
 	// be absent KindInvalid. It is not part of the Go type.
 	absent Kind
+	// shape is the struct of a KindStruct: one per structure, shared by
+	// every Rep of it (see Shape).
+	shape *Shape
 }
 
 // The representations without components.
@@ -232,11 +240,16 @@ func (r Rep) Result() Rep {
 }
 
 // IsReference reports whether r is a reference representation, whose absent
-// value (undefined) is Go's nil: Array, Func and Error. A T | undefined over
-// a reference representation is represented by the reference itself.
+// value (undefined) is Go's nil: Array, Func, Error and Struct. A
+// T | undefined over a reference representation is represented by the
+// reference itself.
 func (r Rep) IsReference() bool {
-	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError
+	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError || r.kind == KindStruct
 }
+
+// Shape returns the struct of a Struct representation, or nil for other
+// kinds.
+func (r Rep) Shape() *Shape { return r.shape }
 
 // IsValue reports whether r is a value representation, whose absent value
 // needs an rt.Opt: Float64, Bool, String, and Opt and Nullish themselves.
@@ -268,6 +281,8 @@ func (r Rep) Equal(o Rep) bool {
 		return r.absent == o.absent && r.elem.Equal(*o.elem)
 	case KindArray, KindNullish:
 		return r.elem.Equal(*o.elem)
+	case KindStruct:
+		return r.shape == o.shape
 	case KindFunc:
 		if len(r.params) != len(o.params) || r.rest != o.rest || !r.result.Equal(*o.result) {
 			return false
@@ -300,6 +315,8 @@ func (r Rep) GoType() ast.Expr {
 		return runtimeType("Opt", r.elem.GoType())
 	case KindNullish:
 		return runtimeType("Nullish", r.elem.GoType())
+	case KindStruct:
+		return &ast.StarExpr{X: r.shape.TypeName()}
 	case KindFunc:
 		ft := &ast.FuncType{Params: &ast.FieldList{}}
 		for _, p := range r.params {
@@ -333,6 +350,8 @@ func (r Rep) String() string {
 
 func (r Rep) write(b *strings.Builder) {
 	switch r.kind {
+	case KindStruct:
+		b.WriteString("*" + r.shape.GoName())
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:
@@ -381,6 +400,8 @@ func (r Rep) Describe() string {
 
 func (r Rep) describe(b *strings.Builder) {
 	switch r.kind {
+	case KindStruct:
+		b.WriteString("*" + r.shape.GoName())
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:

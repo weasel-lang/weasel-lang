@@ -349,3 +349,75 @@ func wrapSignatures(sigs []*checker.Signature) []Signature {
 	}
 	return out
 }
+
+// DeclaredTypeOfSymbol returns the type that a type symbol declares: the
+// interface type of an interface, or the aliased type of a type alias.
+func (c *Checker) DeclaredTypeOfSymbol(s Symbol) Type {
+	if s.IsZero() {
+		return Type{}
+	}
+	return Type{c.c.GetDeclaredTypeOfSymbol(s.s)}
+}
+
+// NonMissingTypeOfSymbol returns the declared type of a property, without
+// the "missing" undefined that exactOptionalPropertyTypes adds to the type of
+// an optional property: number for p?: number, but number | undefined for
+// p?: number | undefined. For any other symbol it is TypeOfSymbol.
+func (c *Checker) NonMissingTypeOfSymbol(s Symbol) Type {
+	if s.IsZero() {
+		return Type{}
+	}
+	return Type{c.c.GetNonMissingTypeOfSymbol(s.s)}
+}
+
+// ShorthandAssignmentValueSymbol returns the symbol of the variable that a
+// shorthand property assignment ({ x }) reads, or the zero Symbol if n is
+// not a shorthand property assignment. (SymbolAtLocation of its name gives
+// the property.)
+func (c *Checker) ShorthandAssignmentValueSymbol(n *ast.Node) Symbol {
+	if n == nil || n.Kind != ast.KindShorthandPropertyAssignment {
+		return Symbol{}
+	}
+	return Symbol{c.c.GetShorthandAssignmentValueSymbol(n)}
+}
+
+// IsTupleType reports whether t is a tuple type such as [number, string].
+func (c *Checker) IsTupleType(t Type) bool {
+	return !t.IsZero() && checker.IsTupleType(t.t)
+}
+
+// IsProperty reports whether s is a property (of an interface, a type
+// literal or an object literal), not a method or an accessor.
+func (s Symbol) IsProperty() bool {
+	return !s.IsZero() && s.s.Flags()&ast.SymbolFlagsProperty != 0 && s.s.Flags()&(ast.SymbolFlagsMethod|ast.SymbolFlagsAccessor) == 0
+}
+
+// IsMethod reports whether s is a method (m(): T in an interface, type
+// literal, object literal or class).
+func (s Symbol) IsMethod() bool {
+	return !s.IsZero() && s.s.Flags()&ast.SymbolFlagsMethod != 0
+}
+
+// IsOptional reports whether s is an optional property (p?: T).
+func (s Symbol) IsOptional() bool {
+	return !s.IsZero() && s.s.Flags()&ast.SymbolFlagsOptional != 0
+}
+
+// IsObjectShape reports whether s is the symbol of an interface, a type
+// literal ({ x: number }, also a mapped type) or an object literal: the
+// symbols of the object types that can be data shapes (WSL-A-0003).
+func (s Symbol) IsObjectShape() bool {
+	return !s.IsZero() && s.s.Flags()&(ast.SymbolFlagsInterface|ast.SymbolFlagsTypeLiteral|ast.SymbolFlagsObjectLiteral) != 0 &&
+		s.s.Flags()&ast.SymbolFlagsClass == 0
+}
+
+// IsInDeclarationFile reports whether any declaration of s is in a
+// declaration file (.d.ts), such as the standard library or @types/node.
+func (s Symbol) IsInDeclarationFile() bool {
+	for _, d := range s.Declarations() {
+		if f := ast.GetSourceFileOfNode(d); f != nil && f.IsDeclarationFile {
+			return true
+		}
+	}
+	return false
+}

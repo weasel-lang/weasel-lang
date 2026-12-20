@@ -176,7 +176,8 @@
 // truthiness, inline where the value is a variable: n != 0 && n == n for a
 // number (rt.Truthy(x) for any other number expression, evaluated once),
 // s != "" for a string, o.ValueOr(zero) tested for an rt.Opt or rt.Nullish,
-// xs != nil for an array or function that may be null or undefined (and
+// xs != nil for an array, function, error or object that may be null or
+// undefined (and
 // n.IsPresent() for one that may be both); a boolean is its own test. In
 // a condition, '&&' and '||' are Go's operators over the operands' tests. As
 // values, '&&' and '||' between booleans are Go's operators; otherwise they
@@ -257,6 +258,44 @@
 // SortFuncNulls for elements T | null; the runtime sorts with a port of
 // V8's TimSort (see arrays.go).
 //
+// # Data shapes
+//
+// A data shape (an interface or type alias with only properties, an object
+// type literal, the type of an object literal) is a Go struct used as *S,
+// one per structure (WSL-I-0005 decision A, typemap.Shape): Point,
+// type P = { x: number; y: number } and the type of { y: 2, x: 1 } are one
+// struct. Before any statement is lowered, registerShapes declares every
+// interface and type alias to the Mapper in source order, so that a struct
+// is named after the first declaration of its structure (else synthesized,
+// as Obj_x_y), maps the type of every node so that every struct is known,
+// and names the structs in the package scope before any other name, so
+// that no Go name can hide one; the structs that the code uses are declared
+// after the imports. Fields are unexported, named after the properties
+// (escaped as names.Base escapes, type → type_), in the order of the
+// first declaration. An optional property p?: T is the representation of
+// T | undefined, where an empty rt.Opt, an absent rt.Nullish or nil is the
+// missing property (exactOptionalPropertyTypes is required, WSL1001).
+//
+//	{ y: f(), x: g() }        &Point{y: f(), x: g()}
+//	o.p (p?: number)          o.p, an rt.Opt[float64]; o.p.Value() where narrowed
+//	o.x += 1, o.x++           o.x += 1, o.x++
+//	o.n = f()                 o.n = f(), with o pinned (rt.Val(o)) if f may assign o
+//	a === b                   a == b: identity
+//
+// An object literal is built for its contextual type, if that is a data
+// shape (an optional property it leaves out is a zero, missing field), else
+// for its own type, with keyed fields in the order written, which Go
+// evaluates in that order whatever the struct's field order; reads that a
+// later value may change are pinned (see Order of evaluation). A property
+// read converts the field per Rule 0 (fieldRead). A write or compound
+// assignment stores to the field (assignProperty in assign.go), reusing
+// the object's expression when it is a variable or a chain of property
+// reads that the right-hand side cannot change, else through a temporary.
+// A property of a function type is called as the Go func field. A value of
+// one shape flowing into a slot of another (WSL-A-0003 rule 5), or a
+// non-object into a shape, has no conversion: convert reports it (rule5,
+// WSL2002) with a suggestion to build the object explicitly.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an
@@ -265,7 +304,10 @@
 // operand that may assign that variable (directly, or by calling a function
 // that assigns variables of an enclosing function), is wrapped in rt.Num or
 // rt.Val, an identity call that Go evaluates in order (see
-// lowerer.operands).
+// lowerer.operands). A property read (the field o.p) is a memory read
+// like a variable read: the analysis counts it as a read of heap, which any
+// call other than console.log and console.error, and any property
+// assignment, may write, so o.p + f() is rt.Num(o.p) + f().
 //
 // # Unused variables
 //

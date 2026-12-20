@@ -141,10 +141,10 @@ func (l *lowerer) truthy(v value, e *tsast.Node, negate bool) ast.Expr {
 			return not(methodCall(v.x, "ValueOr", ident("false")))
 		case typemap.KindFloat64:
 			return not(rtCall("Truthy", methodCall(v.x, "ValueOr", intLit(0))))
-		case typemap.KindArray, typemap.KindFunc, typemap.KindError:
+		case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct:
 			return not(methodCall(v.x, "IsPresent"))
 		}
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct:
 		return binary(v.x, eq, ident("nil"))
 	case typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return ident(boolName(negate))

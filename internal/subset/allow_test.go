@@ -44,6 +44,11 @@ var plannedCases = []string{
 	"null.ts",
 	"nullish.ts",
 	"number_conversions.ts",
+	"object_functions.ts",
+	"object_nested.ts",
+	"object_optional.ts",
+	"object_order.ts",
+	"objects.ts",
 	"parameters.ts",
 	"spread.ts",
 	"string_compare.ts",
@@ -101,18 +106,20 @@ func TestAllowListNamesConformanceCases(t *testing.T) {
 }
 
 // TestAllowListIsTheSlice pins the allow-list to the slice of WSL-I-0001
-// and the tasks of WSL-I-0004 done so far: in particular, none of the
+// and the tasks of WSL-I-0004 and WSL-I-0005 done so far: in particular, none of the
 // constructs that they leave out may slip in.
 func TestAllowListIsTheSlice(t *testing.T) {
 	for _, k := range []ast.Kind{
-		ast.KindClassDeclaration, ast.KindInterfaceDeclaration, ast.KindTypeAliasDeclaration, ast.KindEnumDeclaration,
-		ast.KindImportDeclaration, ast.KindExportDeclaration, ast.KindObjectLiteralExpression,
+		ast.KindClassDeclaration, ast.KindEnumDeclaration,
+		ast.KindImportDeclaration, ast.KindExportDeclaration,
+		ast.KindSpreadAssignment, ast.KindMethodDeclaration, ast.KindMethodSignature, ast.KindIndexSignature,
+		ast.KindComputedPropertyName, ast.KindHeritageClause, ast.KindGetAccessor, ast.KindSetAccessor,
 		ast.KindFunctionExpression, ast.KindThisKeyword,
 		ast.KindForInStatement,
 		ast.KindEmptyStatement,
 		ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken,
 		ast.KindCommaToken, ast.KindInKeyword,
-		ast.KindAnyKeyword, ast.KindTupleType, ast.KindTypeLiteral, ast.KindNonNullExpression,
+		ast.KindAnyKeyword, ast.KindTupleType, ast.KindNonNullExpression,
 		ast.KindTypeAssertionExpression, ast.KindAsyncKeyword, ast.KindDefaultKeyword,
 	} {
 		if _, ok := allowList[k]; ok {
@@ -182,6 +189,7 @@ func TestConformanceCoversAllowList(t *testing.T) {
 const tsconfigForTests = `{
     "compilerOptions": {
         "strict": true,
+        "exactOptionalPropertyTypes": true,
         "noUncheckedIndexedAccess": true,
         "target": "esnext",
         "module": "esnext"

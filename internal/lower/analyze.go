@@ -47,6 +47,39 @@ type analysis struct {
 	crossClause map[tsc.Symbol]bool
 }
 
+// heap stands for the properties of every object in the sets of variables
+// that mayWrite and readsUnordered return: a read of a property (o.p, the
+// field o.P) is a memory read that Go does not order with the calls around
+// it, as a variable read is, and any call may write a property.
+var heap tsc.Symbol
+
+// refSymbol returns the symbol that the identifier n refers to: for the name
+// of a shorthand property assignment ({ x }), the variable it reads.
+func refSymbol(c *tsc.Checker, n *tsast.Node) tsc.Symbol {
+	if p := n.Parent; p != nil && p.Kind == tsast.KindShorthandPropertyAssignment && p.Name() == n {
+		return c.ShorthandAssignmentValueSymbol(p)
+	}
+	return c.SymbolAtLocation(n)
+}
+
+// isShorthandName reports whether n is the name of a shorthand property
+// assignment, which is a declaration name (of the property) and a reference
+// (to the variable) at once.
+func isShorthandName(n *tsast.Node) bool {
+	p := n.Parent
+	return p != nil && p.Kind == tsast.KindShorthandPropertyAssignment && p.Name() == n
+}
+
+// isConsoleCallee reports whether callee is a member of the global console
+// (console.log, console.error), which calls no program code.
+func (a *analysis) isConsoleCallee(callee *tsast.Node) bool {
+	if callee.Kind != tsast.KindPropertyAccessExpression {
+		return false
+	}
+	recv := callee.Expression()
+	return tsast.IsIdentifier(recv) && recv.Text() == "console" && a.decls[a.c.SymbolAtLocation(recv)] == nil
+}
+
 func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 	a := &analysis{
 		c:              c,
@@ -81,10 +114,10 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 
 	// References.
 	walk(root, func(n *tsast.Node) {
-		if !tsast.IsIdentifier(n) || tsast.IsDeclarationName(n) {
+		if !tsast.IsIdentifier(n) || tsast.IsDeclarationName(n) && !isShorthandName(n) {
 			return
 		}
-		s := c.SymbolAtLocation(n)
+		s := refSymbol(c, n)
 		decl, ok := a.decls[s]
 		if !ok {
 			return
@@ -215,7 +248,10 @@ func (a *analysis) isConst(s tsc.Symbol) bool {
 
 // mayWrite returns the variables that evaluating the expression n may
 // assign: those it assigns itself, and, if it calls a function, every
-// variable that some function assigns (closureWritten).
+// variable that some function assigns (closureWritten). It includes heap if
+// n may write a property: if it assigns one, or calls anything but
+// console.log or console.error (a function, or an array method that calls
+// one).
 func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
 	calls := false
@@ -224,8 +260,16 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 		case tsast.KindArrowFunction:
 			return false // defining a function runs none of it
 		case tsast.KindCallExpression:
-			if e.Expression().Kind != tsast.KindPropertyAccessExpression {
-				calls = true // push and console.log call no program code
+			callee := skipParens(e.Expression())
+			if callee.Kind != tsast.KindPropertyAccessExpression || isShapeType(a.c, a.c.TypeAtLocation(callee.Expression())) {
+				calls = true // push and console.log call no program code; a function property does
+			}
+			if !a.isConsoleCallee(callee) {
+				out[heap] = true
+			}
+		case tsast.KindPropertyAccessExpression:
+			if write, _ := writeKind(e); write {
+				out[heap] = true
 			}
 		case tsast.KindIdentifier:
 			if write, _ := writeKind(e); write {
@@ -250,12 +294,27 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 // reads it after a later call); a read that the lowering puts inside a call
 // (an argument, a method receiver) happens at that call. Constants are
 // left out: nothing can change them.
+//
+// A property of a data shape is read outside a call (o.P), so the result
+// includes heap and the variables of the object's expression.
 func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
-	walkExpr(n, func(e *tsast.Node) bool {
+	var visit func(e *tsast.Node) bool
+	visit = func(e *tsast.Node) bool {
 		switch e.Kind {
-		case tsast.KindCallExpression, tsast.KindElementAccessExpression, tsast.KindPropertyAccessExpression,
-			tsast.KindArrowFunction, tsast.KindTemplateExpression, tsast.KindPostfixUnaryExpression,
+		case tsast.KindPropertyAccessExpression:
+			if isShapeType(a.c, a.c.TypeAtLocation(e.Expression())) {
+				out[heap] = true
+				walkExpr(e.Expression(), visit)
+			}
+			return false
+		case tsast.KindShorthandPropertyAssignment:
+			if s := a.c.ShorthandAssignmentValueSymbol(e); a.decls[s] != nil && !a.isConst(s) {
+				out[s] = true
+			}
+			return false
+		case tsast.KindCallExpression, tsast.KindElementAccessExpression,
+			tsast.KindArrowFunction, tsast.KindPostfixUnaryExpression,
 			tsast.KindSpreadElement: // xs.Spread(), rt.SpreadMap(xs, …)
 			return false
 		case tsast.KindPrefixUnaryExpression:
@@ -271,16 +330,15 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 				op == tsast.KindLessThanLessThanToken, op == tsast.KindGreaterThanGreaterThanToken,
 				op == tsast.KindGreaterThanGreaterThanGreaterThanToken:
 				return false // the operands are arguments of rt.ToInt32 and rt.ToUint32
-			case op == tsast.KindPlusToken && a.c.BaseTypeOfLiteralType(a.c.TypeAtLocation(e)).Kind() == tsc.KindString:
-				return false
 			}
 		case tsast.KindIdentifier:
-			if s := a.c.SymbolAtLocation(e); a.decls[s] != nil && !a.isConst(s) {
+			if s := refSymbol(a.c, e); a.decls[s] != nil && !a.isConst(s) {
 				out[s] = true
 			}
 		}
 		return true
-	})
+	}
+	walkExpr(n, visit)
 	return out
 }
 

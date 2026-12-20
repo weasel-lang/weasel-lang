@@ -238,8 +238,9 @@ func (v *validator) forStatement(n *ast.Node) bool {
 // condition checks a condition (of an if, a loop or '?:'), the operand of
 // '!', or an operand of '&&' or '||' whose value is only tested (see
 // tested): JavaScript's truthiness is supported for the types where it is
-// exact and meaningful (see testable). Arrays, functions and errors are
-// always truthy, so a test of one is rejected as a mistake. A logical '&&' or '||'
+// exact and meaningful (see testable). Arrays, functions, errors and objects
+// are always truthy, so a test of one that cannot be null or undefined is
+// rejected as a mistake. A logical '&&' or '||'
 // is not checked here: binary checks its operands.
 func (v *validator) condition(e *ast.Node) {
 	if e == nil {
@@ -259,8 +260,10 @@ func (v *validator) condition(e *ast.Node) {
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
 	case v.isError(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an error is always truthy, so the condition would always hold.", v.str(t))
+	case v.isShape(t):
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an object is always truthy, so the condition would always hold. Test an object only where it may be null or undefined.", v.str(t))
 	default:
-		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array or a function that may be null or undefined.", v.str(t))
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array, a function, an error or an object that may be null or undefined.", v.str(t))
 	}
 }
 
@@ -268,8 +271,9 @@ func (v *validator) condition(e *ast.Node) {
 // of a value of type t: a number (falsy if 0, -0 or NaN), a string (falsy if
 // empty), a boolean, a literal type or union of literals of one of these,
 // undefined and null (always falsy), any of these that may be null or
-// undefined (an rt.Opt or rt.Nullish), and an array, function or error that
-// may be null or undefined, which is truthy if it is present.
+// undefined (an rt.Opt or rt.Nullish), and an array, function, error or
+// object (a data shape) that may be null or undefined, which is truthy if it
+// is present.
 func (v *validator) testable(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
 	if err != nil {
@@ -279,7 +283,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct:
 		return hasNullish(t)
 	}
 	return false
@@ -741,6 +745,8 @@ func (v *validator) binary(n *ast.Node) bool {
 		case absentOnly(lt) || absentOnly(rt) || v.anyIn(lt, rt):
 		case v.isFunction(lt) || v.isFunction(rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
+		case (v.isShape(lt) || v.isShape(rt)) && !v.samePresent(lt, rt):
+			v.report(diag.UnsupportedSyntax, n, "Comparing an object of type '%s' with one of type '%s' is not supported: weasel-ts represents each data shape by a Go struct of its own, and an object can only ever have one, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
 		}
@@ -900,6 +906,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 
 	t := v.typeOf(recv)
 	switch {
+	case v.isShape(t):
+		return v.shapeMember(n)
 	case v.isString(t):
 		return v.stringMember(n, member)
 	case v.isNumber(t):
@@ -1011,15 +1019,20 @@ func (v *validator) arrayLiteral(n *ast.Node) bool {
 
 // --- Types ---
 
-// typeReference allows Array<T>, and Error, TypeError and RangeError of the
-// standard library. A reference to a type the program declares is not
-// reported: the declaration is (no type declaration is supported).
+// typeReference allows Array<T>, Error, TypeError and RangeError of the
+// standard library, and the interfaces and type aliases the program
+// declares. A reference to a declared type that has no representation is
+// not reported: the declaration is (see interfaceDeclaration and
+// typeAliasDeclaration); one to a type that has one is checked where it
+// is used, as any type.
 func (v *validator) typeReference(n *ast.Node) bool {
 	r := n.AsTypeReferenceNode()
 	if ast.IsIdentifier(r.TypeName) {
 		s := v.c.SymbolAtLocation(r.TypeName)
 		if !s.IsZero() && !isLibrary(s) {
-			v.deferred++
+			if len(n.TypeArguments()) > 0 || !v.declaredTypeMaps(v.c.DeclaredTypeOfSymbol(s)) {
+				v.deferred++
+			}
 			return false
 		}
 		if _, ok := typemap.ErrorName(s); ok && len(n.TypeArguments()) == 0 {

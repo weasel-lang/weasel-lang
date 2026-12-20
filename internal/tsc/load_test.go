@@ -112,16 +112,24 @@ func TestRequiredOptions(t *testing.T) {
 		}},
 		{"strict_false", []string{
 			"tsconfig.json(3,19): error WSL1001: Compiler option 'strict' must be set to true: weasel-ts compiles only strictly checked programs.",
+			// exactOptionalPropertyTypes needs strictNullChecks (TS5052),
+			// so the fixture leaves it out.
+			"tsconfig.json(2,5): error WSL1001: Compiler option 'exactOptionalPropertyTypes' must be set to true: weasel-ts relies on an optional property 'p?: T' being either missing or a 'T'.",
 		}},
 		{"missing_unchecked", []string{
 			"tsconfig.json(2,5): error WSL1001: Compiler option 'noUncheckedIndexedAccess' must be set to true: weasel-ts relies on index reads having type 'T | undefined'.",
 		}},
 		{"strict_family_off", []string{
+			"tsconfig.json(2,5): error WSL1001: Compiler option 'exactOptionalPropertyTypes' must be set to true: weasel-ts relies on an optional property 'p?: T' being either missing or a 'T'.",
 			"tsconfig.json(5,29): error WSL1001: Compiler option 'strictNullChecks' must not be set to false: weasel-ts requires every check that 'strict' enables.",
 		}},
 		{"no_compiler_options", []string{
 			"tsconfig.json(1,1): error WSL1001: Compiler option 'strict' must be set to true: weasel-ts compiles only strictly checked programs.",
 			"tsconfig.json(1,1): error WSL1001: Compiler option 'noUncheckedIndexedAccess' must be set to true: weasel-ts relies on index reads having type 'T | undefined'.",
+			"tsconfig.json(1,1): error WSL1001: Compiler option 'exactOptionalPropertyTypes' must be set to true: weasel-ts relies on an optional property 'p?: T' being either missing or a 'T'.",
+		}},
+		{"missing_exact_optional", []string{
+			"tsconfig.json(5,39): error WSL1001: Compiler option 'exactOptionalPropertyTypes' must be set to true: weasel-ts relies on an optional property 'p?: T' being either missing or a 'T'.",
 		}},
 	}
 	for _, tt := range tests {
