@@ -315,8 +315,11 @@ func (v *validator) binary(n *ast.Node) bool {
 			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it takes numbers only.", text, v.str(lt), v.str(rt))
 		}
 	case ast.KindEqualsEqualsEqualsToken, ast.KindExclamationEqualsEqualsToken:
-		// WSL-A-0003 rejects function equality.
-		if v.isFunction(v.typeOf(b.Left)) || v.isFunction(v.typeOf(b.Right)) {
+		// WSL-A-0003 rejects function equality. Comparing a function value
+		// with undefined tests whether there is one (f !== undefined, with f
+		// of type F | undefined, narrowed or not), which is supported.
+		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
+		if lt.Kind() != tsc.KindUndefined && rt.Kind() != tsc.KindUndefined && (v.isFunction(lt) || v.isFunction(rt)) {
 			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
 		}
 	}

@@ -1,0 +1,726 @@
+package lower
+
+import (
+	"go/ast"
+	"go/token"
+
+	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
+)
+
+// expr lowers an expression.
+func (l *lowerer) expr(n *tsast.Node) value {
+	switch n.Kind {
+	case tsast.KindParenthesizedExpression, tsast.KindAsExpression: // 'as const' only
+		return l.expr(n.Expression())
+	case tsast.KindNumericLiteral:
+		f, err := parseNumber(n.Text())
+		if err != nil {
+			l.internal(n, "%v", err)
+			return bad(typemap.Float64)
+		}
+		x, k := l.numLiteral(f)
+		return value{x: x, rep: typemap.Float64, k: k, pure: true}
+	case tsast.KindStringLiteral, tsast.KindNoSubstitutionTemplateLiteral:
+		return value{x: quote(n.Text()), rep: typemap.String, pure: true}
+	case tsast.KindTrueKeyword:
+		return value{x: ident("true"), rep: typemap.Bool, pure: true}
+	case tsast.KindFalseKeyword:
+		return value{x: ident("false"), rep: typemap.Bool, pure: true}
+	case tsast.KindIdentifier:
+		return l.reference(n)
+	case tsast.KindTemplateExpression:
+		return l.concat(n)
+	case tsast.KindBinaryExpression:
+		return l.binaryExpr(n)
+	case tsast.KindPrefixUnaryExpression:
+		return l.prefix(n)
+	case tsast.KindPostfixUnaryExpression:
+		return l.incExpr(n)
+	case tsast.KindCallExpression:
+		return l.call(n)
+	case tsast.KindPropertyAccessExpression:
+		return l.property(n)
+	case tsast.KindElementAccessExpression:
+		return l.elementRead(n)
+	case tsast.KindArrayLiteralExpression:
+		return l.arrayLiteral(n)
+	case tsast.KindArrowFunction:
+		return l.arrowFunction(n)
+	}
+	l.internal(n, "unexpected expression %s", describeKind(n))
+	return bad(typemap.Float64)
+}
+
+// arrowFunction lowers an arrow function to a function literal. Its Go
+// signature is its own, unless the function type it is written for (its
+// contextual type, such as the parameter type of the function it is passed
+// to) has more parameters or no result, as TypeScript allows: then the
+// literal gets that signature directly, ignores the extra parameters and
+// drops its result, so that it needs no adapter.
+func (l *lowerer) arrowFunction(n *tsast.Node) value {
+	sig := l.signature(n)
+	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
+		if want, err := l.m.Of(ctx); err == nil && want.Kind() == typemap.KindFunc && fitsAs(sig, want) {
+			sig = want
+		}
+	}
+	typ, body := l.functionAs(n, sig)
+	return value{x: &ast.FuncLit{Type: typ, Body: body}, rep: sig}
+}
+
+// fitsAs reports whether a function literal with the signature own can be
+// lowered with the signature want instead: want has own's parameters and
+// maybe more, and own's result or none.
+func fitsAs(own, want typemap.Rep) bool {
+	op, wp := own.Params(), want.Params()
+	if len(wp) < len(op) {
+		return false
+	}
+	for i := range op {
+		if !op[i].Equal(wp[i]) {
+			return false
+		}
+	}
+	return want.Result().Equal(own.Result()) || want.Result().Kind() == typemap.KindVoid
+}
+
+// reference lowers a reference to a variable, parameter or function (or to
+// undefined). The Go variable has the representation of the declared type;
+// the reference converts it to the type the checker has narrowed it to at
+// this point (Rule 0 of WSL-A-0003), such as x.Value() for a number | undefined
+// narrowed to number. A reference narrowed to undefined keeps the declared
+// representation (an empty rt.Opt, or nil).
+func (l *lowerer) reference(id *tsast.Node) value {
+	s := l.c.SymbolAtLocation(id)
+	if _, ok := l.a.decls[s]; !ok {
+		if id.Text() == "undefined" {
+			return value{rep: typemap.Undefined, pure: true}
+		}
+		l.internal(id, "a reference to '%s', which the program does not declare", id.Text())
+		return bad(typemap.Float64)
+	}
+	x := ident(l.nameOf(s, id))
+	declared := l.declaredRep(s, id)
+	narrowed := l.valueRepOf(l.c.TypeAtLocation(id), id)
+	if narrowed.Kind() == typemap.KindUndefined {
+		return value{x: x, rep: declared, pure: true}
+	}
+	conv, ok := typemap.Convert(declared, narrowed)
+	if !ok {
+		l.internal(id, "no conversion from the declared %s to the narrowed %s", declared, narrowed)
+		return bad(narrowed)
+	}
+	return value{x: conv.Apply(x, narrowed), rep: narrowed, pure: true}
+}
+
+// convert converts v to the representation of the slot it flows into: a
+// variable, parameter, result, element or operand of representation to.
+func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
+	if v.rep.Equal(to) {
+		return v
+	}
+	conv, ok := typemap.Convert(v.rep, to)
+	if !ok {
+		if v.rep.Kind() == typemap.KindFunc && to.Kind() == typemap.KindFunc {
+			l.unsupported(node, "A function of Go type %s where one of type %s is expected is not supported yet: the function needs an adapter. Give the function exactly the parameters and result type of the expected function type.", v.rep, to)
+		} else {
+			l.internal(node, "no conversion from %s to %s", v.rep, to)
+		}
+		return bad(to)
+	}
+	if (conv == typemap.NoneOf || conv == typemap.Nil) && !v.pure {
+		l.internal(node, "a value converted to undefined has effects")
+	}
+	return value{x: conv.Apply(v.x, to), rep: to, pure: v.pure}
+}
+
+// operands lowers the operands of one operation (the operands of a binary
+// operator, a callee and its arguments, the elements of an array literal,
+// the parts of a string concatenation) with lower, in JavaScript's order of
+// evaluation, left to right.
+//
+// Go evaluates the calls in an expression from left to right, but not the
+// variable reads between them: in x + f(), gc reads x after calling f. So an
+// operand that reads a variable outside a call (analysis.readsUnordered),
+// followed by an operand that may assign that variable (analysis.mayWrite),
+// is pinned: wrapped in an identity call (rt.Num or rt.Val), which Go
+// evaluates in order. This is rare: it needs a later operand that assigns
+// the variable or calls a function that does.
+func (l *lowerer) operands(nodes []*tsast.Node, lower func(i int, n *tsast.Node) value) []value {
+	later := make([]map[tsc.Symbol]bool, len(nodes))
+	acc := map[tsc.Symbol]bool{}
+	for i := len(nodes) - 1; i >= 0; i-- {
+		later[i] = acc
+		if i > 0 {
+			acc = union(acc, l.a.mayWrite(nodes[i]))
+		}
+	}
+	vals := make([]value, len(nodes))
+	for i, n := range nodes {
+		v := lower(i, n)
+		if len(later[i]) > 0 && intersects(l.a.readsUnordered(n), later[i]) {
+			v = pin(v)
+		}
+		vals[i] = v
+	}
+	return vals
+}
+
+// readsOutsideCall reports whether the Go expression x reads a variable
+// other than as part of a call (an argument, a receiver), whose evaluation
+// Go orders with the other calls. A conversion such as float64(x * y) is not
+// a call.
+func readsOutsideCall(x ast.Expr) bool {
+	found := false
+	ast.Inspect(x, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			id, ok := n.Fun.(*ast.Ident)
+			return ok && id.Name == "float64"
+		case *ast.FuncLit:
+			return false
+		case *ast.Ident:
+			switch n.Name {
+			case "true", "false", "nil", "_":
+			default:
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func union(a, b map[tsc.Symbol]bool) map[tsc.Symbol]bool {
+	if len(b) == 0 {
+		return a
+	}
+	out := make(map[tsc.Symbol]bool, len(a)+len(b))
+	for s := range a {
+		out[s] = true
+	}
+	for s := range b {
+		out[s] = true
+	}
+	return out
+}
+
+func intersects(a, b map[tsc.Symbol]bool) bool {
+	for s := range a {
+		if b[s] {
+			return true
+		}
+	}
+	return false
+}
+
+// pin wraps v in an identity call so that Go evaluates it in order with
+// the calls around it (see operands), unless its Go expression reads no
+// variable outside a call.
+func pin(v value) value {
+	if v.k != nil || v.x == nil || !readsOutsideCall(v.x) {
+		return v
+	}
+	if v.rep.Kind() == typemap.KindFloat64 {
+		v.x = rtCall("Num", v.x)
+	} else {
+		v.x = rtCall("Val", v.x)
+	}
+	return v
+}
+
+// --- Operators ---
+
+// goOp maps the TypeScript arithmetic, comparison and equality operators
+// (and the compound assignments of the arithmetic ones) to Go's.
+var goOp = map[tsast.Kind]token.Token{
+	tsast.KindPlusToken:                    token.ADD,
+	tsast.KindMinusToken:                   token.SUB,
+	tsast.KindAsteriskToken:                token.MUL,
+	tsast.KindSlashToken:                   token.QUO,
+	tsast.KindPlusEqualsToken:              token.ADD,
+	tsast.KindMinusEqualsToken:             token.SUB,
+	tsast.KindAsteriskEqualsToken:          token.MUL,
+	tsast.KindSlashEqualsToken:             token.QUO,
+	tsast.KindLessThanToken:                token.LSS,
+	tsast.KindLessThanEqualsToken:          token.LEQ,
+	tsast.KindGreaterThanToken:             token.GTR,
+	tsast.KindGreaterThanEqualsToken:       token.GEQ,
+	tsast.KindEqualsEqualsEqualsToken:      token.EQL,
+	tsast.KindEqualsEqualsToken:            token.EQL,
+	tsast.KindExclamationEqualsEqualsToken: token.NEQ,
+	tsast.KindExclamationEqualsToken:       token.NEQ,
+}
+
+// binaryExpr lowers a binary expression.
+func (l *lowerer) binaryExpr(n *tsast.Node) value {
+	b := n.AsBinaryExpression()
+	op := b.OperatorToken.Kind
+	switch op {
+	case tsast.KindAmpersandAmpersandToken, tsast.KindBarBarToken:
+		// Go's && and || short-circuit as JavaScript's do on booleans.
+		tok := token.LAND
+		if op == tsast.KindBarBarToken {
+			tok = token.LOR
+		}
+		x, y := l.cond(b.Left), l.cond(b.Right)
+		return value{x: binary(x, tok, y), rep: typemap.Bool}
+	case tsast.KindPlusToken:
+		if l.baseKind(n) == tsc.KindString {
+			return l.concat(n)
+		}
+		fallthrough
+	case tsast.KindMinusToken, tsast.KindAsteriskToken, tsast.KindSlashToken, tsast.KindPercentToken, tsast.KindAsteriskAsteriskToken:
+		vs := l.numberOperands(b.Left, b.Right)
+		return l.arith(op, vs[0], vs[1])
+	case tsast.KindLessThanToken, tsast.KindLessThanEqualsToken, tsast.KindGreaterThanToken, tsast.KindGreaterThanEqualsToken:
+		vs := l.numberOperands(b.Left, b.Right)
+		return value{x: binary(vs[0].x, goOp[op], vs[1].x), rep: typemap.Bool, pure: vs[0].pure && vs[1].pure}
+	case tsast.KindEqualsEqualsEqualsToken, tsast.KindEqualsEqualsToken, tsast.KindExclamationEqualsEqualsToken, tsast.KindExclamationEqualsToken:
+		return l.equality(n, goOp[op])
+	}
+	if tsast.IsAssignmentOperator(op) {
+		return l.assignExpr(n)
+	}
+	l.internal(n, "unexpected binary operator %v", op)
+	return bad(typemap.Float64)
+}
+
+// numberOperands lowers the operands of an operator on numbers.
+func (l *lowerer) numberOperands(nodes ...*tsast.Node) []value {
+	return l.operands(nodes, func(_ int, e *tsast.Node) value {
+		return l.convert(l.expr(e), typemap.Float64, e)
+	})
+}
+
+// arith returns the arithmetic operation op (a binary operator or compound
+// assignment) on the numbers x and y. Constant operands stay a Go constant
+// expression only where Go's exact arithmetic gives JavaScript's result (see
+// num.go); % is math.Mod and ** is rt.Pow, which have JavaScript's semantics.
+func (l *lowerer) arith(op tsast.Kind, x, y value) value {
+	switch op {
+	case tsast.KindPercentToken, tsast.KindPercentEqualsToken:
+		return value{x: l.mathCall("Mod", x.x, y.x), rep: typemap.Float64}
+	case tsast.KindAsteriskAsteriskToken, tsast.KindAsteriskAsteriskEqualsToken:
+		return value{x: rtCall("Pow", x.x, y.x), rep: typemap.Float64}
+	}
+	tok := goOp[op]
+	if x.k != nil && y.k != nil {
+		if k, ok := foldBinary(tok, x.k, y.k); ok {
+			return value{x: binary(x.x, tok, y.x), rep: typemap.Float64, k: k, pure: true}
+		}
+		x.x = rtCall("Num", x.x)
+	}
+	var e ast.Expr = binary(x.x, tok, y.x)
+	if tok == token.MUL {
+		// Go may fuse a product and a later sum into one FMA instruction
+		// (gc does on arm64, even across statements), which rounds once
+		// where JavaScript rounds twice. An explicit conversion forbids it.
+		e = &ast.CallExpr{Fun: ident("float64"), Args: []ast.Expr{e}}
+	}
+	return value{x: e, rep: typemap.Float64, pure: x.pure && y.pure}
+}
+
+// equality lowers ===, !==, == and != (the last two only between operands
+// of one primitive type, which the validator ensures). Values of one
+// representation compare with Go's == (which matches JavaScript for numbers,
+// strings, booleans, array identity and rt.Opt values); a T compares with a
+// T | undefined as rt.Some(x); and a comparison with undefined tests the
+// representation's absent value.
+func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
+	b := n.AsBinaryExpression()
+	vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value { return l.expr(e) })
+	x, y := vs[0], vs[1]
+	switch {
+	case x.rep.Kind() == typemap.KindUndefined && y.rep.Kind() == typemap.KindUndefined:
+		return value{x: ident(boolName(tok == token.EQL)), rep: typemap.Bool, pure: true}
+	case x.rep.Kind() == typemap.KindUndefined:
+		return l.isUndefined(y, tok, b.Right)
+	case y.rep.Kind() == typemap.KindUndefined:
+		return l.isUndefined(x, tok, b.Left)
+	case x.rep.Kind() == typemap.KindOpt && !y.rep.Equal(x.rep):
+		y = l.convert(y, x.rep, b.Right)
+	case y.rep.Kind() == typemap.KindOpt && !x.rep.Equal(y.rep):
+		x = l.convert(x, y.rep, b.Left)
+	case !x.rep.Equal(y.rep):
+		l.internal(n, "comparing %s with %s", x.rep, y.rep)
+	}
+	return value{x: binary(x.x, tok, y.x), rep: typemap.Bool, pure: x.pure && y.pure}
+}
+
+func boolName(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+// isUndefined lowers v === undefined (tok EQL) or v !== undefined (NEQ).
+func (l *lowerer) isUndefined(v value, tok token.Token, node *tsast.Node) value {
+	eq := tok == token.EQL
+	switch {
+	case v.rep.Kind() == typemap.KindOpt:
+		x := ast.Expr(methodCall(v.x, "IsSome"))
+		if eq {
+			x = unary(token.NOT, x)
+		}
+		return value{x: x, rep: typemap.Bool}
+	case v.rep.IsReference():
+		return value{x: binary(v.x, tok, ident("nil")), rep: typemap.Bool}
+	case v.pure:
+		// A value that cannot be undefined.
+		return value{x: ident(boolName(!eq)), rep: typemap.Bool, pure: true}
+	}
+	x := iife(ident("bool"), at(l, blank(l.typed(v, v.rep, node)), node), at(l, &ast.ReturnStmt{Results: []ast.Expr{ident(boolName(!eq))}}, node))
+	return value{x: x, rep: typemap.Bool}
+}
+
+// prefix lowers a prefix operator.
+func (l *lowerer) prefix(n *tsast.Node) value {
+	u := n.AsPrefixUnaryExpression()
+	switch u.Operator {
+	case tsast.KindExclamationToken:
+		return value{x: unary(token.NOT, l.cond(u.Operand)), rep: typemap.Bool}
+	case tsast.KindPlusToken:
+		return l.convert(l.expr(u.Operand), typemap.Float64, u.Operand)
+	case tsast.KindMinusToken:
+		return l.negate(l.convert(l.expr(u.Operand), typemap.Float64, u.Operand))
+	case tsast.KindTildeToken:
+		v := l.convert(l.expr(u.Operand), typemap.Float64, u.Operand)
+		return value{x: &ast.CallExpr{Fun: ident("float64"), Args: []ast.Expr{unary(token.XOR, rtCall("ToInt32", v.x))}}, rep: typemap.Float64}
+	case tsast.KindPlusPlusToken, tsast.KindMinusMinusToken:
+		return l.incExpr(n)
+	}
+	l.internal(n, "unexpected prefix operator %v", u.Operator)
+	return bad(typemap.Float64)
+}
+
+// negate returns -v. Negating a constant gives a constant, except for zero,
+// whose negation is negative zero, which Go constants do not have: then the
+// operand is wrapped in rt.Num so that the negation happens at run time. A
+// negated literal is written as a negative literal.
+func (l *lowerer) negate(v value) value {
+	if v.k == nil {
+		return value{x: unary(token.SUB, v.x), rep: typemap.Float64, pure: v.pure}
+	}
+	if v.k.v == 0 {
+		return value{x: unary(token.SUB, rtCall("Num", v.x)), rep: typemap.Float64, pure: true}
+	}
+	if u, ok := v.x.(*ast.UnaryExpr); ok && u.Op == token.SUB {
+		if _, ok := u.X.(*ast.BasicLit); ok {
+			return value{x: u.X, rep: typemap.Float64, k: newNumConst(-v.k.v), pure: true}
+		}
+	}
+	return value{x: unary(token.SUB, v.x), rep: typemap.Float64, k: newNumConst(-v.k.v), pure: true}
+}
+
+// --- Strings ---
+
+// concatPart is one part of a string concatenation: a TypeScript
+// expression, or the text of a template literal.
+type concatPart struct {
+	node *tsast.Node
+	text string
+}
+
+// concat lowers a string concatenation ('+' with a string operand, flattened
+// over nested '+' of strings) or a template literal to one call of
+// rt.StrConcat, which joins surrogate halves the way JavaScript strings do.
+// Numbers are converted with rt.NumberToString and booleans with
+// rt.BoolToString. Adjacent literal texts are joined at compile time and
+// empty ones left out; a single string part is the result itself.
+func (l *lowerer) concat(n *tsast.Node) value {
+	var parts []concatPart
+	if n.Kind == tsast.KindTemplateExpression {
+		t := n.AsTemplateExpression()
+		parts = append(parts, concatPart{text: t.Head.Text()})
+		for _, span := range t.TemplateSpans.Nodes {
+			s := span.AsTemplateSpan()
+			parts = append(parts, concatPart{node: s.Expression}, concatPart{text: s.Literal.Text()})
+		}
+	} else {
+		parts = l.concatParts(n, parts)
+	}
+	return l.concatValues(nil, parts)
+}
+
+// concatParts appends the parts of the string concatenation n to parts.
+func (l *lowerer) concatParts(n *tsast.Node, parts []concatPart) []concatPart {
+	e := skipParens(n)
+	switch {
+	case e.Kind == tsast.KindBinaryExpression && e.AsBinaryExpression().OperatorToken.Kind == tsast.KindPlusToken &&
+		l.baseKind(e) == tsc.KindString:
+		b := e.AsBinaryExpression()
+		return l.concatParts(b.Right, l.concatParts(b.Left, parts))
+	case e.Kind == tsast.KindStringLiteral || e.Kind == tsast.KindNoSubstitutionTemplateLiteral:
+		return append(parts, concatPart{text: e.Text()})
+	}
+	return append(parts, concatPart{node: n})
+}
+
+// concatValues lowers a concatenation of first (if not nil, an already
+// lowered string evaluated before the parts, as the target of +=) and parts.
+func (l *lowerer) concatValues(first *value, parts []concatPart) value {
+	var nodes []*tsast.Node
+	for _, p := range parts {
+		if p.node != nil {
+			nodes = append(nodes, p.node)
+		}
+	}
+	vals := l.operands(nodes, func(_ int, e *tsast.Node) value { return l.toString(e) })
+
+	var args []ast.Expr
+	if first != nil {
+		args = append(args, first.x)
+	}
+	text, pending := "", false
+	flush := func() {
+		if pending && text != "" {
+			args = append(args, quote(text))
+		}
+		text, pending = "", false
+	}
+	i := 0
+	for _, p := range parts {
+		if p.node == nil {
+			text += p.text
+			pending = true
+			continue
+		}
+		flush()
+		args = append(args, vals[i].x)
+		i++
+	}
+	flush()
+	switch len(args) {
+	case 0:
+		return value{x: strLit(""), rep: typemap.String, pure: true}
+	case 1:
+		_, lit := args[0].(*ast.BasicLit)
+		return value{x: args[0], rep: typemap.String, pure: lit}
+	}
+	return value{x: rtCall("StrConcat", args...), rep: typemap.String}
+}
+
+// toString lowers e, a string, number or boolean, and converts it to a
+// string as JavaScript's ToString does.
+func (l *lowerer) toString(e *tsast.Node) value {
+	v := l.expr(e)
+	switch v.rep.Kind() {
+	case typemap.KindString:
+		return v
+	case typemap.KindFloat64:
+		return value{x: rtCall("NumberToString", v.x), rep: typemap.String}
+	case typemap.KindBool:
+		return value{x: rtCall("BoolToString", v.x), rep: typemap.String}
+	}
+	l.internal(e, "converting a value of representation %s to a string", v.rep)
+	return bad(typemap.String)
+}
+
+// --- Calls and members ---
+
+// call lowers a call: console.log and console.error, push on an array, or
+// a call of a function value (a function's name, a variable, any
+// expression).
+func (l *lowerer) call(n *tsast.Node) value {
+	callee := skipParens(n.Expression())
+	args := n.Arguments()
+	if callee.Kind == tsast.KindPropertyAccessExpression {
+		recv, member := callee.Expression(), callee.Name().Text()
+		if l.isConsole(recv) {
+			fn := map[string]string{"log": "ConsoleLog", "error": "ConsoleError"}[member]
+			if fn == "" {
+				l.internal(callee, "unexpected console member '%s'", member)
+				return bad(typemap.Void)
+			}
+			vals := l.operands(args, func(_ int, e *tsast.Node) value { return l.expr(e) })
+			xs := make([]ast.Expr, len(vals))
+			for i, v := range vals {
+				if v.rep.Kind() == typemap.KindUndefined {
+					xs[i] = rtSel("Undefined")
+				} else {
+					xs[i] = l.typed(v, v.rep, args[i])
+				}
+			}
+			return value{x: rtCall(fn, xs...), rep: typemap.Void}
+		}
+		if member == "push" {
+			var elem typemap.Rep
+			nodes := append([]*tsast.Node{recv}, args...)
+			vals := l.operands(nodes, func(i int, e *tsast.Node) value {
+				if i == 0 {
+					v := l.expr(e)
+					if v.rep.Kind() != typemap.KindArray {
+						l.internal(e, "push on a value of representation %s", v.rep)
+						return bad(typemap.ArrayOf(typemap.Float64))
+					}
+					elem = v.rep.Elem()
+					return v
+				}
+				return l.convert(l.expr(e), elem, e)
+			})
+			xs := make([]ast.Expr, 0, len(args))
+			for _, v := range vals[1:] {
+				xs = append(xs, v.x)
+			}
+			return value{x: methodCall(vals[0].x, "Push", xs...), rep: typemap.Float64}
+		}
+		l.internal(callee, "unexpected method '%s'", member)
+		return bad(typemap.Float64)
+	}
+
+	var params []typemap.Rep
+	nodes := append([]*tsast.Node{callee}, args...)
+	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
+		if i == 0 {
+			v := l.expr(e)
+			if v.rep.Kind() != typemap.KindFunc || len(v.rep.Params()) != len(args) {
+				l.internal(e, "calling a value of representation %s with %d arguments", v.rep, len(args))
+				params = make([]typemap.Rep, len(args))
+				return v
+			}
+			params = v.rep.Params()
+			return v
+		}
+		return l.convert(l.expr(e), params[i-1], e)
+	})
+	call := &ast.CallExpr{Fun: operand(vals[0].x, precPrimary)}
+	for _, v := range vals[1:] {
+		call.Args = append(call.Args, v.x)
+	}
+	return value{x: call, rep: vals[0].rep.Result()}
+}
+
+// isConsole reports whether n refers to the global console.
+func (l *lowerer) isConsole(n *tsast.Node) bool {
+	if !tsast.IsIdentifier(n) || n.Text() != "console" {
+		return false
+	}
+	_, declared := l.a.decls[l.c.SymbolAtLocation(n)]
+	return !declared
+}
+
+// property lowers the property access of the subset: the length of an
+// array or a string.
+func (l *lowerer) property(n *tsast.Node) value {
+	if name := n.Name().Text(); name != "length" {
+		l.internal(n, "unexpected property '%s'", name)
+		return bad(typemap.Float64)
+	}
+	v := l.expr(n.Expression())
+	switch v.rep.Kind() {
+	case typemap.KindArray:
+		return value{x: methodCall(v.x, "Len"), rep: typemap.Float64}
+	case typemap.KindString:
+		return value{x: rtCall("StrLen", v.x), rep: typemap.Float64}
+	}
+	l.internal(n, "the length of a value of representation %s", v.rep)
+	return bad(typemap.Float64)
+}
+
+// elementRead lowers an index read xs[i] or s[i]: Array.Get or rt.StrAt, a
+// T | undefined (rt.Opt) under noUncheckedIndexedAccess, converted to the
+// type the checker gives the read here (Rule 0: a read the checker has
+// narrowed is unwrapped).
+func (l *lowerer) elementRead(n *tsast.Node) value {
+	e := n.AsElementAccessExpression()
+	vals := l.operands([]*tsast.Node{e.Expression, e.ArgumentExpression}, func(i int, x *tsast.Node) value {
+		if i == 0 {
+			return l.expr(x)
+		}
+		return l.convert(l.expr(x), typemap.Float64, x)
+	})
+	recv, idx := vals[0], vals[1]
+	var raw ast.Expr
+	var elem typemap.Rep
+	switch recv.rep.Kind() {
+	case typemap.KindArray:
+		raw, elem = methodCall(recv.x, "Get", idx.x), recv.rep.Elem()
+	case typemap.KindString:
+		raw, elem = rtCall("StrAt", recv.x, idx.x), typemap.String
+	default:
+		l.internal(n, "indexing a value of representation %s", recv.rep)
+		return bad(typemap.Float64)
+	}
+	return l.narrowElement(n, raw, elem)
+}
+
+// narrowElement converts raw, the rt.Opt[elem] that reading the element n
+// returns, to the representation of n's type at this point: the rt.Opt
+// itself while the read may be undefined; the element, unwrapped, once the
+// checker has narrowed the read (after a test or an assignment); and for an
+// element type that holds undefined itself (an rt.Opt or a reference), the
+// element, with a missing element read as undefined.
+func (l *lowerer) narrowElement(n *tsast.Node, raw ast.Expr, elem typemap.Rep) value {
+	opt := typemap.OptOf(elem)
+	t := l.c.TypeAtLocation(n)
+	want := l.valueRepOf(t, n)
+	plain := elem.IsValue() && elem.Kind() != typemap.KindOpt
+	switch {
+	case plain && (want.Equal(opt) || want.Kind() == typemap.KindUndefined):
+		return value{x: raw, rep: opt}
+	case want.Equal(elem) && !hasUndefined(t):
+		return value{x: methodCall(raw, "Value"), rep: elem}
+	case want.Equal(elem) || want.Kind() == typemap.KindUndefined:
+		return value{x: methodCall(raw, "ValueOr", undefinedOf(elem)), rep: elem}
+	case elem.Kind() == typemap.KindOpt && want.Equal(elem.Elem()):
+		return value{x: methodCall(methodCall(raw, "Value"), "Value"), rep: want}
+	}
+	l.internal(n, "reading an element of representation %s as %s", elem, want)
+	return bad(want)
+}
+
+// hasUndefined reports whether the type t is undefined or a union with
+// undefined.
+func hasUndefined(t tsc.Type) bool {
+	if t.Kind() == tsc.KindUndefined {
+		return true
+	}
+	for _, m := range t.UnionMembers() {
+		if m.Kind() == tsc.KindUndefined {
+			return true
+		}
+	}
+	return false
+}
+
+// arrayLiteral lowers an array literal to rt.NewArray[T](…). The element
+// type comes from the contextual type, if there is one (the declared type of
+// the variable it initializes, the parameter it is passed to), so that
+// [] and [1] fit a (number | undefined)[]; else from the literal's own type.
+func (l *lowerer) arrayLiteral(n *tsast.Node) value {
+	rep := typemap.Rep{}
+	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
+		if r, err := l.m.Of(ctx); err == nil && r.Kind() == typemap.KindArray {
+			rep = r
+		}
+	}
+	if rep.IsZero() {
+		rep = l.repOf(l.c.TypeAtLocation(n), n)
+	}
+	if rep.Kind() != typemap.KindArray {
+		l.internal(n, "an array literal of representation %s", rep)
+		return bad(typemap.ArrayOf(typemap.Float64))
+	}
+	elem := rep.Elem()
+	elems := n.Elements()
+	vals := l.operands(elems, func(_ int, e *tsast.Node) value { return l.convert(l.expr(e), elem, e) })
+	args := make([]ast.Expr, len(vals))
+	for i, v := range vals {
+		args[i] = v.x
+	}
+	return value{x: rtGenericCall("NewArray", l.goType(elem, n), args...), rep: rep}
+}
+
+// undefinedOf returns the value undefined in rep, an rt.Opt or a reference
+// representation.
+func undefinedOf(rep typemap.Rep) ast.Expr {
+	if rep.Kind() == typemap.KindOpt {
+		return typemap.NoneOf.Apply(nil, rep)
+	}
+	return ident("nil")
+}

@@ -1,0 +1,405 @@
+package lower_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/driver"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/emit"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/lower"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/subset"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+)
+
+const tsconfig = `{
+    "compilerOptions": {
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "target": "esnext",
+        "module": "esnext"
+    }
+}
+`
+
+// project writes a project with main.ts (source) and returns its directory.
+func project(t *testing.T, source string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": source} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// lowerSource loads, validates and lowers source, failing the test on any
+// diagnostic before lowering, and returns the lowering's result.
+func lowerSource(t *testing.T, source string) (*emit.Unit, []diag.Diagnostic, string) {
+	t.Helper()
+	dir := project(t, source)
+	p, ds := tsc.Load(context.Background(), dir)
+	if p == nil || len(ds) != 0 {
+		t.Fatalf("loading:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	defer p.Close()
+	if ds := subset.Validate(p); len(ds) != 0 {
+		t.Fatalf("validating:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	u, ds := lower.Lower(p)
+	return u, ds, dir
+}
+
+// directive matches the line directives of generated code.
+var directive = regexp.MustCompile(`(?m)/\*line [^*]*\*/ |^//line .*\n`)
+
+// generate lowers source and returns the generated main.go, formatted and
+// self-checked, without its line directives.
+func generate(t *testing.T, source string) string {
+	t.Helper()
+	u, ds, dir := lowerSource(t, source)
+	if len(ds) != 0 {
+		t.Fatalf("lowering:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	src, ds := emit.Generate(u, filepath.Join(dir, ".weasel", "gen"))
+	if len(ds) != 0 {
+		t.Fatalf("generating:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	return directive.ReplaceAllString(string(src), "")
+}
+
+// contains fails the test unless the generated code contains each of want.
+func contains(t *testing.T, src string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(src, w) {
+			t.Errorf("the generated code lacks %q:\n%s", w, src)
+		}
+	}
+}
+
+// lacks fails the test if the generated code contains any of bad.
+func lacks(t *testing.T, src string, bad ...string) {
+	t.Helper()
+	for _, b := range bad {
+		if strings.Contains(src, b) {
+			t.Errorf("the generated code contains %q:\n%s", b, src)
+		}
+	}
+}
+
+// run builds source with the default pipeline and runs it.
+func run(t *testing.T, source string) (stdout, stderr string, code int) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("builds and runs a Go program")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go command not found")
+	}
+	dir := project(t, source)
+	res, ds := driver.Default.Build(context.Background(), driver.BuildOptions{Project: dir, OutputDir: dir})
+	if diag.HasErrors(ds) {
+		t.Fatalf("building:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	cmd := exec.Command(res.Exe)
+	cmd.Dir = dir
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		code = exit.ExitCode()
+	case err != nil:
+		t.Fatal(err)
+	}
+	return out.String(), errOut.String(), code
+}
+
+// wantOutput runs source and requires exit code 0, no stderr and stdout.
+func wantOutput(t *testing.T, source, stdout string) {
+	t.Helper()
+	out, errOut, code := run(t, source)
+	if code != 0 || errOut != "" || out != stdout {
+		t.Errorf("exit %d, stdout %q, stderr %q; want stdout %q\nsource:\n%s", code, out, errOut, stdout, source)
+	}
+}
+
+// TestSum checks the example of WSL-A-0002: the parameter is a
+// *rt.Array[float64], the inferred result float64, and for…of iterates with
+// the live-length iterator.
+func TestSum(t *testing.T) {
+	src := generate(t, "export function sum(xs: number[]) {\n    let total = 0;\n    for (const x of xs) {\n        total += x;\n    }\n    return total;\n}\n")
+	contains(t, src, `func Sum(xs *rt.Array[float64]) float64 {
+	var total float64 = 0
+	for x := range xs.Values() {
+		total += x
+	}
+	return total
+}`)
+}
+
+// TestConstants checks the numeric constant scheme (num.go): constant
+// operations that Go would fold differently from JavaScript run at run time.
+func TestConstants(t *testing.T) {
+	src := generate(t, `let n = 1;
+console.log(0.1 + 0.2, 24 * 60 * 60, 1 / 0, 7 / 2, 6 / 3, 0 * -5, -0, 1e400, 3 - 5, 2 ** 53 + 1, n);
+const big = 123456789 * 987654321;
+console.log(big, 0.5 < 0.25, 1 === 1.0);
+`)
+	contains(t, src,
+		"var n float64 = 1", // := would declare an int
+		"rt.ConsoleLog(rt.Num(0.1)+0.2, float64(24*60*60), rt.Num(1)/0, rt.Num(7)/2, float64(6/3), float64(rt.Num(0)*-5), -rt.Num(0), math.Inf(1), float64(3-5), rt.Pow(2, 53)+1, n)",
+		"big := float64(rt.Num(123456789) * 987654321)",
+		"rt.ConsoleLog(big, 0.5 < 0.25, 1 == 1)",
+	)
+	wantOutput(t, `console.log(0.1 + 0.2, 0.1 + 0.2 + 0.3, 1 / 0, -1 / 0, 0 / 0, 7 / 2, 0 * -5, -0, 1 / -0, -(1 - 1), 1e400, 2 ** 53 + 1);
+`, "0.30000000000000004 0.6000000000000001 Infinity -Infinity NaN 3.5 -0 -0 -Infinity -0 Infinity 9007199254740992\n")
+}
+
+// TestNoFusedMultiplyAdd checks that products are rounded before they are
+// added: Go may otherwise fuse them into an FMA (gc does on arm64).
+func TestNoFusedMultiplyAdd(t *testing.T) {
+	source := "let p = 0.1;\nlet q = 10;\nconst prod = p * q;\nconsole.log(p * q - 1, prod - 1);\n"
+	contains(t, generate(t, source), "prod := float64(p * q)", "rt.ConsoleLog(float64(p*q)-1, prod-1)")
+	wantOutput(t, source, "0 0\n")
+}
+
+// TestHoisting checks function hoisting: top-level functions are Go
+// functions, nested ones used before their declaration (or recursively) are
+// declared at the top of their block, and the variables they use ahead.
+func TestHoisting(t *testing.T) {
+	source := `console.log(outer(1));
+function outer(n: number): number {
+    const offset = 10;
+    const early = helper(n);
+    function helper(k: number): number { return k + offset; }
+    function ping(k: number): number { if (k <= 0) return 0; return pong(k - 1) + 1; }
+    function pong(k: number): number { if (k <= 0) return 0; return ping(k - 1) + 10; }
+    function inPlace(k: number): number { return k * 2; }
+    return early + ping(5) + inPlace(1);
+}
+`
+	contains(t, generate(t, source), `func outer(n float64) float64 {
+	var offset float64
+	var helper func(float64) float64
+	var ping func(float64) float64
+	var pong func(float64) float64
+	helper = func(k float64) float64 {`,
+		"offset = 10\n\tearly := helper(n)",
+		"inPlace := func(k float64) float64 {",
+	)
+	wantOutput(t, source, "36\n")
+}
+
+// TestTopLevelVariables checks that top-level variables that functions use
+// are package-level variables initialized in rt.Main, in source order, and
+// that the others are local to the program body.
+func TestTopLevelVariables(t *testing.T) {
+	source := `const a = 1;
+let b = a + 1;
+function f(): number { return b * 10; }
+const c = f();
+console.log(c);
+`
+	src := generate(t, source)
+	contains(t, src, "var b float64\n", "func f() float64 {", "var a float64 = 1", "b = a + 1\n\t\tc := f()")
+	lacks(t, src, "var a float64\n", "var c float64\n")
+	wantOutput(t, source, "20\n")
+}
+
+// TestAssignmentAsValue checks that assignments, ++ and -- used as values
+// become function literals, and that statement forms stay plain.
+func TestAssignmentAsValue(t *testing.T) {
+	source := `let x = 0;
+let y = 0;
+let i = 0;
+x = y = 7;
+i++;
+x += 1;
+console.log(x, y, i++, ++i, (y -= 2), i);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"x = func() float64 {\n\t\t\ty = 7\n\t\t\treturn y\n\t\t}()",
+		"\t\ti++\n",
+		"\t\tx += 1\n",
+		"old := i\n\t\t\ti++\n\t\t\treturn old",
+	)
+	wantOutput(t, source, "8 7 1 3 5 3\n")
+}
+
+// TestEvaluationOrder checks that a variable read before a call that
+// assigns it is pinned, so that Go reads it first, as JavaScript does.
+func TestEvaluationOrder(t *testing.T) {
+	source := `let k = 5;
+let total = 1;
+function bump(): number { total = 100; return 1; }
+console.log(k + (k = 10), k, total + bump());
+let acc = 1;
+function grow(): number { acc = 50; return 1; }
+acc += grow();
+let safe = 1;
+console.log(safe + bump(), acc);
+let m = 2;
+function setM(): number { m = 10; return 0; }
+console.log(m * 3 + setM());
+`
+	src := generate(t, source)
+	contains(t, src, "rt.Num(k)+func() float64 {", "rt.Num(total)+bump()", "acc = rt.Num(acc) + grow()", "rt.ConsoleLog(safe+bump(), acc)",
+		"rt.Num(float64(m*3)) + setM()")
+	wantOutput(t, source, "15 10 2\n2 2\n6\n")
+}
+
+// TestRule0 checks the conversions at references (Rule 0 of WSL-A-0003): a
+// T | undefined narrowed to T is unwrapped, and undefined tests use the
+// representation's absent value.
+func TestRule0(t *testing.T) {
+	source := `function f(x: number | undefined, xs: number[] | undefined): number {
+    if (x !== undefined && xs !== undefined) {
+        return x + xs.length;
+    }
+    if (x === undefined) {
+        return -1;
+    }
+    return x;
+}
+const ys = [1];
+const y = ys[0];
+console.log(f(1, ys), f(undefined, ys), f(2, undefined), y, ys[3] === undefined, y === 1);
+let m: number | undefined;
+m = 4;
+console.log(m * 2);
+`
+	contains(t, generate(t, source),
+		"if x.IsSome() && xs != nil {\n\t\treturn x.Value() + xs.Len()",
+		"if !x.IsSome() {",
+		"return x.Value()",
+		"y := ys.Get(0)",
+		"!ys.Get(3).IsSome()",
+		"y == rt.Some[float64](1)",
+		"m = rt.Some[float64](4)",
+		"float64(m.Value() * 2)",
+	)
+	wantOutput(t, source, "2 -1 2 1 true true\n8\n")
+}
+
+// TestNames checks the name mapping: exports are capitalized, Go keywords
+// and predeclared names are escaped, and collisions get a suffix.
+func TestNames(t *testing.T) {
+	source := `export function sum(xs: number[]): number { return xs.length; }
+function Sum(): string { return "other"; }
+function len(s: string): number { return s.length; }
+const type = "t";
+let $el = 1;
+for (const _ of [1]) {}
+console.log(sum([1]), Sum(), len("ab"), type, $el);
+`
+	src := generate(t, source)
+	contains(t, src, "func Sum(xs *rt.Array[float64]) float64", "func Sum_2() string", "func len_(s string) float64",
+		`type_ := "t"`, "var _x24_el float64 = 1", "for range rt.NewArray[float64](1).Values()")
+	wantOutput(t, source, "1 other 2 t 1\n")
+}
+
+// TestUnusedVariables checks that a local that is never read is used with
+// _ = x, as Go requires.
+func TestUnusedVariables(t *testing.T) {
+	source := `function f(): void {
+    let unused = 1;
+    unused = 2;
+    const neverRead = "x";
+    function helper(): void {}
+}
+f();
+for (let i = 0; ; i = 1) { break; }
+for (let x of [1]) { x = 2; }
+console.log("ok");
+`
+	contains(t, generate(t, source), "_ = unused", "_ = neverRead", "_ = helper", "_ = i", "_ = x")
+	wantOutput(t, source, "ok\n")
+}
+
+// TestPerIterationBindings checks that each iteration of a for loop has
+// its own let binding, as closures see it.
+func TestPerIterationBindings(t *testing.T) {
+	wantOutput(t, `const fs: (() => number)[] = [];
+for (let i = 0; i < 3; i++) { fs.push(() => i); }
+for (const f of fs) console.log(f());
+`, "0\n1\n2\n")
+}
+
+// TestTrapPosition checks that a runtime trap reports the TypeScript file
+// and line, through the line directives, and exits with code 70.
+func TestTrapPosition(t *testing.T) {
+	stdout, stderr, code := run(t, "const xs = [1, 2];\nconsole.log(xs.length);\nxs[5] = 1;\nconsole.log(\"not reached\");\n")
+	if code != 70 || stdout != "2\n" ||
+		!strings.HasPrefix(stderr, "weasel: runtime error: array index 5 out of range for a write (length 2)\n    at ") ||
+		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// TestFunctionAdapter checks that a function value that would need an
+// adapter to fit its slot is reported as not supported yet, and that an
+// arrow function written in such a slot gets the slot's signature.
+func TestFunctionAdapter(t *testing.T) {
+	_, ds, _ := lowerSource(t, "function inc(x: number): number { return x + 1; }\nconst f: (x: number) => void = inc;\nf(1);\n")
+	if len(ds) != 1 || ds[0].Code != diag.UnsupportedSyntax.ID || ds[0].Line != 2 || !strings.Contains(ds[0].Message, "needs an adapter") {
+		t.Errorf("diagnostics:\n%s", diag.FormatAll(ds))
+	}
+	source := `let total = 0;
+function each(xs: number[], f: (x: number, i: number) => void): void {
+    let i = 0;
+    for (const x of xs) f(x, i++);
+}
+each([1, 2, 3], (x) => total += x);
+each([4], (x) => { return total += x; });
+console.log(total);
+`
+	contains(t, generate(t, source), "each(rt.NewArray[float64](1, 2, 3), func(x, _ float64) {")
+	wantOutput(t, source, "10\n")
+}
+
+// TestUnexpectedConstruct checks that lowering a construct outside the
+// subset (which the validator would have rejected) is an internal error at
+// its position, not a panic or a guess.
+func TestUnexpectedConstruct(t *testing.T) {
+	dir := project(t, "console.log(1);\nclass C {}\n")
+	p, ds := tsc.Load(context.Background(), dir)
+	if p == nil || len(ds) != 0 {
+		t.Fatalf("loading:\n%s", diag.FormatAll(ds))
+	}
+	defer p.Close()
+	u, ds := lower.Lower(p)
+	if u != nil || len(ds) == 0 || ds[0].Code != diag.Internal.ID || ds[0].Line != 2 {
+		t.Errorf("unit %v, diagnostics:\n%s", u != nil, diag.FormatAll(ds))
+	}
+}
+
+// TestUnreachableCode checks that statements after a return (unreachable in
+// JavaScript, and reported by go vet in Go) are left out, that a variable
+// read only there is still used, and that a function declared there is
+// hoisted.
+func TestUnreachableCode(t *testing.T) {
+	source := `function f(): number {
+    const x = 1;
+    return later();
+    console.log(x);
+    function later(): number { return 2; }
+}
+console.log(f());
+`
+	src := generate(t, source)
+	contains(t, src, "_ = x\n", "later = func() float64 {")
+	lacks(t, src, "rt.ConsoleLog(x)")
+	wantOutput(t, source, "2\n")
+}

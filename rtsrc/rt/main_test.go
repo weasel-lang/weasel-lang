@@ -41,6 +41,16 @@ func TestRunTrap(t *testing.T) {
 	}
 }
 
+// TestRunTrapPosition checks that a trap with a position reports it on a
+// line of its own.
+func TestRunTrapPosition(t *testing.T) {
+	_, stderr := captureOutput(t)
+	code := run(func() { panic(&Trap{Msg: "boom", Pos: "main.ts:7"}) })
+	if want := "weasel: runtime error: boom\n    at main.ts:7\n"; code != TrapExitCode || stderr.String() != want {
+		t.Errorf("exit code %d, stderr %q; want %d, %q", code, stderr, TrapExitCode, want)
+	}
+}
+
 func TestRunOtherPanic(t *testing.T) {
 	stdout, _ := captureOutput(t)
 	boom := errors.New("boom")

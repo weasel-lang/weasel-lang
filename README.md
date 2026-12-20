@@ -7,12 +7,13 @@ with Go-like memory use, while developers keep their language, editors and
 tooling. It uses the TypeScript 7.1 compiler's own parser and checker
 in-process instead of reimplementing them.
 
-**Status:** early. `weasel check` type-checks a project; the emit pipeline
-(Go module, `go/types` self-check, line directives, `go build`) works, but the
-lowering from TypeScript to Go does not exist yet, so `weasel build` and
-`weasel run` report `WSL9004` for every program. The differential test
-harness is in place (see [Test corpus](#test-corpus)); its conformance and
-golden corpora stay empty until the lowering exists. The plan and design
+**Status:** early. `weasel build` and `weasel run` compile single-file
+programs in the language slice of the walking skeleton (numbers, strings,
+booleans, arrays, `T | undefined`, functions and closures, control flow and
+`console.log`; see [`WSL-I-0001`](.vloom/WSL-I-0001.md)) to native
+executables, and `weasel check` reports everything outside it. Every
+conformance program in `testdata/conformance` gives byte-identical output
+natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
 decisions are kept in [`.vloom/`](.vloom/) (start with
 [`WSL-V-0001`](.vloom/WSL-V-0001.md) and [`WSL-I-0001`](.vloom/WSL-I-0001.md)).
 
@@ -91,7 +92,10 @@ named after the file or directory, without `.ts`. Names starting with `.` or
   error: …`) always fails the case: a trap is a program error, not behaviour
   to match. Each program may run for 10 s (`-case-timeout`); a hang fails the
   case. Node.js major version 26 is required: if `node` is missing or another
-  version, the test fails (`-node <path>` selects another binary).
+  version, the test fails (`-node <path>` selects another binary). The
+  generated Go module must also pass `go vet`. A case runs as a script, not
+  a module, unless it has an `export`, so its top-level names share the scope
+  of the DOM library's globals (`name`, `length`, …): choose other names.
   To add a case, write `testdata/conformance/name.ts` that prints its results
   with `console.log`/`console.error`.
 - **Rejection** (`testdata/reject/`): the program must fail to compile with

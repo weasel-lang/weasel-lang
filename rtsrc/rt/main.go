@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
 	"sync"
 	"unicode/utf8"
 )
@@ -23,21 +27,72 @@ const TrapExitCode = 70
 // traps.
 type Trap struct {
 	Msg string
+	// Pos is where the program trapped, as file:line, or "" if unknown:
+	// the innermost caller outside package rt. In a generated program the
+	// //line directives make that the TypeScript file and line.
+	Pos string
 }
 
 func (t *Trap) Error() string { return t.Msg }
 
 // Trapf raises a trap: it panics with a *Trap whose message is formatted by
-// fmt.Sprintf. Format numbers with NumberToString, not with a fmt verb, so
+// fmt.Sprintf and whose position is the innermost caller outside package rt
+// (see Trap.Pos). Format numbers with NumberToString, not with a fmt verb, so
 // that they read as in JavaScript.
 func Trapf(format string, args ...any) {
-	panic(&Trap{Msg: fmt.Sprintf(format, args...)})
+	panic(&Trap{Msg: fmt.Sprintf(format, args...), Pos: callerPos()})
+}
+
+// rtPrefix is the prefix of the qualified names of package rt's functions,
+// as runtime.Frame reports them: "weaselgen/rt." in a generated program.
+var rtPrefix = reflect.TypeFor[Trap]().PkgPath() + "."
+
+// callerPos returns the position of the innermost frame on the stack that is
+// not in package rt or the Go runtime, as file:line with the file relative to
+// the working directory if it is inside it. The search stops at the program
+// body that Main runs: a trap in the runtime's own code has no position.
+func callerPos() string {
+	var pcs [64]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs[:])])
+	for {
+		f, more := frames.Next()
+		switch {
+		case f.Function == rtPrefix+"run":
+			return ""
+		case f.File != "" && !strings.HasPrefix(f.Function, rtPrefix) && !strings.HasPrefix(f.Function, "runtime."):
+			return fmt.Sprintf("%s:%d", relativePath(f.File), f.Line)
+		}
+		if !more {
+			return ""
+		}
+	}
+}
+
+// relativePath returns path relative to the working directory if it is
+// inside it (also when the working directory is reached through a symbolic
+// link), else path.
+func relativePath(path string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return path
+	}
+	dirs := []string{wd}
+	if resolved, err := filepath.EvalSymlinks(wd); err == nil && resolved != wd {
+		dirs = append(dirs, resolved)
+	}
+	for _, dir := range dirs {
+		if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+			return rel
+		}
+	}
+	return path
 }
 
 // Main runs the program body, the top-level statements of the TypeScript
 // program, and exits. When the body returns, Main flushes the output and exits
 // with code 0. When the body traps, Main flushes standard output, writes
-// "weasel: runtime error: <message>" to standard error and exits with
+// "weasel: runtime error: <message>" to standard error, followed by a line
+// "    at <file>:<line>" if the trap's position is known, and exits with
 // TrapExitCode. Any other panic is a bug in the compiler or the runtime: Main
 // flushes the output and lets the panic go on, so Go prints it with its stack
 // and exits with code 2.
@@ -54,7 +109,11 @@ func run(body func()) (code int) {
 		}
 		if t, ok := r.(*Trap); ok {
 			stdio.flush()
-			stdio.writeLine(stdio.err, "weasel: runtime error: "+t.Msg)
+			msg := "weasel: runtime error: " + t.Msg
+			if t.Pos != "" {
+				msg += "\n    at " + t.Pos
+			}
+			stdio.writeLine(stdio.err, msg)
 			stdio.flush()
 			code = TrapExitCode
 			return

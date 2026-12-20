@@ -151,6 +151,25 @@ func TestStrConcat(t *testing.T) {
 			t.Errorf("StrConcat(%q, %q) = %q, want %q", c.a, c.b, got, c.want)
 		}
 	}
+	// Any number of parts; halves join across empty parts.
+	for _, c := range []struct {
+		parts []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"a"}, "a"},
+		{[]string{loneHigh}, loneHigh},
+		{[]string{"a", "b", "c"}, "abc"},
+		{[]string{"x", loneHigh, loneLow, "y"}, "x" + grin + "y"},
+		{[]string{loneHigh, "", "", loneLow}, grin},
+		{[]string{loneHigh, loneLow, loneHigh, loneLow}, grin + grin},
+		{[]string{loneHigh, loneHigh, loneLow}, loneHigh + grin},
+		{[]string{"", "", ""}, ""},
+	} {
+		if got := StrConcat(c.parts...); got != c.want {
+			t.Errorf("StrConcat(%q) = %q, want %q", c.parts, got, c.want)
+		}
+	}
 	// Splitting a pair with StrAt and joining the halves gives the pair back.
 	s := "x" + grin
 	hi, lo := StrAt(s, 1).Value(), StrAt(s, 2).Value()
@@ -184,5 +203,11 @@ func TestAppendUTF8(t *testing.T) {
 		if got := string(appendUTF8(nil, c.s)); got != c.want {
 			t.Errorf("appendUTF8(%q) = %q, want %q", c.s, got, c.want)
 		}
+	}
+}
+
+func TestBoolToString(t *testing.T) {
+	if BoolToString(true) != "true" || BoolToString(false) != "false" {
+		t.Error("BoolToString")
 	}
 }

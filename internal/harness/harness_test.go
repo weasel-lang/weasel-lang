@@ -359,7 +359,7 @@ func TestGoldenStub(t *testing.T) {
 		t.Errorf("Generated:\n%s", res.Generated)
 	}
 
-	cfg := harness.Config{Pipeline: driver.Default}
+	cfg := harness.Config{Pipeline: driver.Pipeline{}} // no lowering: WSL9004
 	res, err = cfg.RunGolden(ctx, c, t.TempDir(), golden, false)
 	if err != nil {
 		t.Fatal(err)

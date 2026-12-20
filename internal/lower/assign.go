@@ -1,0 +1,319 @@
+package lower
+
+import (
+	"go/ast"
+	"go/token"
+
+	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
+)
+
+// Assignments, compound assignments, ++ and --.
+//
+// In Go these are statements; in JavaScript they are expressions. As
+// statements (the common case: x = 1;, total += x;, i++ in a for clause)
+// they lower to the Go statement directly. Used as a value (f(x++),
+// a = b = 1, while ((n = next()) > 0)) they lower to an immediately invoked
+// function literal that performs the assignment and returns the value:
+//
+//	func() float64 { x++; return x }()
+//
+// A Go call is evaluated in order with the other calls of its expression, so
+// JavaScript's left-to-right order is kept (see lowerer.operands), and the
+// && and || around it still short-circuit.
+
+// target is the place an assignment stores to: a variable, or an element of
+// an array.
+type target struct {
+	node *tsast.Node
+	// rep is the representation of the stored value: the variable's
+	// declared type, or the array's element type.
+	rep typemap.Rep
+	// For a variable:
+	sym  tsc.Symbol
+	name string
+	// For an element: the array and the index, as expressions that may be
+	// evaluated more than once (variables or constants).
+	array, index ast.Expr
+}
+
+func (t *target) isElement() bool { return t.array != nil }
+
+// store returns the statement that stores x, of representation t.rep.
+func (t *target) store(x ast.Expr) ast.Stmt {
+	if t.isElement() {
+		return &ast.ExprStmt{X: methodCall(t.array, "Set", t.index, x)}
+	}
+	return assignStmt(ident(t.name), token.ASSIGN, x)
+}
+
+// variableTarget returns the target for an identifier.
+func (l *lowerer) variableTarget(n *tsast.Node) (*target, bool) {
+	s := l.c.SymbolAtLocation(n)
+	if _, ok := l.a.decls[s]; !ok {
+		l.internal(n, "assigning '%s', which the program does not declare", n.Text())
+		return nil, false
+	}
+	return &target{node: n, rep: l.declaredRep(s, n), sym: s, name: l.nameOf(s, n)}, true
+}
+
+// elementTarget evaluates the array and the index of the element access n,
+// which is assigned (and read) after rhs is evaluated, into expressions that
+// can be used more than once: the array's variable and a constant index
+// stay as they are, unless rhs may assign the variable; anything else goes
+// into a temporary. It returns the statements that set the temporaries.
+func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) {
+	e := n.AsElementAccessExpression()
+	writes := map[tsc.Symbol]bool{}
+	if rhs != nil {
+		writes = l.a.mayWrite(rhs)
+	}
+	vals := l.numberIndexOperands(e.Expression, e.ArgumentExpression)
+	arr, idx := vals[0], vals[1]
+	if arr.rep.Kind() != typemap.KindArray {
+		l.internal(n, "assigning an element of a value of representation %s", arr.rep)
+		return nil, nil, false
+	}
+	var pre []ast.Stmt
+	reuse := func(v value, node *tsast.Node, base string) ast.Expr {
+		if v.k != nil || (v.pure && isIdent(v.x) && !intersects(l.a.readsUnordered(node), writes)) {
+			return v.x
+		}
+		tmp := l.scope.Fresh(base)
+		pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, v.rep, node)), node))
+		return ident(tmp)
+	}
+	t := &target{node: n, rep: arr.rep.Elem()}
+	t.array = reuse(arr, e.Expression, "a")
+	t.index = reuse(idx, e.ArgumentExpression, "i")
+	return t, pre, true
+}
+
+func isIdent(x ast.Expr) bool {
+	_, ok := x.(*ast.Ident)
+	return ok
+}
+
+// numberIndexOperands lowers an array (or string) and its index.
+func (l *lowerer) numberIndexOperands(arr, index *tsast.Node) []value {
+	return l.operands([]*tsast.Node{arr, index}, func(i int, x *tsast.Node) value {
+		if i == 0 {
+			return l.expr(x)
+		}
+		return l.convert(l.expr(x), typemap.Float64, x)
+	})
+}
+
+// load reads the current value of t, as narrowed by the checker at the
+// target (Rule 0): a compound assignment or ++ reads before it writes.
+func (l *lowerer) load(t *target) value {
+	if t.isElement() {
+		return l.narrowElement(t.node, methodCall(t.array, "Get", t.index), t.rep)
+	}
+	return l.reference(t.node)
+}
+
+// assignStmts lowers an assignment or compound assignment used as a
+// statement.
+func (l *lowerer) assignStmts(n *tsast.Node) []ast.Stmt {
+	stmts, _ := l.assign(n, false)
+	return stmts
+}
+
+// assignExpr lowers an assignment or compound assignment used as a value.
+func (l *lowerer) assignExpr(n *tsast.Node) value {
+	defer l.enter()()
+	stmts, result := l.assign(n, true)
+	ret := at(l, &ast.ReturnStmt{Results: []ast.Expr{result.x}}, n)
+	return value{x: iife(l.goType(result.rep, n), append(stmts, ret)...), rep: result.rep}
+}
+
+// assign lowers the assignment n into statements. With asValue, it also
+// returns the assignment's value, which the statements leave in variables
+// (for the function literal of assignExpr to return).
+func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
+	b := n.AsBinaryExpression()
+	op := b.OperatorToken.Kind
+	lhs, rhs := skipParens(b.Left), b.Right
+
+	switch lhs.Kind {
+	case tsast.KindIdentifier:
+		t, ok := l.variableTarget(lhs)
+		if !ok {
+			return nil, bad(typemap.Float64)
+		}
+		if op == tsast.KindEqualsToken {
+			v := l.convert(l.expr(rhs), t.rep, rhs)
+			return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
+		}
+		pinned := l.a.mayWrite(rhs)[t.sym]
+		if t.rep.Kind() == typemap.KindFloat64 && !pinned && op != tsast.KindAsteriskEqualsToken {
+			if tok, ok := goOp[op]; ok {
+				// x += y, x -= y, x /= y. (x *= y is x = float64(x * y):
+				// see arith.)
+				y := l.convert(l.expr(rhs), typemap.Float64, rhs)
+				s := assignStmt(ident(t.name), tok+token.ADD_ASSIGN-token.ADD, y.x)
+				return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
+			}
+		}
+		cur := l.load(t)
+		if pinned {
+			cur = pin(cur)
+		}
+		v := l.convert(l.combine(op, cur, rhs), t.rep, n)
+		return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
+
+	case tsast.KindElementAccessExpression:
+		if op == tsast.KindEqualsToken && !asValue {
+			// xs[i] = v: the array, the index and the value, in order.
+			e := lhs.AsElementAccessExpression()
+			var elem typemap.Rep
+			vals := l.operands([]*tsast.Node{e.Expression, e.ArgumentExpression, rhs}, func(i int, x *tsast.Node) value {
+				switch i {
+				case 0:
+					v := l.expr(x)
+					if v.rep.Kind() != typemap.KindArray {
+						l.internal(x, "assigning an element of a value of representation %s", v.rep)
+						return bad(typemap.ArrayOf(typemap.Float64))
+					}
+					elem = v.rep.Elem()
+					return v
+				case 1:
+					return l.convert(l.expr(x), typemap.Float64, x)
+				}
+				return l.convert(l.expr(x), elem, x)
+			})
+			s := &ast.ExprStmt{X: methodCall(vals[0].x, "Set", vals[1].x, vals[2].x)}
+			return []ast.Stmt{at(l, s, n)}, value{}
+		}
+		t, pre, ok := l.elementTarget(lhs, rhs)
+		if !ok {
+			return nil, bad(typemap.Float64)
+		}
+		var v value
+		if op == tsast.KindEqualsToken {
+			v = l.convert(l.expr(rhs), t.rep, rhs)
+		} else {
+			v = l.convert(l.combine(op, l.load(t), rhs), t.rep, n)
+		}
+		if asValue && !v.pure {
+			tmp := l.scope.Fresh("v")
+			pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, t.rep, n)), n))
+			v = value{x: ident(tmp), rep: t.rep, pure: true}
+		}
+		out := append(pre, at(l, t.store(v.x), n))
+		if len(pre) > 0 && !asValue {
+			// Keep the temporaries in a block of their own.
+			out = []ast.Stmt{at(l, &ast.BlockStmt{List: out}, n)}
+		}
+		return out, value{x: l.typed(v, t.rep, n), rep: t.rep}
+	}
+	l.internal(lhs, "assigning to %s", describeKind(lhs))
+	return nil, bad(typemap.Float64)
+}
+
+// combine returns cur op rhs for a compound assignment operator op: string
+// concatenation for += on a string, else arithmetic.
+func (l *lowerer) combine(op tsast.Kind, cur value, rhs *tsast.Node) value {
+	switch cur.rep.Kind() {
+	case typemap.KindString:
+		if op != tsast.KindPlusEqualsToken {
+			break
+		}
+		return l.concatValues(&cur, l.concatParts(rhs, nil))
+	case typemap.KindFloat64:
+		y := l.convert(l.expr(rhs), typemap.Float64, rhs)
+		return l.arith(op, cur, y)
+	}
+	l.internal(rhs, "the operator %v on a value of representation %s", op, cur.rep)
+	return bad(cur.rep)
+}
+
+// incStmts lowers ++ or -- used as a statement: x++ for a number variable,
+// else a store of the value plus or minus one.
+func (l *lowerer) incStmts(n *tsast.Node) []ast.Stmt {
+	stmts, _ := l.inc(n, false)
+	return stmts
+}
+
+// incExpr lowers ++ or -- used as a value: the new value for the prefix
+// forms, the old one for the postfix forms.
+func (l *lowerer) incExpr(n *tsast.Node) value {
+	defer l.enter()()
+	stmts, result := l.inc(n, true)
+	ret := at(l, &ast.ReturnStmt{Results: []ast.Expr{result.x}}, n)
+	return value{x: iife(ident("float64"), append(stmts, ret)...), rep: typemap.Float64}
+}
+
+// inc lowers ++ or -- to statements. With asValue, it also returns the
+// expression's value (the old value for x++ and x--, the new one for ++x and
+// --x), which the statements leave in a variable.
+func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
+	op, operand := unaryOperator(n), skipParens(operandOf(n))
+	postfix := n.Kind == tsast.KindPostfixUnaryExpression
+	tok, arith := token.INC, tsast.KindPlusToken
+	if op == tsast.KindMinusMinusToken {
+		tok, arith = token.DEC, tsast.KindMinusToken
+	}
+
+	var (
+		t     *target
+		stmts []ast.Stmt
+		ok    bool
+	)
+	switch operand.Kind {
+	case tsast.KindIdentifier:
+		t, ok = l.variableTarget(operand)
+	case tsast.KindElementAccessExpression:
+		t, stmts, ok = l.elementTarget(operand, nil)
+	default:
+		l.internal(operand, "incrementing %s", describeKind(operand))
+	}
+	if !ok {
+		return nil, bad(typemap.Float64)
+	}
+
+	if !t.isElement() && t.rep.Kind() == typemap.KindFloat64 {
+		x := ident(t.name)
+		result := value{x: ident(t.name), rep: typemap.Float64}
+		if asValue && postfix {
+			old := l.scope.Fresh("old")
+			stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, ident(t.name)), n))
+			result = value{x: ident(old), rep: typemap.Float64}
+		}
+		return append(stmts, at(l, &ast.IncDecStmt{X: x, Tok: tok}, n)), result
+	}
+
+	// Any other target: load, add or subtract one, store.
+	cur := l.convert(l.load(t), typemap.Float64, operand)
+	var result value
+	if asValue && postfix {
+		old := l.scope.Fresh("old")
+		stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, cur.x), n))
+		cur = value{x: ident(old), rep: typemap.Float64}
+		result = cur
+	}
+	one := value{x: &ast.BasicLit{Kind: token.INT, Value: "1"}, rep: typemap.Float64, k: newNumConst(1), pure: true}
+	next := l.arith(arith, cur, one)
+	if asValue && !postfix {
+		nv := l.scope.Fresh("next")
+		stmts = append(stmts, at(l, assignStmt(ident(nv), token.DEFINE, next.x), n))
+		next = value{x: ident(nv), rep: typemap.Float64}
+		result = next
+	}
+	stmts = append(stmts, at(l, t.store(l.convert(next, t.rep, n).x), n))
+	if !asValue && len(stmts) > 1 {
+		stmts = []ast.Stmt{at(l, &ast.BlockStmt{List: stmts}, n)}
+	}
+	return stmts, result
+}
+
+// operandOf returns the operand of a prefix or postfix expression.
+func operandOf(e *tsast.Node) *tsast.Node {
+	if e.Kind == tsast.KindPrefixUnaryExpression {
+		return e.AsPrefixUnaryExpression().Operand
+	}
+	return e.AsPostfixUnaryExpression().Operand
+}

@@ -3,6 +3,7 @@
 //   numbers.json  String(x), util.inspect(x), x | 0 and x >>> 0 for numbers
 //   strings.json  length and s[i] of strings, as UTF-16 code units
 //   console.json  what console.log and console.error write for argument lists
+//   pow.json      x ** y
 //
 // Run it with the pinned Node.js (see README.md) from the repository root:
 //
@@ -220,3 +221,22 @@ if (!run.stdout.equals(all)) throw new Error('console.log output differs from ut
 if (!run.stderr.equals(all)) throw new Error('console.error output differs from util.format');
 
 write('console.json', encodedCases.map((args, i) => ({ args, out: expected[i].toString('utf8') })));
+
+// ---- exponentiation ----------------------------------------------------------
+//
+// pow.json: x ** y. V8 computes it with the platform's C library (std::pow),
+// which rounds correctly in all but a few cases; the special cases are
+// JavaScript's own.
+
+const powSpecial = [
+  0, -0, 1, -1, 2, -2, 0.5, -0.5, 1.5, 3, -3, 10, 0.1, 1 / 3, 7, 1e10, 1e-10,
+  2.5, -2.5, 123.456, 1e300, 5e-324, Infinity, -Infinity, NaN, 1.0000001,
+  0.9999999, 2 ** 53, 2 ** 53 + 2, -(2 ** 53) - 2,
+];
+const pows = [];
+for (const x of powSpecial) for (const y of powSpecial) pows.push([x, y]);
+for (let i = 0; i < 2000; i++) pows.push([nextFloat() * 100 - 50, Math.floor(nextFloat() * 60) - 30]);
+for (let i = 0; i < 2000; i++) pows.push([nextFloat() * 100, nextFloat() * 20 - 10]);
+for (let i = 0; i < 500; i++) pows.push([nextFloat() * 2, nextFloat() * 2000 - 1000]);
+for (let i = 0; i < 500; i++) pows.push([fromBits(next64()), nextFloat() * 4 - 2]);
+write('pow.json', pows.map(([x, y]) => ({ x: bits(x), y: bits(y), pow: bits(x ** y) })));

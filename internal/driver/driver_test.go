@@ -108,11 +108,12 @@ func TestValidateRunsOnlyOnCleanPrograms(t *testing.T) {
 	}
 }
 
-// TestBuildNotImplemented checks the default pipeline's stand-in for the
+// TestBuildWithoutLowering checks the stand-in for a pipeline without a
 // lowering: an internal error, before anything is written.
-func TestBuildNotImplemented(t *testing.T) {
+func TestBuildWithoutLowering(t *testing.T) {
 	dir := writeProject(t, "console.log(1);\n")
-	res, ds := driver.Default.Build(context.Background(), driver.BuildOptions{Project: dir, OutputDir: dir})
+	pl := driver.Pipeline{Validate: driver.Default.Validate}
+	res, ds := pl.Build(context.Background(), driver.BuildOptions{Project: dir, OutputDir: dir})
 	if len(ds) != 1 || ds[0].Code != diag.NotImplemented.ID || driver.ExitCode(ds) != 2 {
 		t.Errorf("want one WSL9004 and exit code 2, got:\n%s", diag.FormatAll(ds))
 	}
@@ -235,8 +236,8 @@ func TestGenerate(t *testing.T) {
 	if len(ds) > 0 || !strings.Contains(string(src), "/*line ../../../main.ts:1:1*/") {
 		t.Errorf("Generate with a gen dir: %s\n%s", diag.FormatAll(ds), src)
 	}
-	if _, ds := driver.Default.Generate(ctx, dir, ""); len(ds) != 1 || ds[0].Code != diag.NotImplemented.ID {
-		t.Errorf("the default pipeline: want WSL9004, got:\n%s", diag.FormatAll(ds))
+	if src, ds := driver.Default.Generate(ctx, dir, ""); len(ds) != 0 || !strings.Contains(string(src), `rt.ConsoleLog("hello")`) {
+		t.Errorf("the default pipeline: got:\n%s\n%s", diag.FormatAll(ds), src)
 	}
 	if src, ds := pl.Generate(ctx, writeProject(t, "const s: string = 1;\n"), ""); src != nil || !diag.HasErrors(ds) {
 		t.Errorf("a type error: got source %q and:\n%s", src, diag.FormatAll(ds))

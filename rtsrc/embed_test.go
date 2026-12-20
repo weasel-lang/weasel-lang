@@ -152,9 +152,10 @@ func main() {
 		stdout, stderr string
 	}{
 		{nil, 0, "sum 6 3 undefined\n", ""},
-		{[]string{"trap"}, 70, "sum 6 3 undefined\n", "weasel: runtime error: array index 7 out of range for a write (length 3)\n"},
+		{[]string{"trap"}, 70, "sum 6 3 undefined\n", "weasel: runtime error: array index 7 out of range for a write (length 3)\n    at main.go:19\n"},
 	} {
 		cmd := exec.Command(exe, c.args...)
+		cmd.Dir = dir // the trap's position is relative to the working directory
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()

@@ -162,13 +162,16 @@ func TestSelfCheckFailure(t *testing.T) {
 	}
 }
 
-// TestBuildNotImplemented: until the lowering exists, building any program
-// is an internal error.
-func TestBuildNotImplemented(t *testing.T) {
-	dir := writeProject(t, "console.log(1);\n")
-	code, _, stderr := invoke(t, driver.Default, "", "build", "-p", dir, "-o", filepath.Join(dir, "prog"))
-	if code != 2 || !strings.Contains(stderr, "error WSL9004: Lowering TypeScript to Go is not implemented yet") {
-		t.Errorf("exit %d, stderr:\n%s", code, stderr)
+// TestRunDefault builds and runs a program with the real compiler, and a
+// program that traps, which exits with the trap's code and reports the
+// TypeScript line.
+func TestRunDefault(t *testing.T) {
+	buildsGo(t)
+	dir := writeProject(t, "const xs = [1, 2];\nconsole.log(xs.length);\nxs[5] = 1;\n")
+	code, stdout, stderr := invoke(t, driver.Default, "", "run", "-p", dir)
+	if code != 70 || stdout != "2\n" || !strings.Contains(stderr, "weasel: runtime error: array index 5 out of range for a write (length 2)") ||
+		!strings.Contains(stderr, "main.ts:3") {
+		t.Errorf("exit %d, stdout %q, stderr:\n%s", code, stdout, stderr)
 	}
 }
 

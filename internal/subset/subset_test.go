@@ -211,6 +211,7 @@ var rejectCases = []struct {
 	{"unsupported result type", "function f(): null { return null; }\n", []string{"1:15 WSL2001", "1:29 WSL2002"}, ""},
 	{"undefined result", "const f = () => undefined;\n", []string{"1:11 WSL2001"}, ""},
 	{"function equality", "const f = (): void => {};\nconsole.log(f === f);\n", []string{"2:13 WSL2002"}, "Comparing functions"},
+	{"function compared with undefined", "let f: (() => void) | undefined;\nf = () => {};\nconsole.log(f !== undefined, undefined === f);\n", nil, ""},
 
 	// Statements.
 	{"labelled break", "outer: while (true) { break outer; }\n", []string{"1:1 WSL2002"}, ""},

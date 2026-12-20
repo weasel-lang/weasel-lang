@@ -143,23 +143,60 @@ func StrAt(s string, i float64) Opt[string] {
 	return None[string]()
 }
 
-// StrConcat returns a + b, the JavaScript a + b on strings. It differs from Go
-// concatenation only when a ends with a lone high surrogate and b starts with
-// a lone low surrogate: then the two halves join into one four-byte sequence,
-// so the result is the same Go string as the code point written whole.
-func StrConcat(a, b string) string {
-	if la := len(a); la >= 3 && len(b) >= 3 && a[la-3] == 0xED && b[0] == 0xED {
-		hi, n1 := decodeWTF8(a, la-3)
-		lo, n2 := decodeWTF8(b, 0)
-		if n1 == 3 && n2 == 3 && hi >= surrHigh && hi < surrLow && lo >= surrLow && lo < surrEnd {
-			buf := make([]byte, 0, len(a)+len(b)-2)
-			buf = append(buf, a[:la-3]...)
-			buf = utf8.AppendRune(buf, 0x10000+(hi-surrHigh)<<10+(lo-surrLow))
-			buf = append(buf, b[3:]...)
-			return string(buf)
+// StrConcat returns the concatenation of parts, the JavaScript a + b on
+// strings (and the assembly of a template literal). It differs from Go
+// concatenation only where one part ends with a lone high surrogate and the
+// next non-empty part starts with a lone low surrogate: the two halves join
+// into one four-byte sequence, so that the result is the same Go string as
+// the code point written whole.
+func StrConcat(parts ...string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	case 2:
+		if !joins(parts[0], parts[1]) {
+			return parts[0] + parts[1]
 		}
 	}
-	return a + b
+	n := 0
+	for _, p := range parts {
+		n += len(p)
+	}
+	buf := make([]byte, 0, n)
+	for _, p := range parts {
+		if la := len(buf); la >= 3 && buf[la-3] == 0xED && joins(string(buf[la-3:]), p) {
+			la := len(buf)
+			hi, _ := decodeWTF8(string(buf[la-3:]), 0)
+			lo, _ := decodeWTF8(p, 0)
+			buf = utf8.AppendRune(buf[:la-3], 0x10000+(hi-surrHigh)<<10+(lo-surrLow))
+			p = p[3:]
+		}
+		buf = append(buf, p...)
+	}
+	return string(buf)
+}
+
+// joins reports whether a ends with a lone high surrogate and b starts with a
+// lone low surrogate, which StrConcat joins.
+func joins(a, b string) bool {
+	la := len(a)
+	if la < 3 || len(b) < 3 || a[la-3] != 0xED || b[0] != 0xED {
+		return false
+	}
+	hi, n1 := decodeWTF8(a, la-3)
+	lo, n2 := decodeWTF8(b, 0)
+	return n1 == 3 && n2 == 3 && hi >= surrHigh && hi < surrLow && lo >= surrLow && lo < surrEnd
+}
+
+// BoolToString converts a boolean to a string as JavaScript's String(b)
+// does: "true" or "false".
+func BoolToString(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
 }
 
 // StrToUTF16 returns the UTF-16 code units of s. A byte of s that starts no

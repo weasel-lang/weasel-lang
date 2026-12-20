@@ -16,6 +16,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/emit"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/lower"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/subset"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
@@ -39,22 +40,21 @@ type Pipeline struct {
 	Lower func(*tsc.Program) (*emit.Unit, []diag.Diagnostic)
 }
 
-// Default is the compiler's pipeline. Its Validate is the subset validator,
-// which runs only on a program that loaded without errors: any error from tsc
-// (or a WSL1xxx project error) stops the pipeline before validation, because
-// the checker's answers about a program with errors cannot be relied on. Any
-// validation error stops it before lowering.
-//
-// TODO(WSL-T-0009): set Lower to the lowering.
+// Default is the compiler's pipeline: the subset validator and the
+// lowering. Validation runs only on a program that loaded without errors:
+// any error from tsc (or a WSL1xxx project error) stops the pipeline before
+// validation, because the checker's answers about a program with errors
+// cannot be relied on. Any validation error stops it before lowering.
 var Default = Pipeline{
 	Validate: subset.Validate,
-	Lower:    lowerNotImplemented,
+	Lower:    lower.Lower,
 }
 
-// lowerNotImplemented stands in for the lowering until it exists.
+// lowerNotImplemented stands in for a pipeline without a lowering (Lower
+// nil), such as a test's.
 func lowerNotImplemented(p *tsc.Program) (*emit.Unit, []diag.Diagnostic) {
 	return nil, []diag.Diagnostic{diag.NotImplemented.Global(
-		"Lowering TypeScript to Go is not implemented yet; 'weasel check' can check the program.")}
+		"This pipeline has no lowering; 'weasel check' can check the program.")}
 }
 
 // BuildOptions says what to build and where to put the results.

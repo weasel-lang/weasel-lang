@@ -1,0 +1,329 @@
+package lower
+
+import (
+	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+)
+
+// analysis holds facts about the program's variables and functions that
+// lowering needs before it lowers any statement:
+//
+//   - every reference to each declaration, and whether it reads the value;
+//   - which nested function declarations are hoisted (declared and assigned
+//     at the top of their block, because they are used before the
+//     declaration or recursively) and which are lowered in place;
+//   - which variables are declared ahead (at the top of their block, or at
+//     package level for top-level variables), because they are used before
+//     their declaration, by a hoisted function, or by a top-level function;
+//   - which variables are assigned by a function other than the one
+//     declaring them (closureWritten), which any call may change.
+type analysis struct {
+	c *tsc.Checker
+	// decls maps the symbol of each variable, parameter and function the
+	// program declares to its declaration.
+	decls map[tsc.Symbol]*tsast.Node
+	// refs lists the references to each declared symbol, in source order.
+	refs map[tsc.Symbol][]*tsast.Node
+	// reads counts the references that read the value: all but the targets
+	// of a plain '=' assignment and those in unreachable code.
+	reads map[tsc.Symbol]int
+	// closureWritten holds the variables assigned in a function other than
+	// the one that declares them.
+	closureWritten map[tsc.Symbol]bool
+	// hoisted holds the nested function declarations lowered at the top of
+	// their block.
+	hoisted map[*tsast.Node]bool
+	// ahead holds the variables declared at the top of their block (or at
+	// package level).
+	ahead map[tsc.Symbol]bool
+}
+
+func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
+	a := &analysis{
+		c:              c,
+		decls:          map[tsc.Symbol]*tsast.Node{},
+		refs:           map[tsc.Symbol][]*tsast.Node{},
+		reads:          map[tsc.Symbol]int{},
+		closureWritten: map[tsc.Symbol]bool{},
+		hoisted:        map[*tsast.Node]bool{},
+		ahead:          map[tsc.Symbol]bool{},
+	}
+	root := file.AsNode()
+
+	// Declarations first: a reference may come before its declaration.
+	var functions, variables []*tsast.Node
+	walk(root, func(n *tsast.Node) {
+		switch n.Kind {
+		case tsast.KindVariableDeclaration, tsast.KindParameter, tsast.KindFunctionDeclaration:
+			if name := n.Name(); name != nil && tsast.IsIdentifier(name) {
+				if s := c.SymbolAtLocation(name); !s.IsZero() {
+					a.decls[s] = n
+				}
+			}
+			switch n.Kind {
+			case tsast.KindFunctionDeclaration:
+				functions = append(functions, n)
+			case tsast.KindVariableDeclaration:
+				variables = append(variables, n)
+			}
+		}
+	})
+
+	// References.
+	walk(root, func(n *tsast.Node) {
+		if !tsast.IsIdentifier(n) || tsast.IsDeclarationName(n) {
+			return
+		}
+		s := c.SymbolAtLocation(n)
+		decl, ok := a.decls[s]
+		if !ok {
+			return
+		}
+		a.refs[s] = append(a.refs[s], n)
+		write, plain := writeKind(n)
+		if !plain && !unreachable(n) {
+			a.reads[s]++
+		}
+		if write && container(n) != declContainer(decl) {
+			a.closureWritten[s] = true
+		}
+	})
+
+	// Hoisting: a nested function declaration is hoisted if it is
+	// referenced before its end (counting a reference inside a hoisted
+	// function as made at the top of that function's block). Hoisting one
+	// function can move references to another, hence the fixed point.
+	for changed := true; changed; {
+		changed = false
+		for _, f := range functions {
+			if a.hoisted[f] || isTopLevel(f) {
+				continue
+			}
+			if a.usedBefore(a.symbolOf(f), f.Parent, f.End()) {
+				a.hoisted[f] = true
+				changed = true
+			}
+		}
+	}
+
+	// Variables declared ahead.
+	for _, v := range variables {
+		stmt := v.Parent.Parent // VariableDeclaration → list → statement
+		if stmt == nil || stmt.Kind != tsast.KindVariableStatement {
+			continue // a loop variable: its scope is the loop
+		}
+		s := a.symbolOf(v)
+		if isTopLevel(stmt) && tsast.HasSyntacticModifier(stmt, tsast.ModifierFlagsExport) ||
+			a.usedBefore(s, stmt.Parent, v.End()) {
+			a.ahead[s] = true
+		}
+	}
+	return a
+}
+
+// symbolOf returns the symbol a declaration declares.
+func (a *analysis) symbolOf(decl *tsast.Node) tsc.Symbol {
+	return a.c.SymbolAtLocation(decl.Name())
+}
+
+// usedBefore reports whether the symbol s, declared in block, has a
+// reference whose effective position (see effectivePos) is before end.
+func (a *analysis) usedBefore(s tsc.Symbol, block *tsast.Node, end int) bool {
+	for _, r := range a.refs[s] {
+		if a.effectivePos(r, block) < end {
+			return true
+		}
+	}
+	return false
+}
+
+// effectivePos returns where the Go code for the reference r runs, as a
+// position in the TypeScript source, for a declaration in block: r's own
+// position, unless r is inside a function that is hoisted (to the top of its
+// block) or is a top-level function (a Go package-level function, which can
+// run at any time).
+func (a *analysis) effectivePos(r, block *tsast.Node) int {
+	pos := r.Pos()
+	for n := r.Parent; n != nil && n != block; n = n.Parent {
+		if n.Kind == tsast.KindFunctionDeclaration && (a.hoisted[n] || isTopLevel(n)) {
+			pos = min(pos, n.Parent.Pos())
+		}
+	}
+	return pos
+}
+
+// isConst reports whether the symbol cannot be assigned: a const variable or
+// a function declaration.
+func (a *analysis) isConst(s tsc.Symbol) bool {
+	d := a.decls[s]
+	switch {
+	case d == nil:
+		return true
+	case d.Kind == tsast.KindFunctionDeclaration:
+		return true
+	case d.Kind == tsast.KindVariableDeclaration:
+		return d.Parent.Flags&tsast.NodeFlagsConst != 0
+	}
+	return false
+}
+
+// mayWrite returns the variables that evaluating the expression n may
+// assign: those it assigns itself, and, if it calls a function, every
+// variable that some function assigns (closureWritten).
+func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
+	out := map[tsc.Symbol]bool{}
+	calls := false
+	walkExpr(n, func(e *tsast.Node) bool {
+		switch e.Kind {
+		case tsast.KindArrowFunction:
+			return false // defining a function runs none of it
+		case tsast.KindCallExpression:
+			if e.Expression().Kind != tsast.KindPropertyAccessExpression {
+				calls = true // push and console.log call no program code
+			}
+		case tsast.KindIdentifier:
+			if write, _ := writeKind(e); write {
+				if s := a.c.SymbolAtLocation(e); a.decls[s] != nil {
+					out[s] = true
+				}
+			}
+		}
+		return true
+	})
+	if calls {
+		for s := range a.closureWritten {
+			out[s] = true
+		}
+	}
+	return out
+}
+
+// readsUnordered returns the variables that the Go code for the expression n
+// reads outside a function call. Go evaluates the calls in an expression in
+// order, but leaves open when it reads a variable relative to them (and gc
+// reads it after a later call); a read that the lowering puts inside a call
+// (an argument, a method receiver) happens at that call. Constants are
+// left out: nothing can change them.
+func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
+	out := map[tsc.Symbol]bool{}
+	walkExpr(n, func(e *tsast.Node) bool {
+		switch e.Kind {
+		case tsast.KindCallExpression, tsast.KindElementAccessExpression, tsast.KindPropertyAccessExpression,
+			tsast.KindArrowFunction, tsast.KindTemplateExpression, tsast.KindPostfixUnaryExpression:
+			return false
+		case tsast.KindPrefixUnaryExpression:
+			switch e.AsPrefixUnaryExpression().Operator {
+			case tsast.KindTildeToken, tsast.KindPlusPlusToken, tsast.KindMinusMinusToken:
+				return false
+			}
+		case tsast.KindBinaryExpression:
+			switch op := e.AsBinaryExpression().OperatorToken.Kind; {
+			case op == tsast.KindPercentToken, op == tsast.KindAsteriskAsteriskToken, tsast.IsAssignmentOperator(op):
+				return false
+			case op == tsast.KindPlusToken && a.c.BaseTypeOfLiteralType(a.c.TypeAtLocation(e)).Kind() == tsc.KindString:
+				return false
+			}
+		case tsast.KindIdentifier:
+			if s := a.c.SymbolAtLocation(e); a.decls[s] != nil && !a.isConst(s) {
+				out[s] = true
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// writeKind reports whether the identifier n is assigned (the target of an
+// assignment, compound assignment, ++ or --), and whether it is the target
+// of a plain '=' assignment, which does not read it.
+func writeKind(n *tsast.Node) (write, plain bool) {
+	child, p := n, n.Parent
+	for p != nil && p.Kind == tsast.KindParenthesizedExpression {
+		child, p = p, p.Parent
+	}
+	if p == nil {
+		return false, false
+	}
+	switch p.Kind {
+	case tsast.KindBinaryExpression:
+		b := p.AsBinaryExpression()
+		if b.Left == child && tsast.IsAssignmentOperator(b.OperatorToken.Kind) {
+			return true, b.OperatorToken.Kind == tsast.KindEqualsToken
+		}
+	case tsast.KindPrefixUnaryExpression:
+		op := p.AsPrefixUnaryExpression().Operator
+		return op == tsast.KindPlusPlusToken || op == tsast.KindMinusMinusToken, false
+	case tsast.KindPostfixUnaryExpression:
+		return true, false
+	}
+	return false, false
+}
+
+// unreachable reports whether n is in a statement that the binder found
+// unreachable (after a return, break or continue, or after an if whose
+// branches all end so): lowering leaves such statements out (see
+// lowerer.block), so references there do not count as reads.
+func unreachable(n *tsast.Node) bool {
+	for p := n; p != nil; p = p.Parent {
+		if p.Flags&tsast.NodeFlagsUnreachable != 0 {
+			return true
+		}
+		switch p.Kind {
+		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
+			return false
+		}
+	}
+	return false
+}
+
+// container returns the function (declaration or arrow function) or source
+// file that n is in.
+func container(n *tsast.Node) *tsast.Node {
+	for p := n.Parent; p != nil; p = p.Parent {
+		switch p.Kind {
+		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
+			return p
+		}
+	}
+	return nil
+}
+
+// declContainer returns the function or source file whose variable the
+// declaration decl declares: the function itself for a parameter.
+func declContainer(decl *tsast.Node) *tsast.Node {
+	if decl.Kind == tsast.KindParameter {
+		return decl.Parent
+	}
+	return container(decl)
+}
+
+// isTopLevel reports whether the statement n is a statement of the source
+// file itself.
+func isTopLevel(n *tsast.Node) bool {
+	return n.Parent != nil && n.Parent.Kind == tsast.KindSourceFile
+}
+
+// walk calls f on every node under root, in source order (root excluded).
+func walk(root *tsast.Node, f func(*tsast.Node)) {
+	var visit func(n *tsast.Node) bool
+	visit = func(n *tsast.Node) bool {
+		f(n)
+		n.ForEachChild(visit)
+		return false
+	}
+	root.ForEachChild(visit)
+}
+
+// walkExpr calls f on n and the nodes under it, in source order, and does not
+// go into the children of a node for which f returns false.
+func walkExpr(n *tsast.Node, f func(*tsast.Node) bool) {
+	var visit func(n *tsast.Node) bool
+	visit = func(n *tsast.Node) bool {
+		if f(n) {
+			n.ForEachChild(visit)
+		}
+		return false
+	}
+	visit(n)
+}

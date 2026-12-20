@@ -319,3 +319,19 @@ func parseFloat(s string) float64 {
 	}
 	return parseDecimal(s[:len(s)-len(body)+n])
 }
+
+// Num returns x. Generated code wraps a numeric constant in Num where Go
+// would otherwise evaluate a constant expression at compile time, exactly
+// and with compile-time checks, rather than at run time with float64
+// arithmetic as JavaScript does: 0.1 + 0.2 is written rt.Num(0.1) + 0.2, 1 / 0
+// is rt.Num(1) / 0, and -0 is -rt.Num(0). It also wraps a variable read that
+// must happen before a later call in the same expression (see Val). The call
+// is inlined: it costs nothing at run time.
+func Num(x float64) float64 { return x }
+
+// Val returns v. Generated code wraps a variable read in Val where JavaScript
+// reads the variable before a call later in the same expression that may
+// assign it: Go evaluates the calls of an expression in order, but may read
+// a variable after them (in x + f(), gc reads x after calling f). As a call,
+// Val(x) is evaluated in order. The call is inlined.
+func Val[T any](v T) T { return v }

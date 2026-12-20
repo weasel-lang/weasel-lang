@@ -1,6 +1,7 @@
 package subset
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,11 +9,12 @@ import (
 	"testing"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
 
 // plannedCases are the conformance cases (testdata/conformance) that the
-// allow-list names. The lowering tasks (WSL-T-0009, WSL-T-0010) create them;
-// a name that is not here is a typo.
+// allow-list names. Each must exist; a name that is not here is a typo.
 var plannedCases = []string{
 	"arith.ts",
 	"arrays.ts",
@@ -36,7 +38,7 @@ var plannedCases = []string{
 
 // TestAllowListNamesConformanceCases enforces the convention of allowList:
 // every entry names the conformance cases that cover it, from the planned
-// set, and every planned case covers some entry.
+// set, and every planned case covers some entry and exists.
 func TestAllowListNamesConformanceCases(t *testing.T) {
 	used := map[string]bool{}
 	for kind, e := range allowList {
@@ -61,9 +63,7 @@ func TestAllowListNamesConformanceCases(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		// The lowering does not exist yet, so neither do these cases.
-		// TODO(WSL-T-0010): make this an error once the corpus exists.
-		t.Logf("conformance cases not written yet: %s", strings.Join(missing, ", "))
+		t.Errorf("planned conformance cases missing from testdata/conformance: %s", strings.Join(missing, ", "))
 	}
 }
 
@@ -93,3 +93,66 @@ func TestAllowListIsTheSlice(t *testing.T) {
 		}
 	}
 }
+
+// TestConformanceCoversAllowList checks that each allow-list entry's kind
+// occurs in at least one of the conformance cases the entry names, so that
+// every construct of the slice is lowered and run against Node.js. (The
+// harness's TestConformance runs the cases.)
+func TestConformanceCoversAllowList(t *testing.T) {
+	kinds := map[string]map[ast.Kind]bool{} // case → kinds it contains
+	for _, name := range plannedCases {
+		src, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		for file, content := range map[string]string{"tsconfig.json": tsconfigForTests, "main.ts": string(src)} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, ds := tsc.Load(context.Background(), dir)
+		if p == nil || len(ds) != 0 {
+			t.Fatalf("%s: %v", name, ds)
+		}
+		seen := map[ast.Kind]bool{}
+		var visit func(n *ast.Node) bool
+		visit = func(n *ast.Node) bool {
+			seen[n.Kind] = true
+			switch n.Kind {
+			case ast.KindPrefixUnaryExpression:
+				seen[n.AsPrefixUnaryExpression().Operator] = true
+			case ast.KindPostfixUnaryExpression:
+				seen[n.AsPostfixUnaryExpression().Operator] = true
+			}
+			n.ForEachChild(visit)
+			return false
+		}
+		for _, f := range p.UserFiles() {
+			visit(f.AsNode())
+		}
+		p.Close()
+		kinds[name] = seen
+	}
+	for kind, e := range allowList {
+		covered := false
+		for _, name := range strings.Fields(e.conformance) {
+			covered = covered || kinds[name][kind]
+		}
+		if !covered {
+			t.Errorf("%v: none of the conformance cases %s contains it", kind, e.conformance)
+		}
+	}
+}
+
+// tsconfigForTests is the harness's standard tsconfig.json for a
+// single-file case.
+const tsconfigForTests = `{
+    "compilerOptions": {
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "target": "esnext",
+        "module": "esnext"
+    }
+}
+`

@@ -1,0 +1,404 @@
+package lower
+
+import (
+	"fmt"
+	"go/ast"
+	"go/token"
+	"runtime/debug"
+	"strconv"
+
+	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/emit"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/names"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
+)
+
+// Lower translates p, a program that the subset validator accepted, into a
+// Go program: package main, importing the runtime as rt, with the TypeScript
+// position of every statement and declaration recorded in the unit.
+//
+// Lowering does not check the program again: a construct it does not expect
+// is a bug in weasel-ts, reported as an internal error (WSL9001) at the
+// TypeScript position, never compiled by guesswork. The one exception is a
+// function value that would need an adapter to fit the function type it is
+// assigned to (such as a function returning a number passed where a void
+// callback is expected); that is reported as not supported yet (WSL2002).
+func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
+	files := p.UserFiles()
+	if len(files) != 1 {
+		return nil, []diag.Diagnostic{diag.Internal.Global("Lowering expects exactly one source file, got %d.", len(files))}
+	}
+	l := &lowerer{
+		c:     p.Checker(),
+		m:     typemap.New(p.Checker()),
+		file:  files[0],
+		names: map[tsc.Symbol]string{},
+	}
+	defer func() {
+		// A panic here is a bug in weasel-ts or tsc; report it as one
+		// rather than crash.
+		if r := recover(); r != nil {
+			unit = nil
+			ds = append(l.diags, diag.Internal.Global("Lowering failed: %v\n%s", r, debug.Stack()))
+		}
+	}()
+	unit = l.lowerFile()
+	if diag.HasErrors(l.diags) {
+		return nil, l.diags
+	}
+	return unit, l.diags
+}
+
+// lowerer holds the state of lowering one source file.
+type lowerer struct {
+	c    *tsc.Checker
+	m    *typemap.Mapper
+	file *tsast.SourceFile
+	unit *emit.Unit
+	a    *analysis
+
+	diags []diag.Diagnostic
+
+	// names maps each declared symbol to its Go identifier.
+	names map[tsc.Symbol]string
+	// pkg is the package scope; scope is the current scope.
+	pkg, scope *names.Scope
+	// fn is the function being lowered (the program body counts as a
+	// function without a result).
+	fn *function
+	// usesMath records that the generated code calls package math.
+	usesMath bool
+}
+
+// function is what lowering needs to know about the function whose body it
+// is lowering.
+type function struct {
+	// result is the Go representation of the function's result: Void for
+	// none.
+	result typemap.Rep
+}
+
+// value is a lowered expression.
+type value struct {
+	// x is the Go expression; nil for the value undefined (rep Undefined),
+	// which has no Go expression of its own.
+	x ast.Expr
+	// rep is the representation of x.
+	rep typemap.Rep
+	// k is non-nil if x is a Go untyped numeric constant expression (see
+	// num.go).
+	k *numConst
+	// pure reports that evaluating x has no effect and cannot fail, so it
+	// may be dropped (as the operand of a conversion to undefined).
+	pure bool
+}
+
+// --- Diagnostics ---
+
+// posOf returns the TypeScript position of n.
+func posOf(n *tsast.Node) emit.Pos {
+	p := tsc.PositionOf(n)
+	return emit.Pos{File: p.File, Line: p.Line, Col: p.Col}
+}
+
+// internal reports an internal error at n: lowering met something the
+// validated subset should not contain.
+func (l *lowerer) internal(n *tsast.Node, format string, args ...any) {
+	p := tsc.PositionOf(n)
+	l.diags = append(l.diags, diag.Internal.At(p.File, p.Line, p.Col, "Internal error while lowering to Go: "+format, args...))
+}
+
+// unsupported reports a construct that lowering cannot translate yet.
+func (l *lowerer) unsupported(n *tsast.Node, format string, args ...any) {
+	p := tsc.PositionOf(n)
+	l.diags = append(l.diags, diag.UnsupportedSyntax.At(p.File, p.Line, p.Col, format, args...))
+}
+
+// bad returns a placeholder value after an error has been reported. The
+// unit is not used when there are errors.
+func bad(rep typemap.Rep) value {
+	return value{x: ident("_"), rep: rep}
+}
+
+// at records the TypeScript position of n for the statement s and returns s.
+func at[S ast.Node](l *lowerer, s S, n *tsast.Node) S {
+	return emit.At(l.unit, s, posOf(n))
+}
+
+// --- Types ---
+
+// repOf returns the representation of a variable, parameter or element of
+// type t.
+func (l *lowerer) repOf(t tsc.Type, node *tsast.Node) typemap.Rep {
+	r, err := l.m.Of(t)
+	if err != nil {
+		l.internal(node, "%v", err)
+		return typemap.Float64
+	}
+	return r
+}
+
+// valueRepOf returns the representation of an expression of type t (which
+// may be undefined).
+func (l *lowerer) valueRepOf(t tsc.Type, node *tsast.Node) typemap.Rep {
+	r, err := l.m.ValueOf(t)
+	if err != nil {
+		l.internal(node, "%v", err)
+		return typemap.Float64
+	}
+	return r
+}
+
+// declaredRep returns the representation of the variable, parameter or
+// function that s names: that of its declared type.
+func (l *lowerer) declaredRep(s tsc.Symbol, node *tsast.Node) typemap.Rep {
+	return l.repOf(l.c.TypeOfSymbol(s), node)
+}
+
+// signature returns the Func representation of a function declaration or
+// arrow function.
+func (l *lowerer) signature(fn *tsast.Node) typemap.Rep {
+	r, err := l.m.SignatureOf(l.c.SignatureFromDeclaration(fn))
+	if err != nil {
+		l.internal(fn, "%v", err)
+		return typemap.FuncOf(nil, typemap.Void)
+	}
+	return r
+}
+
+// goType returns the Go type of r.
+func (l *lowerer) goType(r typemap.Rep, node *tsast.Node) ast.Expr {
+	t := r.GoType()
+	if t == nil {
+		l.internal(node, "the representation %s has no Go type", r)
+		return ident("_")
+	}
+	return t
+}
+
+// baseKind returns the kind of the type of the expression n, with literal
+// types widened to their primitive.
+func (l *lowerer) baseKind(n *tsast.Node) tsc.TypeKind {
+	return l.c.BaseTypeOfLiteralType(l.c.TypeAtLocation(n)).Kind()
+}
+
+// --- Names ---
+
+// declare gives the declaration decl (a variable, parameter or function) a
+// Go name in the current scope.
+func (l *lowerer) declare(decl *tsast.Node, exported bool) string {
+	name := decl.Name()
+	s := l.c.SymbolAtLocation(name)
+	if s.IsZero() {
+		l.internal(decl, "the declaration of '%s' has no symbol", name.Text())
+		return "_"
+	}
+	goName := l.scope.Declare(name.Text(), exported)
+	l.names[s] = goName
+	return goName
+}
+
+// nameOf returns the Go name of the declaration with symbol s.
+func (l *lowerer) nameOf(s tsc.Symbol, node *tsast.Node) string {
+	n, ok := l.names[s]
+	if !ok {
+		l.internal(node, "'%s' has no Go name", s.Name())
+		return "_"
+	}
+	return n
+}
+
+// enter starts a nested scope, and returns the function that leaves it.
+func (l *lowerer) enter() func() {
+	outer := l.scope
+	l.scope = names.NewScope(outer)
+	return func() { l.scope = outer }
+}
+
+// --- The file ---
+
+// lowerFile lowers the source file into a Go file: package-level variables
+// (the top-level variables that functions use), the top-level functions,
+// and main, which runs the top-level statements in rt.Main.
+func (l *lowerer) lowerFile() *emit.Unit {
+	file := &ast.File{Name: ident("main")}
+	l.unit = emit.NewUnit(file)
+	l.a = analyze(l.c, l.file)
+	l.pkg = names.NewScope(nil)
+	l.pkg.Reserve("math")
+	l.scope = l.pkg
+
+	stmts := l.file.Statements.Nodes
+	// Every top-level name goes into the package scope, also those of
+	// variables local to main, so that none hides another.
+	l.declareBlock(stmts, true)
+
+	var vars, funcs []ast.Decl
+	for _, s := range stmts {
+		switch s.Kind {
+		case tsast.KindVariableStatement:
+			for _, d := range s.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
+				if sym := l.a.symbolOf(d); l.a.ahead[sym] {
+					rep := l.declaredRep(sym, d)
+					spec := &ast.ValueSpec{Names: []*ast.Ident{ident(l.names[sym])}, Type: l.goType(rep, d)}
+					vars = append(vars, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, d))
+				}
+			}
+		case tsast.KindFunctionDeclaration:
+			funcs = append(funcs, l.funcDecl(s))
+		}
+	}
+
+	l.fn = &function{result: typemap.Void}
+	restore := l.enter()
+	body := l.block(stmts, true)
+	restore()
+	mainLit := &ast.FuncLit{Type: &ast.FuncType{Params: &ast.FieldList{}}, Body: &ast.BlockStmt{List: body}}
+	mainBody := at(l, &ast.ExprStmt{X: rtCall("Main", mainLit)}, l.file.AsNode())
+	mainDecl := &ast.FuncDecl{
+		Name: ident("main"),
+		Type: &ast.FuncType{Params: &ast.FieldList{}},
+		Body: &ast.BlockStmt{List: []ast.Stmt{mainBody}},
+	}
+	l.unit.SetPos(mainDecl, emit.Pos{File: l.file.FileName().AsString(), Line: 1, Col: 1})
+
+	imports := &ast.GenDecl{Tok: token.IMPORT}
+	if l.usesMath {
+		imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit("math")})
+	}
+	imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit(emit.RTImportPath)})
+	if len(imports.Specs) > 1 {
+		imports.Lparen = 1 // print as a parenthesized list
+	}
+	file.Decls = append(file.Decls, imports)
+	file.Decls = append(file.Decls, vars...)
+	file.Decls = append(file.Decls, funcs...)
+	file.Decls = append(file.Decls, mainDecl)
+	return l.unit
+}
+
+// funcDecl lowers a top-level function declaration to a Go function.
+func (l *lowerer) funcDecl(n *tsast.Node) *ast.FuncDecl {
+	name := l.names[l.a.symbolOf(n)]
+	typ, body := l.function(n)
+	return at(l, &ast.FuncDecl{Name: ident(name), Type: typ, Body: body}, n)
+}
+
+// function lowers a function declaration or arrow function: its Go
+// signature and body.
+func (l *lowerer) function(n *tsast.Node) (*ast.FuncType, *ast.BlockStmt) {
+	return l.functionAs(n, l.signature(n))
+}
+
+// functionAs lowers a function declaration or arrow function with the
+// signature sig: its own, or (for an arrow function, see arrowFunction) one
+// with more parameters, which the function ignores, or without a result,
+// where the function's result is dropped.
+func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *ast.BlockStmt) {
+	outerFn := l.fn
+	l.fn = &function{result: sig.Result()}
+	defer func() { l.fn = outerFn }()
+	defer l.enter()()
+
+	params := n.Parameters()
+	if len(params) > len(sig.Params()) {
+		l.internal(n, "the signature has %d parameters, the declaration %d", len(sig.Params()), len(params))
+		return &ast.FuncType{Params: &ast.FieldList{}}, &ast.BlockStmt{}
+	}
+	typ := &ast.FuncType{Params: &ast.FieldList{}}
+	var prev typemap.Rep
+	for i, rep := range sig.Params() {
+		goName := "_" // a parameter the function does not declare
+		at := n
+		if i < len(params) {
+			goName = l.declare(params[i], false)
+			at = params[i]
+		}
+		// Consecutive parameters of one type share it: func(a, b float64).
+		if i > 0 && rep.Equal(prev) {
+			f := typ.Params.List[len(typ.Params.List)-1]
+			f.Names = append(f.Names, ident(goName))
+			continue
+		}
+		typ.Params.List = append(typ.Params.List, &ast.Field{Names: []*ast.Ident{ident(goName)}, Type: l.goType(rep, at)})
+		prev = rep
+	}
+	if r := sig.Result(); r.HasGoType() {
+		typ.Results = &ast.FieldList{List: []*ast.Field{{Type: l.goType(r, n)}}}
+	}
+
+	var list []ast.Stmt
+	body := n.Body()
+	if body.Kind == tsast.KindBlock {
+		list = l.block(body.AsBlock().Statements.Nodes, false)
+	} else {
+		// An arrow function with an expression body.
+		if sig.Result().Kind() == typemap.KindVoid {
+			list = l.exprStmt(body)
+		} else {
+			v := l.convert(l.expr(body), sig.Result(), body)
+			list = []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, body)}
+		}
+	}
+	list = l.implicitReturn(list, n)
+	return typ, &ast.BlockStmt{List: list}
+}
+
+// implicitReturn completes a function body that Go does not see ending in a
+// terminating statement. A function whose result can be undefined returns
+// undefined at its end, as in JavaScript. For any other result type the
+// checker has proved the end unreachable (a function of type number must
+// return a number), and the body ends with a panic that Go requires.
+func (l *lowerer) implicitReturn(list []ast.Stmt, fn *tsast.Node) []ast.Stmt {
+	r := l.fn.result
+	if r.Kind() == typemap.KindVoid || isTerminatingList(list) {
+		return list
+	}
+	end := fn.Body()
+	var s ast.Stmt
+	switch {
+	case r.Kind() == typemap.KindOpt:
+		s = &ast.ReturnStmt{Results: []ast.Expr{typemap.NoneOf.Apply(nil, r)}}
+	case r.IsReference():
+		s = &ast.ReturnStmt{Results: []ast.Expr{ident("nil")}}
+	default:
+		s = &ast.ExprStmt{X: &ast.CallExpr{Fun: ident("panic"), Args: []ast.Expr{strLit("unreachable")}}}
+	}
+	return append(list, at(l, s, end))
+}
+
+// mathCall returns math.name(args...) and records the import.
+func (l *lowerer) mathCall(name string, args ...ast.Expr) *ast.CallExpr {
+	l.usesMath = true
+	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: ident("math"), Sel: ident(name)}, Args: args}
+}
+
+// quote returns the Go literal for a JavaScript string value held as WTF-8
+// (as tsc's scanner holds string literals): printable characters as they
+// are, and the bytes of lone surrogates, which are not valid UTF-8, as \x
+// escapes.
+func quote(s string) *ast.BasicLit {
+	return &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(normalizeWTF8(s))}
+}
+
+// normalizeWTF8 joins a high surrogate followed by a low surrogate, each
+// encoded on its own (as CESU-8 encodes them), into the four-byte encoding of
+// their code point, so that equal JavaScript strings are equal Go strings
+// (see rt.StrConcat).
+func normalizeWTF8(s string) string {
+	for i := 0; i+6 <= len(s); i++ {
+		if s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xAF && s[i+3] == 0xED && s[i+4] >= 0xB0 && s[i+4] <= 0xBF {
+			hi := rune(s[i+1]&0x0F)<<6 | rune(s[i+2]&0x3F) + 0xD800
+			lo := rune(s[i+4]&0x0F)<<6 | rune(s[i+5]&0x3F) + 0xDC00
+			r := 0x10000 + (hi-0xD800)<<10 + (lo - 0xDC00)
+			return s[:i] + string(r) + normalizeWTF8(s[i+6:])
+		}
+	}
+	return s
+}
+
+// describeKind names a node kind for internal error messages.
+func describeKind(n *tsast.Node) string { return fmt.Sprintf("%v", n.Kind) }

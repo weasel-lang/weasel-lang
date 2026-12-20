@@ -42,14 +42,16 @@ func corpusCases(t *testing.T, kind string) []harness.Case {
 }
 
 // TestConformance runs every conformance case natively and on Node.js and
-// requires the same stdout, stderr and exit code.
+// requires the same stdout, stderr and exit code, and a generated Go module
+// that go vet accepts. (The emitter itself checks that the generated Go is
+// gofmt-clean and passes the go/types self-check.)
 func TestConformance(t *testing.T) {
 	version, err := harness.CheckNode(t.Context(), *nodeFlag)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("reference: Node.js %s; timeout per program %v", version, *caseTimeout)
-	cfg := harness.Config{Pipeline: driver.Default, Node: *nodeFlag, Timeout: *caseTimeout}
+	cfg := harness.Config{Pipeline: driver.Default, Node: *nodeFlag, Timeout: *caseTimeout, Vet: true}
 	for _, c := range corpusCases(t, "conformance") {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()

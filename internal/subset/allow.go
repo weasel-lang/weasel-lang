@@ -6,7 +6,7 @@ import "github.com/microsoft/TypeScript/tsc/internal/ast"
 type entry struct {
 	// conformance names the conformance cases (testdata/conformance/*.ts,
 	// separated by spaces) that cover the construct end to end, natively and
-	// on Node.js. The lowering tasks (WSL-T-0009, WSL-T-0010) create them.
+	// on Node.js. Each must exist (TestAllowListNamesConformanceCases).
 	conformance string
 	// check, if not nil, validates a node of this kind beyond its kind: its
 	// shape (no 'var', no label, no '?.'), its operand types, or which

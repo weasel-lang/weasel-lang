@@ -37,6 +37,9 @@ const (
 	// BadCase: the case itself is malformed, such as a rejection case
 	// without expectations.
 	BadCase ProblemKind = "bad case"
+	// VetFailed: go vet reports problems in the generated Go module of a
+	// conformance case (with Config.Vet).
+	VetFailed ProblemKind = "go vet failed"
 	// GoldenDiffers: the generated Go differs from the golden file.
 	GoldenDiffers ProblemKind = "golden file differs"
 	// GoldenMissing: the golden file does not exist.

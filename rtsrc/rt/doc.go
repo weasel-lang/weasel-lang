@@ -37,9 +37,18 @@
 // Output (ConsoleLog, ConsoleError) is written as valid UTF-8, the way
 // Node.js writes it: a lone surrogate becomes U+FFFD.
 //
+// # Numbers
+//
+// Pow is JavaScript's ** (with the results Node.js computes, which Go's
+// math.Pow does not always give). Num and Val are identity functions that
+// generated code uses to keep Go from folding JavaScript arithmetic into
+// compile-time constants, and to fix the order of evaluation.
+//
 // # Traps
 //
 // An operation that the supported subset leaves undefined, such as writing
 // past the end of an array, traps: it panics with a *Trap, and Main reports
-// the trap and exits with TrapExitCode.
+// the trap, with the file and line of the generated code that trapped (which
+// line directives map to the TypeScript source), and exits with
+// TrapExitCode.
 package rt

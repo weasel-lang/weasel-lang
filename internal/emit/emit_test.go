@@ -422,7 +422,8 @@ func TestPanicNamesTypeScriptLine(t *testing.T) {
 }
 
 // TestTrap checks the trap path through rt.Main: exit code 70 and a
-// message, no stack trace.
+// message with the TypeScript position of the trap (through the line
+// directive), no stack trace.
 func TestTrap(t *testing.T) {
 	goTool(t)
 	tsFile, genDir := project(t)
@@ -430,7 +431,8 @@ func TestTrap(t *testing.T) {
 	u := emit.NewUnit(file(importDecl(emit.RTImportPath), mainDecl(trap)))
 	u.SetPos(trap, emit.Pos{File: tsFile, Line: 1, Col: 1})
 	code, stdout, stderr := run(t, buildUnit(t, u, genDir))
-	if code != 70 || stdout != "" || stderr != "weasel: runtime error: boom\n" {
+	if code != 70 || stdout != "" || !strings.HasPrefix(stderr, "weasel: runtime error: boom\n    at ") ||
+		!strings.HasSuffix(stderr, "main.ts:1\n") || strings.Count(stderr, "\n") != 2 {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

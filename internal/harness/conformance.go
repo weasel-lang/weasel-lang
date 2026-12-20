@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/driver"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/emit"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
 
@@ -33,6 +35,9 @@ type Config struct {
 	// DefaultTimeout. It applies to the native executable and to Node.js
 	// separately, not to compilation.
 	Timeout time.Duration
+	// Vet makes RunConformance also run go vet on the generated Go module
+	// of each case it builds; a report is a VetFailed problem.
+	Vet bool
 }
 
 // RunConformance runs a conformance case in workDir, a fresh directory: it
@@ -159,7 +164,23 @@ func (cfg Config) build(ctx context.Context, res *Result, project, binDir string
 		res.add(BuildFailed, "weasel build reports errors (listed below)")
 		return "", false
 	}
+	if cfg.Vet {
+		if err := withBuildSlot(ctx, func() { vet(ctx, res, out.GenDir) }); err != nil {
+			res.add(VetFailed, "%v", err)
+		}
+	}
 	return out.Exe, true
+}
+
+// vet runs go vet on the generated module in genDir, in the environment
+// weasel builds it in, and records what it reports as a VetFailed problem.
+func vet(ctx context.Context, res *Result, genDir string) {
+	cmd := exec.CommandContext(ctx, "go", "vet", "./...")
+	cmd.Dir = genDir
+	cmd.Env = emit.BuildEnv(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		res.add(VetFailed, "go vet on %s: %v\n%s", genDir, err, limitLines(string(out), maxReportLines))
+	}
 }
 
 // compare records the differences between the native and the reference
