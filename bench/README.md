@@ -61,12 +61,12 @@ Node.js's JIT time to warm up.
 - Build is the time of `weasel build`, with Go's build cache warm from the
   previous builds.
 
-## What the numbers say (at df4864e, Apple M4)
+## What the numbers say (at a9426be, Apple M4; see results.md)
 
 - **Startup and memory are the clear win.** A weasel executable starts in
-  about 2.6 ms and 4.5 MiB, against 44 ms and 39 MiB for Node.js (17× and 9×)
+  about 2.5 ms and 4.5 MiB, against 44 ms and 39 MiB for Node.js (18× and 9×)
   and 6.4 ms and 13 MiB for Bun. For short runs, that is the whole story.
-- **Compute is about even with Node.js once its JIT is warm.** `fib` is 2.6×
+- **Compute is about even with Node.js once its JIT is warm.** `fib` is 2.7×
   faster than Node.js and the same speed as hand-written Go; `mandelbrot` and
   `spectral_norm` are level with Node.js (0.93× and 1.0×).
 - **Lowering overhead shows in array-heavy code.** `sieve` is 3.5× and
