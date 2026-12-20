@@ -26,7 +26,9 @@
 // # The allow-list
 //
 // Every other node must be on the allow-list (allowList, one table keyed by
-// node kind), which is exactly the language slice of WSL-I-0001. Adding an
+// node kind): the language slice of WSL-I-0001, and the constructs that the
+// tasks of WSL-I-0004 have added (so far ?:, ??, ??=, do…while, labels and
+// the bitwise operators, WSL-T-0018). Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
 // reported as not supported yet (WSL2002, or WSL2001 for a type written in an
@@ -43,9 +45,17 @@
 //   - the value of a string literal or of a template literal's text must not
 //     hold a lone surrogate, which UTF-8 cannot represent (WSL2002,
 //     WSL-A-0004); a surrogate pair written as two escapes is one code point;
-//   - operand types: '&&', '||', '!' and conditions take booleans; arithmetic
-//     and comparison take numbers; '+' adds numbers or concatenates a string
-//     with a primitive; console.log prints primitives and undefined;
+//   - operand types: '&&', '||', '!' and conditions (of if, the loops and
+//     '?:') take booleans; arithmetic, comparison and the bitwise and shift
+//     operators take numbers; '+' adds numbers or concatenates a string with
+//     a primitive; console.log prints primitives and undefined;
+//   - the type of a conditional expression, and of '??', must have a Go
+//     representation (or be void, for a conditional statement);
+//   - the left operand of '??' must have a type that includes undefined (for
+//     '??=', the variable's declared type), else its right operand could
+//     never run: tsc reports that only for some operands, so weasel-ts checks
+//     it. '??=' assigns variables only;
+//   - labels go on loops and blocks (or on another label) only;
 //   - the type of every variable, parameter and function result must have a
 //     Go representation (internal/typemap); if not, WSL2001 at the
 //     declaration, or WSL2004 if the type is or contains any.

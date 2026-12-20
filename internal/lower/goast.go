@@ -118,11 +118,13 @@ func unary(op token.Token, x ast.Expr) *ast.UnaryExpr {
 
 // isTerminating reports whether the Go statement s is a terminating
 // statement as the Go specification defines it, for the statements lowering
-// generates (no labels, goto, switch or select).
+// generates (no switch or select).
 func isTerminating(s ast.Stmt) bool {
 	switch s := s.(type) {
 	case *ast.ReturnStmt:
 		return true
+	case *ast.BranchStmt:
+		return s.Tok == token.GOTO
 	case *ast.ExprStmt:
 		if c, ok := s.X.(*ast.CallExpr); ok {
 			if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "panic" {
@@ -134,7 +136,12 @@ func isTerminating(s ast.Stmt) bool {
 	case *ast.IfStmt:
 		return s.Else != nil && isTerminating(s.Body) && isTerminating(s.Else)
 	case *ast.ForStmt:
-		return s.Cond == nil && !hasBreak(s.Body)
+		return s.Cond == nil && !hasBreak(s.Body, "")
+	case *ast.LabeledStmt:
+		if f, ok := s.Stmt.(*ast.ForStmt); ok {
+			return f.Cond == nil && !hasBreak(f.Body, s.Label.Name)
+		}
+		return isTerminating(s.Stmt)
 	}
 	return false
 }
@@ -146,19 +153,33 @@ func isTerminatingList(list []ast.Stmt) bool {
 }
 
 // hasBreak reports whether body holds a break that leaves the loop whose body
-// it is: one that is not inside a nested loop or function literal.
-func hasBreak(body *ast.BlockStmt) bool {
+// it is: an unlabelled one that is not inside a nested loop (or switch), or,
+// if the loop has the label label, a break with that label. Function
+// literals have breaks of their own.
+func hasBreak(body *ast.BlockStmt, label string) bool {
 	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.ForStmt, *ast.RangeStmt, *ast.FuncLit:
-			return false
-		case *ast.BranchStmt:
-			if n.Tok == token.BREAK {
-				found = true
+	var inspect func(n ast.Node, nested bool)
+	inspect = func(n ast.Node, nested bool) {
+		ast.Inspect(n, func(c ast.Node) bool {
+			if found || c == nil {
+				return false
 			}
-		}
-		return !found
-	})
+			switch c := c.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+				if c != n {
+					inspect(c, true)
+					return false
+				}
+			case *ast.BranchStmt:
+				if c.Tok == token.BREAK && (c.Label == nil && !nested || c.Label != nil && c.Label.Name == label) {
+					found = true
+				}
+			}
+			return true
+		})
+	}
+	inspect(body, false)
 	return found
 }

@@ -19,15 +19,20 @@ var plannedCases = []string{
 	"arith.ts",
 	"arrays.ts",
 	"assign.ts",
+	"bitwise.ts",
 	"closures.ts",
 	"compare.ts",
+	"conditional.ts",
 	"console.ts",
 	"control_flow.ts",
+	"do_while.ts",
 	"equality.ts",
 	"for_of.ts",
 	"functions.ts",
+	"labels.ts",
 	"literals.ts",
 	"logic.ts",
+	"nullish.ts",
 	"strings.ts",
 	"sum.ts",
 	"template.ts",
@@ -67,24 +72,23 @@ func TestAllowListNamesConformanceCases(t *testing.T) {
 	}
 }
 
-// TestAllowListIsTheSlice pins the allow-list to the slice of WSL-I-0001:
-// in particular, none of the constructs that the slice leaves out may slip
-// in.
+// TestAllowListIsTheSlice pins the allow-list to the slice of WSL-I-0001
+// and the tasks of WSL-I-0004 done so far: in particular, none of the
+// constructs that they leave out may slip in.
 func TestAllowListIsTheSlice(t *testing.T) {
 	for _, k := range []ast.Kind{
 		ast.KindClassDeclaration, ast.KindInterfaceDeclaration, ast.KindTypeAliasDeclaration, ast.KindEnumDeclaration,
 		ast.KindImportDeclaration, ast.KindExportDeclaration, ast.KindObjectLiteralExpression, ast.KindNewExpression,
-		ast.KindConditionalExpression, ast.KindFunctionExpression, ast.KindNullKeyword, ast.KindThisKeyword,
-		ast.KindSwitchStatement, ast.KindDoStatement, ast.KindForInStatement, ast.KindLabeledStatement,
+		ast.KindFunctionExpression, ast.KindNullKeyword, ast.KindThisKeyword,
+		ast.KindSwitchStatement, ast.KindForInStatement,
 		ast.KindThrowStatement, ast.KindTryStatement, ast.KindEmptyStatement, ast.KindSpreadElement,
-		ast.KindAmpersandToken, ast.KindBarToken, ast.KindCaretToken, ast.KindLessThanLessThanToken,
-		ast.KindGreaterThanGreaterThanToken, ast.KindGreaterThanGreaterThanGreaterThanToken,
-		ast.KindQuestionQuestionToken, ast.KindCommaToken, ast.KindInKeyword, ast.KindInstanceOfKeyword,
+		ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken,
+		ast.KindCommaToken, ast.KindInKeyword, ast.KindInstanceOfKeyword,
 		ast.KindAnyKeyword, ast.KindUnknownKeyword, ast.KindTupleType, ast.KindTypeLiteral, ast.KindNonNullExpression,
 		ast.KindTypeAssertionExpression, ast.KindAsyncKeyword, ast.KindDefaultKeyword,
 	} {
 		if _, ok := allowList[k]; ok {
-			t.Errorf("%v is on the allow-list, but not in the slice of WSL-I-0001", k)
+			t.Errorf("%v is on the allow-list, but not in the supported subset", k)
 		}
 	}
 	for k := range unsupportedMessages {

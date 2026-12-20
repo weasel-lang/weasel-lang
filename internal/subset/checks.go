@@ -226,8 +226,9 @@ func (v *validator) forStatement(n *ast.Node) bool {
 	return true
 }
 
-// condition requires a boolean condition: JavaScript's truthiness of
-// numbers, strings and undefined is not supported yet.
+// condition requires a boolean condition (of an if, a loop or '?:'):
+// JavaScript's truthiness of numbers, strings and undefined is not
+// supported yet.
 func (v *validator) condition(e *ast.Node) {
 	if e == nil {
 		return
@@ -253,15 +254,97 @@ func (v *validator) forOfStatement(n *ast.Node) bool {
 	return true
 }
 
-// jump allows break and continue without a label.
-func (v *validator) jump(n *ast.Node) bool {
-	if n.Label() != nil {
-		return v.reject(n, "Labelled 'break' and 'continue' are not supported yet.")
-	}
+func (v *validator) doStatement(n *ast.Node) bool {
+	v.condition(n.AsDoStatement().Expression)
 	return true
 }
 
+// labeledStatement allows a label on a loop or a block, or on another
+// labelled statement. The label itself is not a reference to check.
+func (v *validator) labeledStatement(n *ast.Node) bool {
+	s := n.AsLabeledStatement().Statement
+	inner := s
+	for inner.Kind == ast.KindLabeledStatement {
+		inner = inner.AsLabeledStatement().Statement
+	}
+	switch inner.Kind {
+	case ast.KindForStatement, ast.KindForOfStatement, ast.KindWhileStatement, ast.KindDoStatement, ast.KindBlock:
+	default:
+		return v.reject(n, "A label on this statement is not supported yet: only loops and blocks can be labelled.")
+	}
+	v.walk(s)
+	return false
+}
+
+// jump allows break and continue, with or without a label; tsc has checked
+// that the label is that of an enclosing statement (of a loop, for
+// continue). The label is not a reference to check.
+func (v *validator) jump(*ast.Node) bool { return false }
+
 // --- Expressions ---
+
+// conditional checks c ? a : b: a boolean condition, and a type of the whole
+// expression (which the checker computes from both branches) that has a Go
+// representation, or void, where the conditional is a statement or the body
+// of an arrow function without a result. The type is not reported again if
+// a branch was reported.
+func (v *validator) conditional(n *ast.Node) bool {
+	m := v.mark()
+	v.walkChildren(n)
+	branchFailed := v.since(m)
+	v.condition(n.AsConditionalExpression().Condition)
+	if t := v.typeOf(n); !branchFailed && !v.anyIn(t) {
+		v.checkType(n, nil, "the conditional expression", t, false, true)
+	}
+	return false
+}
+
+// nullish checks a ?? b and x ??= y. The left operand must be a value that
+// may be undefined: its type (for ??=, the variable's declared type) is a
+// union with undefined. On any other type the right operand would never be
+// evaluated; tsc reports that only for some operands, such as literals, so
+// weasel-ts checks it itself. ??= must assign a variable. The type of the
+// whole expression must have a Go representation.
+func (v *validator) nullish(n *ast.Node) bool {
+	b := n.AsBinaryExpression()
+	op := b.OperatorToken.Kind
+	text := scanner.TokenToString(op)
+	left := ast.SkipParentheses(b.Left)
+	if op == ast.KindQuestionQuestionEqualsToken && !ast.IsIdentifier(left) {
+		return v.reject(b.Left, "'??=' is supported only on a variable yet.")
+	}
+	m := v.mark()
+	v.walkChildren(n)
+	if v.since(m) {
+		return false
+	}
+	lt := v.typeOf(b.Left)
+	if op == ast.KindQuestionQuestionEqualsToken {
+		lt = v.c.TypeOfSymbol(v.c.SymbolAtLocation(left))
+	}
+	if v.anyIn(lt) {
+		return false
+	}
+	if !hasUndefined(lt) {
+		v.report(diag.UnsupportedSyntax, b.Left, "'%s' on an operand of type '%s' is not supported: the operand cannot be undefined here, so the right operand would never be evaluated. Use the operand on its own instead.", text, v.str(lt))
+		return false
+	}
+	v.checkType(n, nil, "the '"+text+"' expression", v.typeOf(n), false, false)
+	return false
+}
+
+// hasUndefined reports whether t is undefined or a union with undefined.
+func hasUndefined(t tsc.Type) bool {
+	if t.Kind() == tsc.KindUndefined {
+		return true
+	}
+	for _, m := range t.UnionMembers() {
+		if m.Kind() == tsc.KindUndefined {
+			return true
+		}
+	}
+	return false
+}
 
 // asConst allows 'x as const'; other type assertions are denied (see deny).
 // The 'const' is not a type reference to validate.
@@ -344,9 +427,15 @@ func (v *validator) binary(n *ast.Node) bool {
 		if !numbers && !concat && !v.anyIn(lt, rt) {
 			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean or string.", text, v.str(lt), v.str(rt))
 		}
+	case ast.KindQuestionQuestionToken, ast.KindQuestionQuestionEqualsToken:
+		return v.nullish(n)
 	case ast.KindLessThanToken, ast.KindLessThanEqualsToken, ast.KindGreaterThanToken, ast.KindGreaterThanEqualsToken,
 		ast.KindMinusToken, ast.KindAsteriskToken, ast.KindSlashToken, ast.KindPercentToken, ast.KindAsteriskAsteriskToken,
-		ast.KindMinusEqualsToken, ast.KindAsteriskEqualsToken, ast.KindSlashEqualsToken, ast.KindPercentEqualsToken, ast.KindAsteriskAsteriskEqualsToken:
+		ast.KindMinusEqualsToken, ast.KindAsteriskEqualsToken, ast.KindSlashEqualsToken, ast.KindPercentEqualsToken, ast.KindAsteriskAsteriskEqualsToken,
+		ast.KindAmpersandToken, ast.KindBarToken, ast.KindCaretToken,
+		ast.KindLessThanLessThanToken, ast.KindGreaterThanGreaterThanToken, ast.KindGreaterThanGreaterThanGreaterThanToken,
+		ast.KindAmpersandEqualsToken, ast.KindBarEqualsToken, ast.KindCaretEqualsToken,
+		ast.KindLessThanLessThanEqualsToken, ast.KindGreaterThanGreaterThanEqualsToken, ast.KindGreaterThanGreaterThanGreaterThanEqualsToken:
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
 		if (!v.isNumber(lt) || !v.isNumber(rt)) && !v.anyIn(lt, rt) {
 			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it takes numbers only.", text, v.str(lt), v.str(rt))

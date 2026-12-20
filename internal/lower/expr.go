@@ -3,6 +3,7 @@ package lower
 import (
 	"go/ast"
 	"go/token"
+	"strconv"
 
 	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
 
@@ -49,6 +50,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.arrayLiteral(n)
 	case tsast.KindArrowFunction:
 		return l.arrowFunction(n)
+	case tsast.KindConditionalExpression:
+		return l.conditional(n)
 	}
 	l.internal(n, "unexpected expression %s", describeKind(n))
 	return bad(typemap.Float64)
@@ -281,6 +284,12 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 		return value{x: binary(vs[0].x, goOp[op], vs[1].x), rep: typemap.Bool, pure: vs[0].pure && vs[1].pure}
 	case tsast.KindEqualsEqualsEqualsToken, tsast.KindEqualsEqualsToken, tsast.KindExclamationEqualsEqualsToken, tsast.KindExclamationEqualsToken:
 		return l.equality(n, goOp[op])
+	case tsast.KindAmpersandToken, tsast.KindBarToken, tsast.KindCaretToken,
+		tsast.KindLessThanLessThanToken, tsast.KindGreaterThanGreaterThanToken, tsast.KindGreaterThanGreaterThanGreaterThanToken:
+		vs := l.numberOperands(b.Left, b.Right)
+		return l.bitwise(op, vs[0], vs[1])
+	case tsast.KindQuestionQuestionToken:
+		return l.nullish(n)
 	}
 	if tsast.IsAssignmentOperator(op) {
 		return l.assignExpr(n)
@@ -301,6 +310,9 @@ func (l *lowerer) numberOperands(nodes ...*tsast.Node) []value {
 // expression only where Go's exact arithmetic gives JavaScript's result (see
 // num.go); % is math.Mod and ** is rt.Pow, which have JavaScript's semantics.
 func (l *lowerer) arith(op tsast.Kind, x, y value) value {
+	if _, ok := bitwiseOp[op]; ok {
+		return l.bitwise(op, x, y)
+	}
 	switch op {
 	case tsast.KindPercentToken, tsast.KindPercentEqualsToken:
 		return value{x: l.mathCall("Mod", x.x, y.x), rep: typemap.Float64}
@@ -322,6 +334,80 @@ func (l *lowerer) arith(op tsast.Kind, x, y value) value {
 		e = &ast.CallExpr{Fun: ident("float64"), Args: []ast.Expr{e}}
 	}
 	return value{x: e, rep: typemap.Float64, pure: x.pure && y.pure}
+}
+
+// bitwiseOp maps the TypeScript bitwise and shift operators, and their
+// compound assignments, to Go's.
+var bitwiseOp = map[tsast.Kind]token.Token{
+	tsast.KindAmpersandToken:                               token.AND,
+	tsast.KindBarToken:                                     token.OR,
+	tsast.KindCaretToken:                                   token.XOR,
+	tsast.KindLessThanLessThanToken:                        token.SHL,
+	tsast.KindGreaterThanGreaterThanToken:                  token.SHR,
+	tsast.KindGreaterThanGreaterThanGreaterThanToken:       token.SHR,
+	tsast.KindAmpersandEqualsToken:                         token.AND,
+	tsast.KindBarEqualsToken:                               token.OR,
+	tsast.KindCaretEqualsToken:                             token.XOR,
+	tsast.KindLessThanLessThanEqualsToken:                  token.SHL,
+	tsast.KindGreaterThanGreaterThanEqualsToken:            token.SHR,
+	tsast.KindGreaterThanGreaterThanGreaterThanEqualsToken: token.SHR,
+}
+
+// bitwise returns the bitwise or shift operation op (a binary operator or
+// compound assignment) on the numbers x and y, as JavaScript defines it: the
+// operands are converted to 32-bit integers with ToInt32 (ToUint32 for the
+// left operand of >>>, which shifts in zeros), a shift count is the right
+// operand's ToUint32 masked with 31, and the 32-bit result converts back to
+// a number:
+//
+//	float64(rt.ToInt32(x) & rt.ToInt32(y))
+//	float64(rt.ToInt32(x) << (rt.ToUint32(y) & 31))
+//	float64(rt.ToUint32(x) >> (rt.ToUint32(y) & 31))     (x >>> y)
+//
+// Go's int32 arithmetic wraps and its >> on int32 is arithmetic, as
+// JavaScript's are. The conversions of constant operands happen at compile
+// time (x & 255, x << 3, int32(1) << (rt.ToUint32(y) & 31)), and an
+// operation on two constants is folded into its result.
+func (l *lowerer) bitwise(op tsast.Kind, x, y value) value {
+	tok := bitwiseOp[op]
+	unsigned := op == tsast.KindGreaterThanGreaterThanGreaterThanToken || op == tsast.KindGreaterThanGreaterThanGreaterThanEqualsToken
+	shift := tok == token.SHL || tok == token.SHR
+	if x.k != nil && y.k != nil {
+		e, k := l.numLiteral(foldBitwise(tok, unsigned, x.k.v, y.k.v))
+		return value{x: e, rep: typemap.Float64, k: k, pure: true}
+	}
+	// toInt converts v with ToInt32 (or ToUint32 for >>>). The constant of
+	// a shift's left operand needs its Go type: an untyped constant would
+	// take the type float64 of the conversion around the shift.
+	toInt := func(v value, unsigned, typed bool) ast.Expr {
+		conv, goType := "ToInt32", "int32"
+		if unsigned {
+			conv, goType = "ToUint32", "uint32"
+		}
+		if v.k == nil {
+			return rtCall(conv, v.x)
+		}
+		lit := intLit(int64(toInt32(v.k.v)))
+		if unsigned {
+			lit = intLit(int64(toUint32(v.k.v)))
+		}
+		if typed {
+			return &ast.CallExpr{Fun: ident(goType), Args: []ast.Expr{lit}}
+		}
+		return lit
+	}
+	var e ast.Expr
+	switch {
+	case shift && y.k != nil:
+		count := &ast.BasicLit{Kind: token.INT, Value: strconv.FormatUint(uint64(toUint32(y.k.v)&31), 10)}
+		e = binary(toInt(x, unsigned, true), tok, count)
+	case shift:
+		count := binary(rtCall("ToUint32", y.x), token.AND, &ast.BasicLit{Kind: token.INT, Value: "31"})
+		e = binary(toInt(x, unsigned, true), tok, count)
+	default:
+		e = binary(toInt(x, false, false), tok, toInt(y, false, false))
+	}
+	return value{x: &ast.CallExpr{Fun: ident("float64"), Args: []ast.Expr{e}}, rep: typemap.Float64}
 }
 
 // equality lowers ===, !==, == and != (the last two only between operands

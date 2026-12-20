@@ -18,8 +18,9 @@ type entry struct {
 	check func(v *validator, n *ast.Node) bool
 }
 
-// allowList is THE allow-list: the node kinds that the subset supports,
-// which is exactly the language slice of WSL-I-0001's goals. A node whose
+// allowList is THE allow-list: the node kinds that the subset supports: the
+// language slice of WSL-I-0001's goals, and what the tasks of WSL-I-0004
+// have added since. A node whose
 // kind is not here is reported as not supported yet (WSL2002, or WSL2001 for
 // a type node). Operator tokens are listed too: a binary operator is a child
 // node of its expression, and prefix and postfix operators are looked up
@@ -76,9 +77,17 @@ func init() {
 		ast.KindSlashToken:            {conformance: "arith.ts"},
 		ast.KindPercentToken:          {conformance: "arith.ts"},
 		ast.KindAsteriskAsteriskToken: {conformance: "arith.ts"},
-		ast.KindTildeToken:            {conformance: "arith.ts"}, // unary only; the binary bitwise operators are not supported yet
+		ast.KindTildeToken:            {conformance: "arith.ts bitwise.ts"},
 		ast.KindPlusPlusToken:         {conformance: "assign.ts"},
 		ast.KindMinusMinusToken:       {conformance: "assign.ts"},
+
+		// Bitwise and shift operators, on numbers.
+		ast.KindAmpersandToken:                         {conformance: "bitwise.ts"},
+		ast.KindBarToken:                               {conformance: "bitwise.ts"},
+		ast.KindCaretToken:                             {conformance: "bitwise.ts"},
+		ast.KindLessThanLessThanToken:                  {conformance: "bitwise.ts"},
+		ast.KindGreaterThanGreaterThanToken:            {conformance: "bitwise.ts"},
+		ast.KindGreaterThanGreaterThanGreaterThanToken: {conformance: "bitwise.ts"},
 
 		// Comparison and equality.
 		ast.KindLessThanToken:                {conformance: "compare.ts"},
@@ -95,14 +104,28 @@ func init() {
 		ast.KindBarBarToken:             {conformance: "logic.ts"},
 		ast.KindExclamationToken:        {conformance: "logic.ts"},
 
+		// The conditional operator, with a boolean condition, and '??' on a
+		// value that may be undefined.
+		ast.KindConditionalExpression: {conformance: "conditional.ts", check: (*validator).conditional},
+		ast.KindQuestionToken:         {conformance: "conditional.ts"},
+		ast.KindColonToken:            {conformance: "conditional.ts"},
+		ast.KindQuestionQuestionToken: {conformance: "nullish.ts"},
+
 		// Assignment and compound assignment.
-		ast.KindEqualsToken:                 {conformance: "assign.ts arrays.ts"},
-		ast.KindPlusEqualsToken:             {conformance: "assign.ts strings.ts sum.ts"},
-		ast.KindMinusEqualsToken:            {conformance: "assign.ts"},
-		ast.KindAsteriskEqualsToken:         {conformance: "assign.ts"},
-		ast.KindSlashEqualsToken:            {conformance: "assign.ts"},
-		ast.KindPercentEqualsToken:          {conformance: "assign.ts"},
-		ast.KindAsteriskAsteriskEqualsToken: {conformance: "assign.ts"},
+		ast.KindEqualsToken:                                  {conformance: "assign.ts arrays.ts"},
+		ast.KindPlusEqualsToken:                              {conformance: "assign.ts strings.ts sum.ts"},
+		ast.KindMinusEqualsToken:                             {conformance: "assign.ts"},
+		ast.KindAsteriskEqualsToken:                          {conformance: "assign.ts"},
+		ast.KindSlashEqualsToken:                             {conformance: "assign.ts"},
+		ast.KindPercentEqualsToken:                           {conformance: "assign.ts"},
+		ast.KindAsteriskAsteriskEqualsToken:                  {conformance: "assign.ts"},
+		ast.KindAmpersandEqualsToken:                         {conformance: "bitwise.ts"},
+		ast.KindBarEqualsToken:                               {conformance: "bitwise.ts"},
+		ast.KindCaretEqualsToken:                             {conformance: "bitwise.ts"},
+		ast.KindLessThanLessThanEqualsToken:                  {conformance: "bitwise.ts"},
+		ast.KindGreaterThanGreaterThanEqualsToken:            {conformance: "bitwise.ts"},
+		ast.KindGreaterThanGreaterThanGreaterThanEqualsToken: {conformance: "bitwise.ts"},
+		ast.KindQuestionQuestionEqualsToken:                  {conformance: "nullish.ts"}, // on a variable only (see binary)
 
 		// Statements.
 		ast.KindBlock:                   {conformance: "control_flow.ts"},
@@ -113,8 +136,10 @@ func init() {
 		ast.KindWhileStatement:          {conformance: "control_flow.ts", check: (*validator).whileStatement},
 		ast.KindForStatement:            {conformance: "control_flow.ts", check: (*validator).forStatement},
 		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts", check: (*validator).forOfStatement},
-		ast.KindBreakStatement:          {conformance: "control_flow.ts", check: (*validator).jump},
-		ast.KindContinueStatement:       {conformance: "control_flow.ts", check: (*validator).jump},
+		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts", check: (*validator).doStatement},
+		ast.KindLabeledStatement:        {conformance: "labels.ts", check: (*validator).labeledStatement},
+		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts", check: (*validator).jump},
+		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts", check: (*validator).jump},
 		ast.KindReturnStatement:         {conformance: "functions.ts"},
 
 		// Functions.

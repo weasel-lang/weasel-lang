@@ -123,9 +123,17 @@ func (l *lowerer) assignStmts(n *tsast.Node) []ast.Stmt {
 }
 
 // assignExpr lowers an assignment or compound assignment used as a value.
+// The value is that of the assigned variable or element, converted to the
+// type the checker gives the expression (Rule 0): (s ??= "x") is a string
+// even if s is a string | undefined.
 func (l *lowerer) assignExpr(n *tsast.Node) value {
 	defer l.enter()()
 	stmts, result := l.assign(n, true)
+	if want := l.valueRepOf(l.c.TypeAtLocation(n), n); want.HasGoType() && !want.Equal(result.rep) {
+		if conv, ok := typemap.Convert(result.rep, want); ok {
+			result = value{x: conv.Apply(result.x, want), rep: want}
+		}
+	}
 	ret := at(l, &ast.ReturnStmt{Results: []ast.Expr{result.x}}, n)
 	return value{x: iife(l.goType(result.rep, n), append(stmts, ret)...), rep: result.rep}
 }
@@ -137,6 +145,9 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
 	lhs, rhs := skipParens(b.Left), b.Right
+	if op == tsast.KindQuestionQuestionEqualsToken {
+		return l.nullishAssign(n)
+	}
 
 	switch lhs.Kind {
 	case tsast.KindIdentifier:
@@ -145,6 +156,10 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 			return nil, bad(typemap.Float64)
 		}
 		if op == tsast.KindEqualsToken {
+			if !asValue && isConditional(rhs) {
+				// x = c ? a : b: if c { x = a } else { x = b }.
+				return l.deliver(rhs, sink{kind: sinkStore, rep: t.rep, name: t.name}), value{}
+			}
 			v := l.convert(l.expr(rhs), t.rep, rhs)
 			return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
 		}
@@ -222,7 +237,8 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 }
 
 // combine returns cur op rhs for a compound assignment operator op: string
-// concatenation for += on a string, else arithmetic.
+// concatenation for += on a string, else arithmetic (bitwise operators
+// included).
 func (l *lowerer) combine(op tsast.Kind, cur value, rhs *tsast.Node) value {
 	switch cur.rep.Kind() {
 	case typemap.KindString:

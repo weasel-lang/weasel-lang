@@ -221,6 +221,10 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 			switch op := e.AsBinaryExpression().OperatorToken.Kind; {
 			case op == tsast.KindPercentToken, op == tsast.KindAsteriskAsteriskToken, tsast.IsAssignmentOperator(op):
 				return false
+			case op == tsast.KindAmpersandToken, op == tsast.KindBarToken, op == tsast.KindCaretToken,
+				op == tsast.KindLessThanLessThanToken, op == tsast.KindGreaterThanGreaterThanToken,
+				op == tsast.KindGreaterThanGreaterThanGreaterThanToken:
+				return false // the operands are arguments of rt.ToInt32 and rt.ToUint32
 			case op == tsast.KindPlusToken && a.c.BaseTypeOfLiteralType(a.c.TypeAtLocation(e)).Kind() == tsc.KindString:
 				return false
 			}

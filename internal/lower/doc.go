@@ -53,6 +53,32 @@
 // rt.BoolToString. String literals are Go string literals of their UTF-8
 // value: the subset rejects lone surrogates, which UTF-8 cannot hold.
 //
+// # Conditionals and nullish coalescing
+//
+// Go has no conditional expression. c ? a : b lowers to if statements that
+// deliver the chosen branch's value: in place of the statement where the
+// conditional is a whole statement, initializer, assigned value or returned
+// value, and inside an immediately invoked function literal elsewhere. a ??
+// b is a.ValueOr(b) for an rt.Opt and a literal b, and a function literal
+// that tests a and evaluates b only if it is undefined otherwise; x ??= y is
+// an if statement (see conditional.go).
+//
+// # Bitwise operators
+//
+// &, |, ^, <<, >> and >>> convert their operands with rt.ToInt32 (rt.ToUint32
+// for the left operand of >>>), mask shift counts with & 31 and convert the
+// int32 or uint32 result back to float64. Constant operands are converted at
+// compile time, and operations on two constants are folded.
+//
+// # Loops and labels
+//
+// do { … } while (c) is for first := true; first || c; first = false { … },
+// so that continue evaluates the condition. A labelled loop keeps its label
+// in Go; a labelled block is followed by its label, and break label jumps
+// there with goto. Labels that no jump names are left out, since Go rejects
+// unused labels, and each Go function has its own namespace of labels
+// (see labeledStmt).
+//
 // # Assignments as values
 //
 // Assignments, compound assignments, ++ and -- are statements in Go. Used as

@@ -11,7 +11,7 @@ console.log(parseInt("2"));
 const flag = 1 ? true : false;
 const xs: number[] = [1];
 const first: number = xs[0]!;
-const n: number = 1 << 2;
+let n: number = 1; n &&= 2;
 function f(): void {
     switch (n) { default: break; }
 }

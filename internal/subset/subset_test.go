@@ -214,9 +214,11 @@ var rejectCases = []struct {
 	{"function compared with undefined", "let f: (() => void) | undefined;\nf = () => {};\nconsole.log(f !== undefined, undefined === f);\n", nil, ""},
 
 	// Statements.
-	{"labelled break", "outer: while (true) { break outer; }\n", []string{"1:1 WSL2002"}, ""},
+	{"labelled loops and blocks", "outer: while (true) { inner: for (;;) { continue outer; } }\nb: { break b; }\nd: do { continue d; } while (false);\n", nil, ""},
+	{"labelled if", "check: if (true) { break check; }\n", []string{"1:1 WSL2002"}, "A label on this statement is not supported yet"},
 	{"switch", "const n: number = 1;\nswitch (n) { case 1: break; }\n", []string{"2:1 WSL2002"}, ""},
-	{"do while", "do { } while (false);\n", []string{"1:1 WSL2002"}, ""},
+	{"do while", "do { } while (false);\n", nil, ""},
+	{"number condition of do while", "let n = 1;\ndo { n--; } while (n);\n", []string{"2:20 WSL2002"}, "A condition of type 'number'"},
 	{"for in", "const xs: number[] = [];\nfor (const k in xs) {}\n", []string{"2:1 WSL2002"}, ""},
 	{"for of a string", "for (const c of \"abc\") {}\n", []string{"1:17 WSL2002"}, "over a value of type 'string'"},
 	{"for of an existing variable", "let x = 0;\nconst xs: number[] = [];\nfor (x of xs) {}\n", []string{"3:6 WSL2002"}, ""},
@@ -225,11 +227,20 @@ var rejectCases = []struct {
 	{"number condition", "const n: number = 1;\nif (n) {}\nwhile (n) {}\nfor (; n;) {}\n", []string{"2:5 WSL2002", "3:8 WSL2002", "4:8 WSL2002"}, "A condition of type 'number'"},
 
 	// Expressions and operators.
-	{"bitwise and", "console.log(1 & 2);\n", []string{"1:15 WSL2002"}, "The bitwise operator '&'"},
-	{"shift assignment", "let m = 1;\nm <<= 1;\n", []string{"2:3 WSL2002"}, ""},
-	{"nullish coalescing", "const xs: number[] = [];\nconst n = xs[0] ?? 0;\n", []string{"2:17 WSL2002"}, ""},
+	{"bitwise and shift", "console.log(1 & 2, 1 >>> 0);\nlet m = 1;\nm <<= 1;\n", nil, ""},
+	{"bitwise operands are validated", "const s: string = \"1\";\nlet n = 1;\nn |= s.length;\n", []string{"3:6 WSL2003"}, ""},
+	{"logical assignment", "let m = true;\nm &&= false;\nm ||= true;\n", []string{"2:3 WSL2002", "3:3 WSL2002"}, "The logical assignment '&&='"},
+	{"nullish coalescing", "const xs: number[] = [];\nconst n = xs[0] ?? 0;\nlet m: number | undefined;\nm ??= n;\n", nil, ""},
+	{"?? on a number", "function f(n: number): number { return n ?? 0; }\n", []string{"1:40 WSL2002"}, "'??' on an operand of type 'number' is not supported: the operand cannot be undefined here"},
+	{"?? on a narrowed variable", "let n: number | undefined = 1;\nconsole.log(n ?? 0);\n", []string{"2:13 WSL2002"}, ""},
+	{"??= on a number", "let n = 1;\nn ??= 2;\n", []string{"2:1 WSL2002"}, "'??=' on an operand of type 'number'"},
+	{"??= on an element", "const xs: (number | undefined)[] = [];\nxs[0] ??= 1;\n", []string{"2:1 WSL2002"}, "'??=' is supported only on a variable"},
+	{"?? of mixed types", "const xs: number[] = [];\nconst v = xs[0] ?? \"none\";\n", []string{"2:11 WSL2001"}, "is not supported yet"},
 	{"comma", "let a = 0;\na = (a++, a);\n", []string{"2:9 WSL2002"}, ""},
-	{"conditional", "const q = 1 > 0 ? 1 : 2;\n", []string{"1:11 WSL2002"}, ""},
+	{"conditional", "const q = 1 > 0 ? 1 : 2;\n", nil, ""},
+	{"number condition of ?:", "const n: number = 1;\nconst q = n ? 1 : 2;\n", []string{"2:11 WSL2002"}, "A condition of type 'number'"},
+	{"conditional of mixed types", "let b = false;\nconst v = b ? 1 : \"a\";\n", []string{"2:11 WSL2001"}, "is not supported yet"},
+	{"conditional with a rejected branch", "let b = false;\nconst v = b ? 1 : null;\n", []string{"2:19 WSL2002"}, ""},
 	{"object literal", "const o = { a: 1 };\n", []string{"1:11 WSL2002"}, "Object literals"},
 	{"null", "let n: number | null = null;\n", []string{"1:17 WSL2001", "1:24 WSL2002"}, ""},
 	{"new", "const m = new Map<string, number>();\n", []string{"1:11 WSL2002"}, ""},
@@ -329,11 +340,11 @@ func TestAllViolationsSorted(t *testing.T) {
     return JSON.parse(s);
 }
 class C {}
-console.log(Math.floor(1.5) & 1);
+console.log(Math.floor(1.5), void 1);
 const n: number = (1 as number)!;
 `
 	ds := validate(t, src)
-	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:7 WSL2002", "6:13 WSL2003", "6:29 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
+	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:7 WSL2002", "6:13 WSL2003", "6:30 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
 	if got := short(ds); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q:\n%s", got, want, diag.FormatAll(ds))
 	}

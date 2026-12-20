@@ -100,7 +100,7 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 		list = append(list, l.stmt(s)...)
 	}
 	out := append(decls, defs...)
-	return append(out, list...)
+	return append(out, attachLabels(list)...)
 }
 
 // stmt lowers one statement.
@@ -123,10 +123,12 @@ func (l *lowerer) stmt(n *tsast.Node) []ast.Stmt {
 		return l.forStmt(n)
 	case tsast.KindForOfStatement:
 		return []ast.Stmt{l.forOfStmt(n)}
-	case tsast.KindBreakStatement:
-		return []ast.Stmt{at(l, &ast.BranchStmt{Tok: token.BREAK}, n)}
-	case tsast.KindContinueStatement:
-		return []ast.Stmt{at(l, &ast.BranchStmt{Tok: token.CONTINUE}, n)}
+	case tsast.KindDoStatement:
+		return []ast.Stmt{l.doStmt(n)}
+	case tsast.KindLabeledStatement:
+		return l.labeledStmt(n)
+	case tsast.KindBreakStatement, tsast.KindContinueStatement:
+		return []ast.Stmt{at(l, l.jump(n), n)}
 	case tsast.KindReturnStatement:
 		return l.returnStmt(n)
 	}
@@ -150,7 +152,8 @@ func (l *lowerer) body(n *tsast.Node, prefix []ast.Stmt) *ast.BlockStmt {
 // varStmt lowers a let or const statement. A variable declared ahead is
 // assigned its initial value here; any other is declared here: name := x,
 // or var name float64 = c for a numeric constant c (which := would make an
-// int), or var name T without a value.
+// int), or var name T without a value. A conditional initializer is
+// assigned branch by branch (see deliver).
 func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 	var out []ast.Stmt
 	for _, d := range declarations(n.AsVariableStatement().DeclarationList) {
@@ -158,6 +161,17 @@ func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 		name := l.nameOf(sym, d)
 		rep := l.declaredRep(sym, d)
 		init := d.Initializer()
+		if init != nil && isConditional(init) {
+			// const x = c ? a : b: var x T; if c { x = a } else { x = b }.
+			if !l.a.ahead[sym] {
+				out = append(out, at(l, varDecl(name, l.goType(rep, d), nil), d))
+			}
+			out = append(out, l.deliver(init, sink{kind: sinkStore, rep: rep, name: name})...)
+			if l.a.reads[sym] == 0 {
+				out = append(out, at(l, blank(ident(name)), d))
+			}
+			continue
+		}
 		if l.a.ahead[sym] {
 			if init != nil {
 				v := l.convert(l.expr(init), rep, init)
@@ -325,9 +339,206 @@ func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 	return at(l, loop, n)
 }
 
+// doStmt lowers do { body } while (c) to a Go for loop whose condition is
+// skipped on the first iteration:
+//
+//	for first := true; first || c; first = false { body }
+//
+// so that continue, which runs the post statement, goes on to the
+// condition, as in JavaScript. do { … } while (true) is for { … }.
+func (l *lowerer) doStmt(n *tsast.Node) ast.Stmt {
+	d := n.AsDoStatement()
+	defer l.enter()()
+	cond := l.loopCond(d.Expression)
+	if cond == nil {
+		return at(l, &ast.ForStmt{Body: l.body(d.Statement, nil)}, n)
+	}
+	first := l.scope.Fresh("first")
+	loop := &ast.ForStmt{
+		Init: assignStmt(ident(first), token.DEFINE, ident("true")),
+		Cond: binary(ident(first), token.LOR, cond),
+		Post: assignStmt(ident(first), token.ASSIGN, ident("false")),
+		Body: l.body(d.Statement, nil),
+	}
+	return at(l, loop, n)
+}
+
+// --- Labels ---
+
+// label is the Go label of a labelled statement.
+type label struct {
+	name string
+	// loop reports that the statement is a loop, which the label labels in
+	// Go too. A label of a block is placed after the block (see
+	// labeledStmt).
+	loop bool
+}
+
+// labeledStmt lowers a labelled loop or block. A label that no break or
+// continue names is left out, since Go rejects a label that is not used.
+// Otherwise its Go name comes from the function's label scope, renamed if it
+// is a Go keyword or taken by another label of the Go function (JavaScript
+// allows the same label on statements that are not nested). Labels in a row
+// (a: b: for …) share one Go label.
+//
+// A loop keeps the label: break label and continue label are Go's. Go cannot
+// break out of a block, so a labelled block is followed by its label, and
+// break label jumps there:
+//
+//	found: { … break found; … }    { … goto found; … }
+//	                               found:
+//
+// Unlabelled break and continue inside the block still refer to the
+// enclosing loop, as in JavaScript. The goto leaves blocks only, and no
+// variable comes into scope between it and the label, as Go requires.
+func (l *lowerer) labeledStmt(n *tsast.Node) []ast.Stmt {
+	chain := []*tsast.Node{n}
+	inner := n.AsLabeledStatement().Statement
+	for inner.Kind == tsast.KindLabeledStatement {
+		chain = append(chain, inner)
+		inner = inner.AsLabeledStatement().Statement
+	}
+	if !labelUsed(chain, inner) {
+		// tsc reports an unused label only as a suggestion.
+		return l.stmt(inner)
+	}
+	g := label{
+		name: l.fn.labels.Fresh(chain[len(chain)-1].AsLabeledStatement().Label.Text()),
+		loop: isLoop(inner),
+	}
+	for _, c := range chain {
+		l.labels[c] = g
+	}
+	stmts := l.stmt(inner)
+	if len(stmts) == 0 || !jumpsTo(stmts, g.name) {
+		// The jumps were left out as unreachable code.
+		return stmts
+	}
+	// The labels have no position of their own, so that no line directive
+	// comes before them and they are printed outdented, as gofmt does; the
+	// statements they label have positions.
+	if g.loop {
+		// A for loop may come after the statements of its initializer.
+		last := len(stmts) - 1
+		stmts[last] = &ast.LabeledStmt{Label: ident(g.name), Stmt: stmts[last]}
+		return stmts
+	}
+	// block attaches the label to the statement that follows, if any.
+	return append(stmts, &ast.LabeledStmt{Label: ident(g.name), Stmt: &ast.EmptyStmt{Implicit: true}})
+}
+
+// attachLabels attaches each label that labels an empty statement (the end
+// of a labelled block, see labeledStmt) to the statement after it, if there
+// is one, so that the label is not printed with a lone ';'. The statement
+// is not a declaration whose scope the label would be in, so a goto to the
+// label is still allowed.
+func attachLabels(list []ast.Stmt) []ast.Stmt {
+	out := list[:0]
+	for i := 0; i < len(list); i++ {
+		s := list[i]
+		if ls, ok := s.(*ast.LabeledStmt); ok && i+1 < len(list) {
+			if _, empty := ls.Stmt.(*ast.EmptyStmt); empty {
+				ls.Stmt = list[i+1]
+				i++
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// jumpsTo reports whether stmts hold a break, continue or goto with the Go
+// label name, outside function literals (which have labels of their own).
+func jumpsTo(stmts []ast.Stmt, name string) bool {
+	found := false
+	for _, s := range stmts {
+		ast.Inspect(s, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.BranchStmt:
+				found = found || n.Label != nil && n.Label.Name == name
+			}
+			return !found
+		})
+	}
+	return found
+}
+
+// isLoop reports whether the statement n is a loop.
+func isLoop(n *tsast.Node) bool {
+	switch n.Kind {
+	case tsast.KindForStatement, tsast.KindForOfStatement, tsast.KindWhileStatement, tsast.KindDoStatement:
+		return true
+	}
+	return false
+}
+
+// labelUsed reports whether a break or continue in the statement inner names
+// one of the labels of chain. Labels do not reach into nested functions.
+func labelUsed(chain []*tsast.Node, inner *tsast.Node) bool {
+	names := map[string]bool{}
+	for _, c := range chain {
+		names[c.AsLabeledStatement().Label.Text()] = true
+	}
+	used := false
+	walkExpr(inner, func(e *tsast.Node) bool {
+		switch e.Kind {
+		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction:
+			return false
+		case tsast.KindBreakStatement, tsast.KindContinueStatement:
+			if lab := e.Label(); lab != nil && names[lab.Text()] {
+				used = true
+			}
+		}
+		return !used
+	})
+	return used
+}
+
+// jump lowers break and continue. With a label, it names the labelled
+// statement's Go label: break and continue for a loop, goto for a block.
+func (l *lowerer) jump(n *tsast.Node) ast.Stmt {
+	tok := token.BREAK
+	if n.Kind == tsast.KindContinueStatement {
+		tok = token.CONTINUE
+	}
+	lab := n.Label()
+	if lab == nil {
+		return &ast.BranchStmt{Tok: tok}
+	}
+	g, ok := l.labels[labelTarget(n)]
+	switch {
+	case !ok || tok == token.CONTINUE && !g.loop:
+		l.internal(n, "the label '%s' names no enclosing statement that the jump can target", lab.Text())
+		return &ast.EmptyStmt{}
+	case !g.loop:
+		tok = token.GOTO
+	}
+	return &ast.BranchStmt{Tok: tok, Label: ident(g.name)}
+}
+
+// labelTarget returns the labelled statement that the labelled break or
+// continue n names, or nil.
+func labelTarget(n *tsast.Node) *tsast.Node {
+	name := n.Label().Text()
+	for p := n.Parent; p != nil; p = p.Parent {
+		switch p.Kind {
+		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
+			return nil
+		case tsast.KindLabeledStatement:
+			if p.AsLabeledStatement().Label.Text() == name {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
 // returnStmt lowers a return statement. In a function without a result,
 // the returned expression (TypeScript allows a void call or undefined) is
-// evaluated as a statement before the return.
+// evaluated as a statement before the return. A returned conditional
+// returns from each branch (see deliver).
 func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 	r := l.fn.result
 	e := n.Expression()
@@ -338,26 +549,34 @@ func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 		}
 		return append(out, at(l, &ast.ReturnStmt{}, n))
 	}
-	var v value
 	if e == nil {
-		v = l.convert(value{rep: typemap.Undefined, pure: true}, r, n)
-	} else {
-		v = l.convert(l.expr(e), r, e)
+		v := l.convert(value{rep: typemap.Undefined, pure: true}, r, n)
+		return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, n)}
 	}
+	if isConditional(e) {
+		return l.deliver(e, sink{kind: sinkReturn, rep: r})
+	}
+	v := l.convert(l.expr(e), r, e)
 	return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, n)}
 }
 
 // exprStmt lowers an expression statement. Assignments, ++, -- and calls
-// lower to Go statements of their own; a literal, which does nothing, to
-// nothing; any other expression to _ = x, since Go does not allow an unused
-// expression.
+// lower to Go statements of their own; a conditional and '??' to if
+// statements; a literal, which does nothing, to nothing; any other
+// expression to _ = x, since Go does not allow an unused expression.
 func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 	e = skipParens(e)
 	switch e.Kind {
 	case tsast.KindBinaryExpression:
-		if tsast.IsAssignmentOperator(e.AsBinaryExpression().OperatorToken.Kind) {
+		op := e.AsBinaryExpression().OperatorToken.Kind
+		if tsast.IsAssignmentOperator(op) {
 			return l.assignStmts(e)
 		}
+		if op == tsast.KindQuestionQuestionToken {
+			return l.nullishStmts(e)
+		}
+	case tsast.KindConditionalExpression:
+		return l.deliver(e, sink{kind: sinkDiscard})
 	case tsast.KindPrefixUnaryExpression, tsast.KindPostfixUnaryExpression:
 		if op := unaryOperator(e); op == tsast.KindPlusPlusToken || op == tsast.KindMinusMinusToken {
 			return l.incStmts(e)
@@ -366,7 +585,12 @@ func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 		tsast.KindTrueKeyword, tsast.KindFalseKeyword:
 		return nil
 	}
-	v := l.expr(e)
+	return l.discard(l.expr(e), e)
+}
+
+// discard returns the statements that evaluate v, the lowered expression e,
+// for its effects only.
+func (l *lowerer) discard(v value, e *tsast.Node) []ast.Stmt {
 	switch {
 	case v.rep.Kind() == typemap.KindVoid || isCall(v.x):
 		return []ast.Stmt{at(l, &ast.ExprStmt{X: v.x}, e)}

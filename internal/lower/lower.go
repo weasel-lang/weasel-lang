@@ -32,10 +32,11 @@ func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
 		return nil, []diag.Diagnostic{diag.Internal.Global("Lowering expects exactly one source file, got %d.", len(files))}
 	}
 	l := &lowerer{
-		c:     p.Checker(),
-		m:     typemap.New(p.Checker()),
-		file:  files[0],
-		names: map[tsc.Symbol]string{},
+		c:      p.Checker(),
+		m:      typemap.New(p.Checker()),
+		file:   files[0],
+		names:  map[tsc.Symbol]string{},
+		labels: map[*tsast.Node]label{},
 	}
 	defer func() {
 		// A panic here is a bug in weasel-ts or tsc; report it as one
@@ -64,6 +65,9 @@ type lowerer struct {
 
 	// names maps each declared symbol to its Go identifier.
 	names map[tsc.Symbol]string
+	// labels maps each labelled statement that a break or continue names
+	// to its Go label.
+	labels map[*tsast.Node]label
 	// pkg is the package scope; scope is the current scope.
 	pkg, scope *names.Scope
 	// fn is the function being lowered (the program body counts as a
@@ -79,6 +83,9 @@ type function struct {
 	// result is the Go representation of the function's result: Void for
 	// none.
 	result typemap.Rep
+	// labels holds the Go labels of the function: a Go function has one
+	// namespace of labels, apart from its identifiers.
+	labels *names.Scope
 }
 
 // value is a lowered expression.
@@ -252,7 +259,7 @@ func (l *lowerer) lowerFile() *emit.Unit {
 		}
 	}
 
-	l.fn = &function{result: typemap.Void}
+	l.fn = &function{result: typemap.Void, labels: names.NewScope(nil)}
 	restore := l.enter()
 	body := l.block(stmts, true)
 	restore()
@@ -299,7 +306,7 @@ func (l *lowerer) function(n *tsast.Node) (*ast.FuncType, *ast.BlockStmt) {
 // where the function's result is dropped.
 func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *ast.BlockStmt) {
 	outerFn := l.fn
-	l.fn = &function{result: sig.Result()}
+	l.fn = &function{result: sig.Result(), labels: names.NewScope(nil)}
 	defer func() { l.fn = outerFn }()
 	defer l.enter()()
 
@@ -339,8 +346,7 @@ func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *as
 		if sig.Result().Kind() == typemap.KindVoid {
 			list = l.exprStmt(body)
 		} else {
-			v := l.convert(l.expr(body), sig.Result(), body)
-			list = []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, body)}
+			list = l.deliver(body, sink{kind: sinkReturn, rep: sig.Result()})
 		}
 	}
 	list = l.implicitReturn(list, n)

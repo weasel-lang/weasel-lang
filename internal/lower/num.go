@@ -191,3 +191,58 @@ func floatLit(lit *ast.BasicLit) *ast.BasicLit {
 	}
 	return &ast.BasicLit{Kind: token.FLOAT, Value: lit.Value + ".0"}
 }
+
+// toUint32 is ECMAScript's ToUint32 of a constant, computed at compile time
+// exactly as rt.ToUint32 computes it at run time.
+func toUint32(f float64) uint32 {
+	if f != f || math.IsInf(f, 0) {
+		return 0
+	}
+	t := math.Trunc(f)
+	if t >= 0 && t < 1<<32 {
+		return uint32(t)
+	}
+	if t < 0 && t >= -(1<<31) {
+		return uint32(int32(t))
+	}
+	m := math.Mod(t, 1<<32) // exact
+	if m < 0 {
+		m += 1 << 32
+	}
+	return uint32(m)
+}
+
+// toInt32 is ECMAScript's ToInt32 of a constant (see toUint32).
+func toInt32(f float64) int32 { return int32(toUint32(f)) }
+
+// foldBitwise returns the bitwise or shift operation op on the constants x
+// and y, as JavaScript computes it (see lowerer.bitwise); unsigned selects
+// >>> for token.SHR.
+func foldBitwise(op token.Token, unsigned bool, x, y float64) float64 {
+	count := toUint32(y) & 31
+	switch op {
+	case token.AND:
+		return float64(toInt32(x) & toInt32(y))
+	case token.OR:
+		return float64(toInt32(x) | toInt32(y))
+	case token.XOR:
+		return float64(toInt32(x) ^ toInt32(y))
+	case token.SHL:
+		return float64(toInt32(x) << count)
+	case token.SHR:
+		if unsigned {
+			return float64(toUint32(x) >> count)
+		}
+		return float64(toInt32(x) >> count)
+	}
+	panic("foldBitwise: unexpected operator " + op.String())
+}
+
+// intLit returns the Go literal of the integer v, negated if negative.
+func intLit(v int64) ast.Expr {
+	lit := &ast.BasicLit{Kind: token.INT, Value: strconv.FormatInt(max(v, -v), 10)}
+	if v < 0 {
+		return unary(token.SUB, lit)
+	}
+	return lit
+}

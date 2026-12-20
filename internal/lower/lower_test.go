@@ -449,3 +449,150 @@ console.log(f());
 	lacks(t, src, "rt.ConsoleLog(x)")
 	wantOutput(t, source, "2\n")
 }
+
+// TestConditional checks the shapes of c ? a : b (WSL-T-0018): if statements
+// where the conditional is a statement, a declaration's or assignment's
+// value or the returned value, an immediately invoked function literal
+// elsewhere, else-if chains for nested conditionals, and branches converted
+// to the slot's representation (Rule 0).
+func TestConditional(t *testing.T) {
+	source := `function grade(n: number): string {
+    return n > 8 ? "A" : n > 4 ? "B" : "C";
+}
+let calls = 0;
+function note(n: number): number { calls++; return n; }
+const big = grade(9) === "A";
+const v = big ? note(1) : note(2);
+let w: number | undefined = big ? undefined : 3;
+w = big ? 5 : big ? 6 : undefined;
+big ? note(3) : note(4);
+const xs: number[] = big ? [] : [1];
+console.log(grade(5), grade(1), v, w, calls, xs.length, big ? note(7) : -1, calls);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"if n > 8 {\n\t\treturn \"A\"\n\t}\n\tif n > 4 {\n\t\treturn \"B\"\n\t}\n\treturn \"C\"",
+		"var v float64\n\t\tif big {\n\t\t\tv = note(1)\n\t\t} else {\n\t\t\tv = note(2)\n\t\t}",
+		"w = rt.None[float64]()",
+		"} else if big {\n\t\t\tw = rt.Some[float64](6)\n\t\t} else {\n\t\t\tw = rt.None[float64]()\n\t\t}",
+		"if big {\n\t\t\tnote(3)\n\t\t} else {\n\t\t\tnote(4)\n\t\t}",
+		"xs = rt.NewArray[float64]()",
+		"func() float64 {\n\t\t\tif big {\n\t\t\t\treturn note(7)\n\t\t\t}\n\t\t\treturn -1\n\t\t}()",
+	)
+	wantOutput(t, source, "B C 1 5 2 0 7 3\n")
+}
+
+// TestNullish checks the shapes of ?? and ??=: ValueOr for an rt.Opt with
+// a literal default, an immediately invoked function literal otherwise
+// (testing a reference against nil), and an if statement for ??= and for
+// ?? as a statement.
+func TestNullish(t *testing.T) {
+	source := `const xs: number[] = [1];
+let f: ((x: number) => number) | undefined;
+const g = (x: number): number => x + 1;
+function d(): number { console.log("d"); return 9; }
+let n: number | undefined;
+n ??= 4;
+xs[3] ?? d();
+console.log(xs[0] ?? 0, xs[2] ?? d(), (f ?? g)(1), n);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"xs.Get(0).ValueOr(0)",
+		"if v, ok := xs.Get(2).Get(); ok {\n\t\t\t\treturn v\n\t\t\t}\n\t\t\treturn d()",
+		"if v := f; v != nil {",
+		"if !n.IsSome() {\n\t\t\tn = rt.Some[float64](4)\n\t\t}",
+		"if !xs.Get(3).IsSome() {\n\t\t\td()\n\t\t}",
+	)
+	wantOutput(t, source, "d\nd\n1 9 2 4\n")
+}
+
+// TestDoWhile checks that do…while lowers to a for loop that skips the
+// condition on the first iteration, so that continue evaluates it, and that
+// do…while (true) is a plain for loop, which Go sees as terminating.
+func TestDoWhile(t *testing.T) {
+	source := `let i = 0;
+do {
+    i++;
+    if (i < 3) continue;
+} while (i < 5);
+function first(): number {
+    let n = 0;
+    do { n++; if (n * n > 10) return n; } while (true);
+}
+console.log(i, first());
+`
+	src := generate(t, source)
+	// The function first takes the name first, so the loop's flag is first_2.
+	contains(t, src, "for first_2 := true; first_2 || i < 5; first_2 = false {", "for {\n")
+	wantOutput(t, source, "5 4\n")
+}
+
+// TestLabels checks labelled statements: a loop keeps its label, a block's
+// label follows it and break becomes goto, unused labels are left out, and
+// labels are renamed where they are Go keywords or used twice.
+func TestLabels(t *testing.T) {
+	source := `range: for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+        if (j > i) continue range;
+        if (i === 2) break range;
+    }
+}
+done: {
+    for (let i = 0; i < 3; i++) {
+        if (i === 1) break done;
+    }
+    console.log("not reached");
+}
+unused: for (let i = 0; i < 1; i++) {}
+same: for (let i = 0; i < 1; i++) { break same; }
+same: for (let i = 0; i < 1; i++) { continue same; }
+function count(): number {
+    let n = 0;
+    outer: while (true) {
+        while (true) {
+            n++;
+            if (n > 3) break outer;
+        }
+    }
+    return n;
+}
+function gone(): number {
+    dead: for (let i = 0; i < 3; i++) {
+        return i;
+        break dead;
+    }
+    return -1;
+}
+console.log(count(), gone());
+`
+	src := generate(t, source)
+	contains(t, src, "range_:\n", "continue range_", "break range_", "goto done", "done:\n", "same:\n", "same_2:\n",
+		"break same\n", "continue same_2\n", "break outer", "return n")
+	lacks(t, src, "unused", "dead")
+	wantOutput(t, source, "4 0\n")
+}
+
+// TestBitwise checks the bitwise and shift operators: ToInt32 and ToUint32
+// conversions at run time, constant operands converted at compile time,
+// constant operations folded, and the compound assignments.
+func TestBitwise(t *testing.T) {
+	source := `let x = -5.5;
+const c = 33;
+console.log(x & 255, x >>> 0, x << c, 1 << x, -1 >>> 28, 1 << 31, 2 ** 32 + 3 | 0);
+x |= 3;
+x >>>= 1;
+console.log(x);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"float64(rt.ToInt32(x)&255)",
+		"float64(rt.ToUint32(x)>>0)",
+		"float64(rt.ToInt32(x)<<(rt.ToUint32(c)&31))",
+		"float64(int32(1)<<(rt.ToUint32(x)&31))",
+		"15.0, -2147483648.0, float64(rt.ToInt32(rt.Pow(2, 32)+3)|0))",
+		"x = float64(rt.ToInt32(x) | 3)",
+		"x = float64(rt.ToUint32(x) >> 1)",
+	)
+	wantOutput(t, source, "251 4294967291 -10 134217728 15 -2147483648 3\n2147483645\n")
+}
