@@ -120,7 +120,7 @@ func init() {
 		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts"},
 
 		// Assignment and compound assignment.
-		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts"},
+		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
 		ast.KindPlusEqualsToken:                              {conformance: "assign.wsl.ts strings.wsl.ts sum.wsl.ts"},
 		ast.KindMinusEqualsToken:                             {conformance: "assign.wsl.ts"},
 		ast.KindAsteriskEqualsToken:                          {conformance: "assign.wsl.ts"},
@@ -190,5 +190,13 @@ func init() {
 		ast.KindObjectLiteralExpression:     {conformance: "objects.wsl.ts object_order.wsl.ts object_optional.wsl.ts object_nested.wsl.ts object_functions.wsl.ts object_print.wsl.ts object_print_order.wsl.ts", check: (*validator).objectLiteral},
 		ast.KindPropertyAssignment:          {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).propertyAssignment},
 		ast.KindShorthandPropertyAssignment: {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).shorthandPropertyAssignment},
+
+		// Destructuring, object spread and optional chaining (see
+		// patterns.go). Destructuring assignments are checked by binary.
+		ast.KindObjectBindingPattern: {conformance: "destructure_objects.wsl.ts destructure_order.wsl.ts", check: (*validator).objectBindingPattern},
+		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).arrayBindingPattern},
+		ast.KindBindingElement:       {conformance: "destructure_objects.wsl.ts destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).bindingElement},
+		ast.KindSpreadAssignment:     {conformance: "object_spread.wsl.ts", check: (*validator).spreadAssignment},
+		ast.KindQuestionDotToken:     {conformance: "optional_chaining.wsl.ts"},
 	}
 }

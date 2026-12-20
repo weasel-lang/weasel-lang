@@ -1361,3 +1361,74 @@ console.log(p, f, f2, m1, m2, l, h.g);
 	lacks(t, src, "func (o *Point) JSOrder", "func (o *Flipped) JSOrder", "Hidden_js", "func (o *Hidden)")
 	wantOutput(t, source, "{ x: 1, y: 2 } { b: 'b', a: 1 } { b: 'c', a: 2 } { m: 1, n: 2 } { n: 3, m: 4 } { k: 1, opt: 'late' } 1\n")
 }
+
+func TestDestructuring(t *testing.T) {
+	source := `interface P { a: number; b?: number; c: string }
+const p: P = { a: 1, c: "c" };
+const { c: renamed } = p;
+const { a, b = 2, ...rest } = p;
+const xs: number[] = [1, 2, 3];
+const [x0, , x2 = 9, ...tail] = xs;
+function grow(): number { xs.push(4); return 0; }
+const [y0 = grow(), y1] = xs;
+let m = 1;
+let n = 2;
+[m, n] = [n, m];
+function f({ a, c }: P): string { return c + a; }
+console.log(a, b, renamed, rest, x0, x2, tail, y0, y1, m, n, f(p));
+`
+	src := generate(t, source)
+	contains(t, src,
+		"a := p.a",
+		"b := p.b.ValueOr(2)",
+		"renamed := p.c",
+		"o := &Obj_c{}",
+		"x0 := xs.Get(0)",
+		"x2 := xs.Get(2).ValueOr(9)",
+		"tail := xs.Rest(3)",
+		// A default that may change the array: an iterator.
+		"it := xs.Iter()",
+		"if v, ok := it.Next().Get(); ok {",
+		"y1 := it.Next()",
+		// A swap: the elements first, then the stores.
+		"v := n\n\t\t\tv_2 := m\n\t\t\tm = v\n\t\t\tn = v_2",
+		"func f(arg *P) string {\n\ta := arg.a\n\tc := arg.c",
+	)
+	wantOutput(t, source, "1 2 c { c: 'c' } 1 3 [] 1 2 2 1 c1\n")
+}
+
+func TestObjectSpread(t *testing.T) {
+	source := `interface P { x: number; y: number; p?: number }
+const a: P = { x: 1, y: 2 };
+function maybe(): P | undefined { return undefined; }
+const b: P = { ...a, x: 3 };
+const c = { z: 0, ...maybe() };
+console.log(b, c);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"o := &P{}\n\t\t\to.y = a.y\n\t\t\tif a.p.IsSome() {\n\t\t\t\to.p = a.p\n\t\t\t}\n\t\t\to.x = 3",
+		"s := maybe()\n\t\t\tif s != nil {",
+	)
+	lacks(t, src, "o.x = a.x", "jsOrder")
+	wantOutput(t, source, "{ x: 3, y: 2 } { z: 0 }\n")
+}
+
+func TestOptionalChaining(t *testing.T) {
+	source := `interface In { c: number }
+interface P { b: In; o?: In; f?: (x: number) => number }
+function mk(k: number): P | undefined { return k > 0 ? { b: { c: k } } : undefined; }
+const a = mk(1);
+const v = a?.o?.c;
+let cb: ((s: string) => void) | undefined;
+cb?.("x");
+console.log(v, a?.b.c, a?.f?.(1));
+`
+	src := generate(t, source)
+	contains(t, src,
+		"var v rt.Opt[float64]\n\t\tif a != nil {\n\t\t\tif v_2 := a.o; v_2 != nil {\n\t\t\t\tv = rt.Some[float64](v_2.c)",
+		"if cb != nil {\n\t\t\tcb(\"x\")\n\t\t}",
+		"func() rt.Opt[float64] {\n\t\t\tif a != nil {\n\t\t\t\treturn rt.Some[float64](a.b.c)\n\t\t\t}\n\t\t\treturn rt.None[float64]()\n\t\t}()",
+	)
+	wantOutput(t, source, "undefined 1 undefined\n")
+}

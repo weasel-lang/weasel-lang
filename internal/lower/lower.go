@@ -93,6 +93,17 @@ type lowerer struct {
 	// objs holds what printing objects needs to know about the program's
 	// objects (see print.go).
 	objs *objectFacts
+	// chains holds the optional chains being lowered (their outermost
+	// links); bound maps the receiver of each '?.' of theirs that has been
+	// tested to its present value, and present holds those receivers (see
+	// chain.go).
+	chains  map[*tsast.Node]bool
+	bound   map[*tsast.Node]value
+	present map[*tsast.Node]bool
+	// unnarrowed holds the receivers of '?.' that are lowered with their
+	// declared types rather than the checker's narrowed ones (see
+	// narrowedPresent).
+	unnarrowed map[*tsast.Node]bool
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -218,7 +229,7 @@ func (l *lowerer) goType(r typemap.Rep, node *tsast.Node) ast.Expr {
 // baseKind returns the kind of the type of the expression n, with literal
 // types widened to their primitive.
 func (l *lowerer) baseKind(n *tsast.Node) tsc.TypeKind {
-	return l.c.BaseTypeOfLiteralType(l.c.TypeAtLocation(n)).Kind()
+	return l.c.BaseTypeOfLiteralType(l.typeAt(n)).Kind()
 }
 
 // --- Names ---
@@ -279,11 +290,13 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	for _, s := range stmts {
 		switch s.Kind {
 		case tsast.KindVariableStatement:
-			for _, d := range s.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
-				if sym := l.a.symbolOf(d); l.a.ahead[sym] {
-					rep := l.declaredRep(sym, d)
-					spec := &ast.ValueSpec{Names: []*ast.Ident{ident(l.names[sym])}, Type: l.goType(rep, d)}
-					vars = append(vars, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, d))
+			for _, vd := range s.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
+				for _, d := range boundNames(vd) {
+					if sym := l.a.symbolOf(d); l.a.ahead[sym] {
+						rep := l.declaredRep(sym, d)
+						spec := &ast.ValueSpec{Names: []*ast.Ident{ident(l.names[sym])}, Type: l.goType(rep, d)}
+						vars = append(vars, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, d))
+					}
 				}
 			}
 		case tsast.KindFunctionDeclaration:

@@ -72,8 +72,8 @@ func (v *validator) variableDeclarationList(n *ast.Node) bool {
 func (v *validator) variableDeclaration(n *ast.Node) bool {
 	d := n.AsVariableDeclaration()
 	name := n.Name()
-	if !ast.IsIdentifier(name) {
-		return v.reject(name, "Destructuring declarations are not supported yet.")
+	if ast.IsBindingPattern(name) {
+		return v.patternDeclaration(n)
 	}
 	if d.ExclamationToken != nil {
 		return v.reject(n, "Definite assignment assertions ('let %s!: …') are not supported yet.", name.Text())
@@ -154,8 +154,8 @@ func (v *validator) parameter(n *ast.Node) bool {
 	p := n.AsParameterDeclaration()
 	name := n.Name()
 	switch {
-	case !ast.IsIdentifier(name):
-		return v.reject(n, "Destructuring parameters are not supported yet.")
+	case ast.IsBindingPattern(name):
+		return v.patternParameter(n)
 	case name.Text() == "this":
 		return v.reject(n, "'this' parameters are not supported yet.")
 	}
@@ -704,7 +704,7 @@ func (v *validator) binary(n *ast.Node) bool {
 	switch op {
 	case ast.KindEqualsToken:
 		if l := ast.SkipParentheses(b.Left); l.Kind == ast.KindArrayLiteralExpression || l.Kind == ast.KindObjectLiteralExpression {
-			return v.reject(b.Left, "Destructuring assignments are not supported yet.")
+			return v.destructuringAssignment(n)
 		}
 	case ast.KindAmpersandAmpersandToken, ast.KindBarBarToken:
 		return v.logical(n)
@@ -813,18 +813,16 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 // of a function value is allowed because every way to obtain one outside the
 // subset is reported where it is obtained.
 func (v *validator) call(n *ast.Node) bool {
-	if ast.IsOptionalChain(n) {
-		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
-	}
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
 	}
+	v.optionalChainValue(n)
 	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
-		v.isArray(v.typeOf(callee.Expression())) && arrayMethods[callee.Name().Text()] {
+		v.isArray(v.receiverType(callee)) && arrayMethods[callee.Name().Text()] {
 		return v.arrayCall(n, callee.Name().Text())
 	}
 	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
-		v.isString(v.typeOf(callee.Expression())) && stringMethods[callee.Name().Text()] {
+		v.isString(v.receiverType(callee)) && stringMethods[callee.Name().Text()] {
 		return v.stringCall(n, callee.Name().Text())
 	}
 	if ok, handled := v.numberLibraryCall(n, ast.SkipParentheses(n.Expression())); handled {
@@ -877,9 +875,7 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 // reported, by name; .length and the other members of strings that depend
 // on the encoding are reported as not available (see stringMember).
 func (v *validator) propertyAccess(n *ast.Node) bool {
-	if ast.IsOptionalChain(n) {
-		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
-	}
+	v.optionalChainValue(n)
 	recv, name := n.Expression(), n.Name()
 	if !ast.IsIdentifier(name) {
 		return v.reject(n, "Private names are not supported yet.")
@@ -904,7 +900,7 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 		return false
 	}
 
-	t := v.typeOf(recv)
+	t := v.receiverType(n)
 	switch {
 	case v.isShape(t):
 		return v.shapeMember(n)
@@ -945,11 +941,9 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 // elementAccess allows indexing arrays with a number. Indexing a string is
 // reported as not available (msgStringIndex).
 func (v *validator) elementAccess(n *ast.Node) bool {
-	if ast.IsOptionalChain(n) {
-		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
-	}
+	v.optionalChainValue(n)
 	e := n.AsElementAccessExpression()
-	t := v.typeOf(e.Expression)
+	t := v.receiverType(n)
 	if v.isString(t) {
 		v.report(diag.UnsupportedLibrary, n, msgStringIndex)
 		return false
@@ -1007,7 +1001,7 @@ func (v *validator) arrayLiteral(n *ast.Node) bool {
 	if p := n.Parent; p != nil && p.Kind == ast.KindVariableDeclaration && p.Initializer() == n {
 		return true
 	}
-	if !v.c.ContextualType(n).IsZero() {
+	if ctx := v.c.ContextualType(n); !ctx.IsZero() && (v.mappable(ctx) || !isPatternDefault(n)) {
 		return true
 	}
 	t := v.typeOf(n)
@@ -1015,6 +1009,25 @@ func (v *validator) arrayLiteral(n *ast.Node) bool {
 		v.checkType(n, nil, "the array literal", t, false, false)
 	}
 	return true
+}
+
+// isPatternDefault reports whether n is the default value of an element of
+// a destructuring pattern, whose contextual type comes from the pattern and
+// may be a tuple ([a, b] = [0, 0]).
+func isPatternDefault(n *ast.Node) bool {
+	p, c := parentSkippingParens(n)
+	switch {
+	case p == nil:
+		return false
+	case p.Kind == ast.KindBindingElement:
+		return p.Initializer() == c
+	case p.Kind == ast.KindShorthandPropertyAssignment:
+		return p.AsShorthandPropertyAssignment().ObjectAssignmentInitializer == c
+	case p.Kind == ast.KindBinaryExpression:
+		b := p.AsBinaryExpression()
+		return b.Right == c && b.OperatorToken.Kind == ast.KindEqualsToken && ast.IsAssignmentTarget(p)
+	}
+	return false
 }
 
 // --- Types ---

@@ -28,7 +28,10 @@ but not out of `finally` blocks), and the first constructs of
 aliases with only properties, recursive ones included, object type
 literals, object literals, property reads and writes, optional properties,
 identity with `===`, and `console.log` of objects as Node.js prints them,
-with each object's own property order and circular references), to
+with each object's own property order and circular references;
+destructuring of objects and arrays in declarations, parameters, `for…of`
+and assignments, with defaults, nesting and rest elements; object spread;
+and optional chaining), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

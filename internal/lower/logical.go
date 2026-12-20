@@ -78,7 +78,7 @@ func (l *lowerer) isValueLogical(n *tsast.Node) bool {
 // isBool reports whether the expression e has a boolean type (one that maps
 // to Go's bool).
 func (l *lowerer) isBool(e *tsast.Node) bool {
-	r, err := l.m.ValueOf(l.c.TypeAtLocation(e))
+	r, err := l.m.ValueOf(l.typeAt(e))
 	return err == nil && r.Kind() == typemap.KindBool
 }
 

@@ -324,6 +324,38 @@
 //
 // A shape that is never printed gets neither.
 //
+// A spread literal or object rest element (spread.go) builds its object
+// from other objects, so its order follows theirs: the analysis also
+// decides the shapes spread into a decided shape, and counts each such site
+// as an order (the written properties and the sources' fixed orders, a
+// later property keeping its place), unless a source is Ordered or the
+// position of a property depends on whether a source has it; then the
+// shape is Ordered, and the site extends the order step by step
+// (Order.Add, Order.AddMapped).
+//
+// # Destructuring, object spread and optional chaining
+//
+// A destructuring pattern (destructure.go), in a declaration, a parameter, a
+// for…of loop or an assignment, lowers to one statement per element, in the
+// pattern's order; the source is evaluated once, into a temporary unless it
+// is a variable the pattern cannot assign; a default is evaluated only where
+// the value is undefined; an assignment target's object and index are
+// evaluated before its value is read:
+//
+//	const { a, b = f(), ...r } = o   a := o.a; b, ok := …; r := (a new object)
+//	const [x, , y = 1, ...t] = xs    x := xs.Get(0); y := xs.Get(2).ValueOr(1); t := xs.Rest(3)
+//	[a, b] = [b, a]                  v := b; v_2 := a; a = v; b = v_2
+//
+// An array pattern reads through rt.ArrayIter where a default or target may
+// change the array (JavaScript's iterator protocol). Object spread
+// (spread.go) builds the new object step by step in a function literal, each
+// source copied when it is evaluated, an optional property only if present,
+// a null or undefined source not at all. An optional chain (chain.go) lowers
+// as '??' does, to if statements that deliver its value or an immediately
+// invoked function literal: each '?.' tests its receiver, and the rest of the
+// chain is lowered on the receiver's present value, so nothing after an
+// absent receiver is evaluated.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

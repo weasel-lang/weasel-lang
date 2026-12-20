@@ -124,6 +124,54 @@ func (a *Array[T]) Values() iter.Seq[T] {
 	}
 }
 
+// Rest returns a new array of the elements from index k on, the rest
+// element of an array pattern ([a, ...rest] = xs).
+func (a *Array[T]) Rest(k int) *Array[T] {
+	if k >= len(a.elems) {
+		return &Array[T]{}
+	}
+	return &Array[T]{elems: slices.Clone(a.elems[k:])}
+}
+
+// Iter returns an iterator over a for an array pattern whose defaults or
+// targets may change a, or call a function that does (see ArrayIter).
+func (a *Array[T]) Iter() *ArrayIter[T] { return &ArrayIter[T]{a: a} }
+
+// ArrayIter steps through an array as JavaScript's array iterator does,
+// which array destructuring uses: each step reads the length again, and once
+// a step has found the end, the iterator is done for good, even if the array
+// grows afterwards.
+type ArrayIter[T any] struct {
+	a    *Array[T]
+	i    int
+	done bool
+}
+
+// Next returns the next element, or undefined (an empty Opt) once the
+// iterator is done.
+func (it *ArrayIter[T]) Next() Opt[T] {
+	if it.done || it.i >= len(it.a.elems) {
+		it.done = true
+		return None[T]()
+	}
+	v := it.a.elems[it.i]
+	it.i++
+	return Some(v)
+}
+
+// Rest returns a new array of the elements the iterator has not yet
+// returned, and finishes it: the rest element of an array pattern.
+func (it *ArrayIter[T]) Rest() *Array[T] {
+	out := &Array[T]{}
+	for {
+		v, ok := it.Next().Get()
+		if !ok {
+			return out
+		}
+		out.elems = append(out.elems, v)
+	}
+}
+
 // isNil reports whether a is nil: an absent array (undefined or null).
 func (a *Array[T]) isNil() bool { return a == nil }
 

@@ -71,7 +71,7 @@ type sink struct {
 // returns an operand (see logical.go).
 func (l *lowerer) branches(e *tsast.Node) bool {
 	c := skipParens(e)
-	return c.Kind == tsast.KindConditionalExpression || l.isValueLogical(c)
+	return c.Kind == tsast.KindConditionalExpression || l.isValueLogical(c) || isChainTop(c) && !l.chains[c]
 }
 
 // deliver lowers the expression e into statements that deliver its value to
@@ -87,6 +87,9 @@ func (l *lowerer) deliver(e *tsast.Node, s sink) []ast.Stmt {
 	}
 	if l.isValueLogical(c) {
 		return l.deliverLogical(c, s)
+	}
+	if isChainTop(c) && !l.chains[c] {
+		return l.deliverOptionalChain(c, s)
 	}
 	switch s.kind {
 	case sinkReturn, sinkStore:
@@ -174,7 +177,7 @@ func (l *lowerer) slotRep(n *tsast.Node) typemap.Rep {
 			return r
 		}
 	}
-	r, err := l.m.Result(l.c.TypeAtLocation(n))
+	r, err := l.m.Result(l.typeAt(n))
 	if err != nil {
 		l.internal(n, "%v", err)
 		return typemap.Float64
@@ -216,7 +219,7 @@ func isLiteral(e *tsast.Node) bool {
 // nullish lowers a ?? b used as a value (see the top of this file).
 func (l *lowerer) nullish(n *tsast.Node) value {
 	b := n.AsBinaryExpression()
-	own := l.valueRepOf(l.c.TypeAtLocation(n), n)
+	own := l.valueRepOf(l.typeAt(n), n)
 	if isLiteral(b.Right) {
 		left := l.expr(b.Left)
 		if (left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish) && left.rep.Elem().Equal(own) {

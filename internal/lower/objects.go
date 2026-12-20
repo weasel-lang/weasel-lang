@@ -49,7 +49,7 @@ func (l *lowerer) registerShapes() {
 		case tsast.KindIdentifier, tsast.KindObjectLiteralExpression, tsast.KindTypeLiteral,
 			tsast.KindArrayLiteralExpression, tsast.KindCallExpression, tsast.KindPropertyAccessExpression,
 			tsast.KindElementAccessExpression, tsast.KindConditionalExpression, tsast.KindBinaryExpression:
-			_, _ = l.m.ValueOf(l.c.TypeAtLocation(n))
+			_, _ = l.m.ValueOf(l.typeAt(n))
 			if ctx := l.c.ContextualType(n); !ctx.IsZero() && n.Kind == tsast.KindObjectLiteralExpression {
 				_, _ = l.m.Of(ctx)
 			}
@@ -121,7 +121,7 @@ func (l *lowerer) objectLiteral(n *tsast.Node) value {
 		name := p.Name().Text()
 		f, ok := shape.Field(name)
 		if !ok {
-			l.unsupported(p, "%s", rule5Message(l.c.TypeToString(l.c.TypeAtLocation(n)), l.c.TypeToString(l.c.ContextualType(n)), "", rep))
+			l.unsupported(p, "%s", rule5Message(l.c.TypeToString(l.typeAt(n)), l.c.TypeToString(l.c.ContextualType(n)), "", rep))
 			return bad(rep)
 		}
 		fields[i] = f
@@ -170,7 +170,7 @@ func (l *lowerer) literalRep(n *tsast.Node) typemap.Rep {
 			return present(r)
 		}
 	}
-	return l.repOf(l.c.TypeAtLocation(n), n)
+	return l.repOf(l.typeAt(n), n)
 }
 
 // literalShape returns the shape that objectLiteral builds for the object
@@ -181,7 +181,7 @@ func (l *lowerer) literalShape(n *tsast.Node) *typemap.Shape {
 			return present(r).Shape()
 		}
 	}
-	if r, err := l.m.Of(l.c.TypeAtLocation(n)); err == nil && r.Kind() == typemap.KindStruct {
+	if r, err := l.m.Of(l.typeAt(n)); err == nil && r.Kind() == typemap.KindStruct {
 		return r.Shape()
 	}
 	return nil
@@ -197,7 +197,7 @@ func (l *lowerer) fieldRead(n *tsast.Node, recv value) value {
 		return bad(typemap.Float64)
 	}
 	x := &ast.SelectorExpr{X: operand(recv.x, precPrimary), Sel: ident(f.GoName)}
-	narrowed := l.valueRepOf(l.c.TypeAtLocation(n), n)
+	narrowed := l.valueRepOf(l.typeAt(n), n)
 	if isAbsentRep(narrowed) {
 		return value{x: x, rep: f.Rep, pure: recv.pure}
 	}
@@ -225,7 +225,7 @@ func (l *lowerer) field(n *tsast.Node, recv typemap.Rep) (typemap.Field, bool) {
 
 // isShapeAccess reports whether n is a property access on a data shape.
 func (l *lowerer) isShapeAccess(n *tsast.Node) bool {
-	return n.Kind == tsast.KindPropertyAccessExpression && isShapeType(l.c, l.c.TypeAtLocation(n.Expression()))
+	return n.Kind == tsast.KindPropertyAccessExpression && isShapeType(l.c, l.typeAt(n.Expression()))
 }
 
 // isShapeType reports whether t is (the type of a value that is) a data
@@ -270,7 +270,7 @@ func involvesShape(r typemap.Rep) bool {
 // data shape is expected (TypeScript allows a string where
 // { length: number } is expected).
 func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
-	src := l.c.TypeToString(l.c.TypeAtLocation(node))
+	src := l.c.TypeToString(l.typeAt(node))
 	dst := "the expected type"
 	if ctx := l.c.ContextualType(node); !ctx.IsZero() {
 		dst = l.c.TypeToString(ctx)

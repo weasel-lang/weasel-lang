@@ -20,7 +20,9 @@ func (l *lowerer) declareBlock(stmts []*tsast.Node, topLevel bool) {
 		switch s.Kind {
 		case tsast.KindVariableStatement:
 			for _, d := range declarations(s.AsVariableStatement().DeclarationList) {
-				l.declare(d, exported)
+				for _, b := range boundNames(d) {
+					l.declare(b, exported)
+				}
 			}
 		case tsast.KindFunctionDeclaration:
 			l.declare(s, exported)
@@ -59,15 +61,17 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 		switch {
 		case topLevel:
 		case s.Kind == tsast.KindVariableStatement:
-			for _, d := range declarations(s.AsVariableStatement().DeclarationList) {
-				sym := l.a.symbolOf(d)
-				if !l.a.ahead[sym] || l.a.crossClause[sym] {
-					continue // declared here, or before a switch
-				}
-				name := l.names[sym]
-				decls = append(decls, at(l, varDecl(name, l.goType(l.declaredRep(sym, d), d), nil), d))
-				if l.a.reads[sym] == 0 {
-					decls = append(decls, at(l, blank(ident(name)), d))
+			for _, vd := range declarations(s.AsVariableStatement().DeclarationList) {
+				for _, d := range boundNames(vd) {
+					sym := l.a.symbolOf(d)
+					if !l.a.ahead[sym] || l.a.crossClause[sym] {
+						continue // declared here, or before a switch
+					}
+					name := l.names[sym]
+					decls = append(decls, at(l, varDecl(name, l.goType(l.declaredRep(sym, d), d), nil), d))
+					if l.a.reads[sym] == 0 {
+						decls = append(decls, at(l, blank(ident(name)), d))
+					}
 				}
 			}
 		case s.Kind == tsast.KindFunctionDeclaration && l.a.hoisted[s]:
@@ -167,6 +171,10 @@ func (l *lowerer) body(n *tsast.Node, prefix []ast.Stmt) *ast.BlockStmt {
 func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 	var out []ast.Stmt
 	for _, d := range declarations(n.AsVariableStatement().DeclarationList) {
+		if tsast.IsBindingPattern(d.Name()) {
+			out = append(out, l.patternDecl(d)...)
+			continue
+		}
 		sym := l.a.symbolOf(d)
 		name := l.nameOf(sym, d)
 		rep := l.declaredRep(sym, d)
@@ -331,8 +339,6 @@ func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 		return &ast.EmptyStmt{}
 	}
 	d := decls[0]
-	name := l.declare(d, false)
-	sym := l.a.symbolOf(d)
 	arr := l.expr(f.Expression)
 	var seq ast.Expr
 	elem := typemap.String
@@ -345,11 +351,26 @@ func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 		l.internal(f.Expression, "for…of over a value of representation %s", arr.rep)
 		return &ast.EmptyStmt{}
 	}
+	loop := &ast.RangeStmt{X: seq}
+	var prefix []ast.Stmt
+	if tsast.IsBindingPattern(d.Name()) {
+		// for (const { a, b } of xs): the element destructured at the
+		// top of the body.
+		p := bindingPattern(d.Name())
+		v := l.scope.Fresh("v")
+		if p.reads() {
+			loop.Key, loop.Tok = ident(v), token.DEFINE
+		}
+		defer l.enter()()
+		prefix = l.destructure(p, value{x: ident(v), rep: elem, pure: true})
+		loop.Body = l.body(f.Statement, prefix)
+		return at(l, loop, n)
+	}
+	name := l.declare(d, false)
+	sym := l.a.symbolOf(d)
 	if rep := l.declaredRep(sym, d); !rep.Equal(elem) {
 		l.internal(d, "the loop variable is %s, the elements %s", rep, elem)
 	}
-	loop := &ast.RangeStmt{X: seq}
-	var prefix []ast.Stmt
 	if len(l.a.refs[sym]) > 0 {
 		loop.Key, loop.Tok = ident(name), token.DEFINE
 		if l.a.reads[sym] == 0 {
@@ -620,6 +641,10 @@ func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 		}
 	case tsast.KindConditionalExpression:
 		return l.deliver(e, sink{kind: sinkDiscard})
+	case tsast.KindPropertyAccessExpression, tsast.KindElementAccessExpression, tsast.KindCallExpression:
+		if isChainTop(e) {
+			return l.deliver(e, sink{kind: sinkDiscard})
+		}
 	case tsast.KindPrefixUnaryExpression, tsast.KindPostfixUnaryExpression:
 		if op := unaryOperator(e); op == tsast.KindPlusPlusToken || op == tsast.KindMinusMinusToken {
 			return l.incStmts(e)

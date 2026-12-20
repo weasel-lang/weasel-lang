@@ -40,8 +40,21 @@ import (
 //     Order.Add (which keeps the position of a property that is already
 //     there: JavaScript keeps it, and delete is not supported).
 //
-// Later constructions of objects (spread, classes) must add their orders
-// to the analysis.
+// Spread literals ({ ...a, x: 1 }) and object rest elements
+// ({ a, ...rest } = o) build objects from other objects (see spread.go):
+// the new object's property order follows its source's. So the analysis
+// also decides the order of the shapes that are spread into a shape it
+// decides (it decides the shapes that matter), and a spread site counts as
+// one more order of the new object's shape: its written properties and the
+// source's fixed order, a later property keeping an earlier one's position.
+// The site has no fixed order (and makes the shape Ordered) if a source is
+// Ordered, if a source is the shape itself (directly or through others),
+// or if a property that a source may lack (optional, or the source may be
+// null or undefined) is written again by a later part: its position then
+// depends on whether the source has it.
+//
+// Later constructions of objects (classes) must add their orders to the
+// analysis.
 
 // objectFacts are the facts about the program's objects that printing them
 // needs (see above).
@@ -51,11 +64,32 @@ type objectFacts struct {
 	// orders holds, per shape, the property order of each of its object
 	// literals (field indices).
 	orders map[*typemap.Shape][][]int
+	// sites holds, per shape, the spread literals and object rest elements
+	// that build its objects.
+	sites map[*typemap.Shape][]spreadSite
 	// adds holds the shapes whose optional properties are assigned.
 	adds map[*typemap.Shape]bool
-	// order holds the print order of each printed shape that is not
+	// order holds the property order of each shape whose order matters
+	// (a printed shape, or one spread into such a shape) and that is not
 	// Ordered: the field indices as runes, "" for the fields' order.
 	order map[*typemap.Shape]string
+}
+
+// spreadSite is a spread literal or object rest element: its parts in
+// order.
+type spreadSite struct {
+	parts []sitePart
+}
+
+// sitePart is a written property (field, a field index of the new object's
+// shape) or a spread source (src, with field -1).
+type sitePart struct {
+	field int
+	src   *typemap.Shape
+	// absent reports that the source may be null or undefined.
+	absent bool
+	// exclude holds the properties that an object rest element leaves out.
+	exclude []string
 }
 
 // analyzeObjects gathers the objectFacts of the file and decides which
@@ -65,6 +99,7 @@ func (l *lowerer) analyzeObjects() {
 	f := &objectFacts{
 		printed: map[*typemap.Shape]bool{},
 		orders:  map[*typemap.Shape][][]int{},
+		sites:   map[*typemap.Shape][]spreadSite{},
 		adds:    map[*typemap.Shape]bool{},
 		order:   map[*typemap.Shape]string{},
 	}
@@ -81,7 +116,7 @@ func (l *lowerer) analyzeObjects() {
 				if a.Kind == tsast.KindSpreadElement {
 					e = a.Expression()
 				}
-				r, err := l.m.ValueOf(l.c.TypeAtLocation(e))
+				r, err := l.m.ValueOf(l.typeAt(e))
 				if err != nil {
 					continue
 				}
@@ -91,9 +126,22 @@ func (l *lowerer) analyzeObjects() {
 				f.collectPrinted(r)
 			}
 		case tsast.KindObjectLiteralExpression:
+			if tsast.IsAssignmentTarget(n) {
+				// A destructuring pattern; its rest element is a site.
+				if s, site, ok := l.assignmentRestSite(n); ok {
+					f.sites[s] = append(f.sites[s], site)
+				}
+				return
+			}
 			s := l.literalShape(n)
 			if s == nil {
 				return // reported by objectLiteral
+			}
+			if hasSpreadAssignment(n) {
+				if site, ok := l.spreadSiteOf(n, s); ok {
+					f.sites[s] = append(f.sites[s], site)
+				}
+				return
 			}
 			var order []int
 			for _, p := range n.AsObjectLiteralExpression().Properties.Nodes {
@@ -104,29 +152,301 @@ func (l *lowerer) analyzeObjects() {
 				order = append(order, fld.Index)
 			}
 			f.orders[s] = append(f.orders[s], order)
-		case tsast.KindBinaryExpression:
-			b := n.AsBinaryExpression()
-			if b.OperatorToken.Kind != tsast.KindEqualsToken {
+		case tsast.KindBindingElement:
+			if s, site, ok := l.bindingRestSite(n); ok {
+				f.sites[s] = append(f.sites[s], site)
+			}
+		case tsast.KindPropertyAccessExpression:
+			// o.p = v, and o.p as a target of a destructuring assignment.
+			if !l.isShapeAccess(n) {
 				return
 			}
-			if lhs := skipParens(b.Left); l.isShapeAccess(lhs) {
-				if s, fld, ok := l.shapeField(lhs); ok && fld.Optional {
-					f.adds[s] = true
-				}
+			if t := tsast.GetAssignmentTarget(n); t == nil || t.Kind != tsast.KindBinaryExpression || t.AsBinaryExpression().OperatorToken.Kind != tsast.KindEqualsToken {
+				return
+			}
+			if s, fld, ok := l.shapeField(n); ok && fld.Optional {
+				f.adds[s] = true
 			}
 		}
 	})
-	for _, s := range l.m.Shapes() {
-		if !f.printed[s] {
+	l.decideOrders()
+}
+
+// spreadSiteOf returns the site of the spread literal n, which builds
+// objects of the shape s.
+func (l *lowerer) spreadSiteOf(n *tsast.Node, s *typemap.Shape) (spreadSite, bool) {
+	var site spreadSite
+	for _, p := range n.AsObjectLiteralExpression().Properties.Nodes {
+		if p.Kind != tsast.KindSpreadAssignment {
+			fld, ok := s.Field(p.Name().Text())
+			if !ok {
+				return site, false // reported by newObject (rule 5)
+			}
+			site.parts = append(site.parts, sitePart{field: fld.Index})
 			continue
 		}
-		order, ok := fixedOrder(len(s.Fields()), f.orders[s])
-		if f.adds[s] || !ok {
-			s.SetOrdered()
-			continue
+		r, err := l.m.ValueOf(l.typeAt(p.Expression()))
+		if err != nil {
+			return site, false // reported by the validator
 		}
-		f.order[s] = order
+		part, ok := sourcePart(r)
+		if !ok {
+			continue // the literal undefined or null: nothing to spread
+		}
+		site.parts = append(site.parts, part)
 	}
+	return site, true
+}
+
+// sourcePart returns the site part of a spread source of representation r.
+func sourcePart(r typemap.Rep) (sitePart, bool) {
+	absent := false
+	if r.Kind() == typemap.KindNullish {
+		r, absent = r.Elem(), true
+	}
+	if r.Kind() != typemap.KindStruct {
+		return sitePart{}, false
+	}
+	return sitePart{field: -1, src: r.Shape(), absent: absent || !r.Absent().IsZero()}, true
+}
+
+// bindingRestSite returns the site of the binding element n, if it is the
+// rest element of an object binding pattern, and the shape it builds.
+func (l *lowerer) bindingRestSite(n *tsast.Node) (*typemap.Shape, spreadSite, bool) {
+	be := n.AsBindingElement()
+	pat := n.Parent
+	if be.DotDotDotToken == nil || pat.Kind != tsast.KindObjectBindingPattern || n.Name() == nil || !tsast.IsIdentifier(n.Name()) {
+		return nil, spreadSite{}, false
+	}
+	r, err := l.m.Of(l.c.TypeOfSymbol(l.c.SymbolAtLocation(n.Name())))
+	src, err2 := l.m.ValueOf(l.c.TypeAtLocation(pat))
+	if err != nil || err2 != nil || r.Kind() != typemap.KindStruct {
+		return nil, spreadSite{}, false
+	}
+	part, ok := sourcePart(src)
+	if !ok {
+		return nil, spreadSite{}, false
+	}
+	for _, e := range pat.AsBindingPattern().Elements.Nodes {
+		if e != n {
+			key := e.Name()
+			if p := e.AsBindingElement().PropertyName; p != nil {
+				key = p
+			}
+			part.exclude = append(part.exclude, key.Text())
+		}
+	}
+	return r.Shape(), spreadSite{parts: []sitePart{part}}, true
+}
+
+// assignmentRestSite returns the site of the rest element of the object
+// literal n, a destructuring assignment pattern, if it has one, and the
+// shape it builds. The validator allows a rest element only in a pattern
+// that is assigned directly (({ a, ...rest } = o)), whose source is the
+// assignment's right operand.
+func (l *lowerer) assignmentRestSite(n *tsast.Node) (*typemap.Shape, spreadSite, bool) {
+	props := n.AsObjectLiteralExpression().Properties.Nodes
+	if len(props) == 0 || props[len(props)-1].Kind != tsast.KindSpreadAssignment {
+		return nil, spreadSite{}, false
+	}
+	parent, child := n.Parent, n
+	for parent.Kind == tsast.KindParenthesizedExpression {
+		parent, child = parent.Parent, parent
+	}
+	if parent.Kind != tsast.KindBinaryExpression || parent.AsBinaryExpression().Left != child {
+		return nil, spreadSite{}, false
+	}
+	rest := props[len(props)-1]
+	r, err := l.m.Of(l.c.TypeAtLocation(rest.Expression()))
+	src, err2 := l.m.ValueOf(l.c.TypeAtLocation(parent.AsBinaryExpression().Right))
+	if err != nil || err2 != nil || r.Kind() != typemap.KindStruct {
+		return nil, spreadSite{}, false
+	}
+	part, ok := sourcePart(src)
+	if !ok {
+		return nil, spreadSite{}, false
+	}
+	for _, p := range props[:len(props)-1] {
+		part.exclude = append(part.exclude, p.Name().Text())
+	}
+	return r.Shape(), spreadSite{parts: []sitePart{part}}, true
+}
+
+// decideOrders decides, for every shape whose order matters (a printed
+// shape, or one spread into such a shape), whether its objects carry their
+// own order (Ordered), and otherwise their fixed order (see the top of this
+// file). A shape is decided after the shapes spread into it.
+func (l *lowerer) decideOrders() {
+	f := l.objs
+	matters := map[*typemap.Shape]bool{}
+	var mark func(s *typemap.Shape)
+	mark = func(s *typemap.Shape) {
+		if matters[s] {
+			return
+		}
+		matters[s] = true
+		for _, site := range f.sites[s] {
+			for _, p := range site.parts {
+				if p.src != nil {
+					mark(p.src)
+				}
+			}
+		}
+	}
+	shapes := l.m.Shapes()
+	for _, s := range shapes {
+		if f.printed[s] {
+			mark(s)
+		}
+	}
+	decided := map[*typemap.Shape]bool{}
+	for {
+		progress, pending := false, false
+		for _, s := range shapes {
+			if !matters[s] || decided[s] {
+				continue
+			}
+			ready := true
+			for _, site := range f.sites[s] {
+				for _, p := range site.parts {
+					if p.src != nil && p.src != s && !decided[p.src] {
+						ready = false
+					}
+				}
+			}
+			if !ready {
+				pending = true
+				continue
+			}
+			l.decideOrder(s)
+			decided[s], progress = true, true
+		}
+		if !pending {
+			return
+		}
+		if !progress {
+			// The rest spread into each other: their orders depend on
+			// each other's.
+			for _, s := range shapes {
+				if matters[s] && !decided[s] {
+					s.SetOrdered()
+					decided[s] = true
+				}
+			}
+			return
+		}
+	}
+}
+
+// decideOrder decides the order of the shape s, once the shapes spread into
+// it are decided.
+func (l *lowerer) decideOrder(s *typemap.Shape) {
+	f := l.objs
+	if f.adds[s] {
+		s.SetOrdered()
+		return
+	}
+	orders := f.orders[s]
+	var self []spreadSite // the sites that spread s itself into s
+	for _, site := range f.sites[s] {
+		if site.spreads(s) {
+			self = append(self, site)
+			continue
+		}
+		seq, ok := l.siteOrder(site, s, nil)
+		if !ok {
+			s.SetOrdered()
+			return
+		}
+		orders = append(orders, seq)
+	}
+	order, ok := fixedOrder(len(s.Fields()), orders)
+	if !ok {
+		s.SetOrdered()
+		return
+	}
+	// A site that spreads s into s ({ ...state, n: 1 }, state of the same
+	// shape) keeps the fixed order if it builds its objects in that order
+	// from a source in that order.
+	fixed := make([]int, len(s.Fields()))
+	for i := range fixed {
+		fixed[i] = i
+	}
+	if order != "" {
+		fixed = fixed[:0]
+		for _, r := range order {
+			fixed = append(fixed, int(r))
+		}
+	}
+	for _, site := range self {
+		if seq, ok := l.siteOrder(site, s, fixed); !ok || !slices.Equal(seq, fixed) {
+			s.SetOrdered()
+			return
+		}
+	}
+	f.order[s] = order
+}
+
+// spreads reports whether the site spreads an object of shape s.
+func (site spreadSite) spreads(s *typemap.Shape) bool {
+	for _, p := range site.parts {
+		if p.src == s {
+			return true
+		}
+	}
+	return false
+}
+
+// siteOrder returns the order of the properties of the objects of shape s
+// that site builds, if it is fixed (see the top of this file). self, if not
+// nil, is the fixed order of s, for a site that spreads s itself.
+func (l *lowerer) siteOrder(site spreadSite, s *typemap.Shape, self []int) ([]int, bool) {
+	var seq []int
+	seen := map[int]bool{}
+	// optional holds the properties whose first part may not have them.
+	optional := map[int]bool{}
+	add := func(i int, opt bool) bool {
+		if seen[i] {
+			return !optional[i]
+		}
+		seen[i], optional[i] = true, opt
+		seq = append(seq, i)
+		return true
+	}
+	for _, p := range site.parts {
+		if p.src == nil {
+			if !add(p.field, false) {
+				return nil, false
+			}
+			continue
+		}
+		fields := s.Fields()
+		switch {
+		case p.src == s && self == nil, p.src.Ordered():
+			return nil, false
+		case p.src == s:
+			ordered := make([]typemap.Field, len(self))
+			for i, j := range self {
+				ordered[i] = fields[j]
+			}
+			fields = ordered
+		default:
+			fields = l.fixedFields(p.src)
+		}
+		for _, fa := range fields {
+			if excluded(p.exclude, fa.Name) {
+				continue
+			}
+			fld, ok := s.Field(fa.Name)
+			if !ok {
+				return nil, false // reported by newObject (rule 5)
+			}
+			if !add(fld.Index, fa.Optional || p.absent) {
+				return nil, false
+			}
+		}
+	}
+	return seq, true
 }
 
 // collectPrinted adds the shapes in r, a printed value's representation, to
@@ -194,7 +514,7 @@ func fixedOrder(n int, orders [][]int) (string, bool) {
 // shapeField returns the shape and field of the property access n (o.p) on
 // a data shape, as the checker types o.
 func (l *lowerer) shapeField(n *tsast.Node) (*typemap.Shape, typemap.Field, bool) {
-	r, err := l.m.ValueOf(l.c.TypeAtLocation(n.Expression()))
+	r, err := l.m.ValueOf(l.typeAt(n.Expression()))
 	if err != nil || present(r).Kind() != typemap.KindStruct {
 		return nil, typemap.Field{}, false
 	}

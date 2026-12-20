@@ -82,6 +82,21 @@ func (o *Order) Add(i int) {
 	}
 }
 
+// AddMapped appends to o the properties of src, another object's order, in
+// src's order, as Add does: to holds, for each property index i of src's
+// object, the index of that property in o's object as the rune to[i], or
+// U+FFFF for a property that o's object does not get. It lowers spreading
+// an object whose order is its own into another object ({ ...a }, and the
+// rest of a destructuring pattern).
+func (o *Order) AddMapped(src Order, to string) {
+	idx := []rune(to)
+	for _, i := range src {
+		if j := idx[i]; j != 0xFFFF {
+			o.Add(int(j))
+		}
+	}
+}
+
 // jsObject is an object as a JavaScript value (see toJS): its properties
 // are converted by toJS when they are read.
 type jsObject struct {

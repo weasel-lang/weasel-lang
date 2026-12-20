@@ -200,3 +200,44 @@ func TestSpread(t *testing.T) {
 		t.Errorf("Concat() = %v", got)
 	}
 }
+
+func TestArrayRestAndIter(t *testing.T) {
+	xs := NewArray[float64](1, 2, 3)
+	if r := xs.Rest(1); !slices.Equal(r.elems, []float64{2, 3}) || &r.elems[0] == &xs.elems[1] {
+		t.Errorf("Rest(1) = %v, want a new [2 3]", r.elems)
+	}
+	if r := xs.Rest(5); r.Len() != 0 {
+		t.Errorf("Rest(5) = %v, want []", r.elems)
+	}
+	// The iterator reads the length at each step and stays done once it
+	// has found the end, as JavaScript's array iterator does.
+	ys := NewArray[float64]()
+	it := ys.Iter()
+	if _, ok := it.Next().Get(); ok {
+		t.Error("Next on an empty array is not undefined")
+	}
+	ys.Push(1, 2)
+	if _, ok := it.Next().Get(); ok {
+		t.Error("Next after the end is not undefined after a push")
+	}
+	if r := it.Rest(); r.Len() != 0 {
+		t.Errorf("Rest of a finished iterator = %v", r.elems)
+	}
+	it = ys.Iter()
+	if v, _ := it.Next().Get(); v != 1 {
+		t.Errorf("Next = %v, want 1", v)
+	}
+	ys.Push(3)
+	if r := it.Rest(); !slices.Equal(r.elems, []float64{2, 3}) {
+		t.Errorf("Rest = %v, want [2 3]", r.elems)
+	}
+}
+
+func TestOrderAddMapped(t *testing.T) {
+	o := Order("\x02")
+	// The source's properties 0, 1, 2 are the new object's 1, (none), 2.
+	o.AddMapped(Order("\x02\x00\x01"), "\x01\uffff\x02")
+	if o != Order("\x02\x01") {
+		t.Errorf("AddMapped = %q, want %q", o, "\x02\x01")
+	}
+}

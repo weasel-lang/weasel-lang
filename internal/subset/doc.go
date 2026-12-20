@@ -39,7 +39,8 @@
 // RangeError, WSL-T-0015, and try, catch, finally and instanceof,
 // WSL-T-0016, with return, break and continue out of try and catch
 // blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
-// property access, WSL-T-0031, and printing objects, WSL-T-0032).
+// property access, WSL-T-0031, printing objects, WSL-T-0032, and
+// destructuring, object spread and optional chaining, WSL-T-0033).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -81,8 +82,8 @@
 //     with property signatures only (method, index, call and construct
 //     signatures are not supported yet), object type literals, and object
 //     literals with plain (x: e) and shorthand ({ x }) properties, all with
-//     identifier names (string, numeric and computed names, spread,
-//     methods, getters and setters are not supported yet, WSL2002); readonly
+//     identifier names (string, numeric and computed names, methods,
+//     getters and setters are not supported yet, WSL2002); readonly
 //     on property signatures. Whether a type is a data shape is the type
 //     mapping's decision: it must have at least one property ('{}' admits
 //     primitives), may refer to itself (WSL-T-0032), and an optional property must not
@@ -98,6 +99,25 @@
 //     ever one shape. Assigning one shape to a shape with different
 //     properties (WSL-A-0003 rule 5) is reported by the lowering (WSL2002),
 //     which sees every place a value flows into a slot;
+//   - destructuring, object spread and optional chaining (patterns.go,
+//     WSL-T-0033): object and array patterns in let and const
+//     declarations, parameters (with defaults), for…of variables and
+//     assignments, with renaming, defaults, nesting, holes and rest
+//     elements; an object pattern destructures a data shape and an array
+//     pattern an array, or an array literal destructured directly (a tuple
+//     otherwise, a string or anything else is WSL2002); keys must be
+//     identifiers (computed and quoted keys are WSL2002); a rest element
+//     must be a name; an object rest element in an assignment only in a
+//     pattern assigned directly; patterns are not supported for the
+//     variables of a for loop, catch bindings or rest parameters; an array
+//     literal destructured directly may not be used as a value (its value is
+//     a tuple). Object spread spreads a data shape that may be null or
+//     undefined. An optional chain ('?.' on properties, elements and calls)
+//     is checked as its accesses and calls, on the receiver's type without
+//     null and undefined; unless it is discarded, its value's type must
+//     have a representation, and include undefined where a '?.' receiver is
+//     a variable or property that the checker has narrowed (it is tested
+//     all the same, as the narrowing may not hold);
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the

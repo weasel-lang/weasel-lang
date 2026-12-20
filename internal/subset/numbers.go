@@ -173,7 +173,7 @@ func (v *validator) numberLibraryCall(n, callee *ast.Node) (ok, handled bool) {
 			return true, true // the checker has checked the numbers
 		case isGlobal && g == "Number" && numberFunctions[member]:
 			name = "Number." + member
-		case !isGlobal && member == "toString" && (v.isNumber(v.typeOf(recv)) || v.isBoolean(v.typeOf(recv))):
+		case !isGlobal && member == "toString" && (v.isNumber(v.receiverType(callee)) || v.isBoolean(v.receiverType(callee))):
 			name = "toString"
 		default:
 			return false, false

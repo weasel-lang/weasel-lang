@@ -95,7 +95,9 @@
 // undefined added (Rep.WithUndefined): rt.Opt[T'], rt.Nullish[T'] or a
 // reference that may be nil, where the absent value is the missing property.
 // p?: T | undefined, which could be missing or present holding undefined,
-// is not supported yet.
+// is not supported yet. The type of an object rest element
+// ({ a, ...rest } = o), which tsc gives the rest variable as its symbol,
+// is a data shape too.
 //
 // A data shape may refer to itself, directly or through arrays, optional
 // properties and other shapes (interface L { next: L | null }): while a

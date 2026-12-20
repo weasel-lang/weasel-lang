@@ -41,7 +41,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 	nodes := append([]*tsast.Node{recv}, args...)
 	spread := make([]bool, len(nodes))
 	result := typemap.Void // the representation of the call's result
-	if t := l.c.TypeAtLocation(n); t.Kind() != tsc.KindVoid {
+	if t := l.typeAt(n); t.Kind() != tsc.KindVoid {
 		result = l.valueRepOf(t, n)
 	}
 	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
@@ -234,7 +234,7 @@ func (l *lowerer) callback(e *tsast.Node, want typemap.Rep) value {
 // returns a boolean, else rt.Predicate(e, func(r R) bool { … }), which tests
 // e's result for truthiness, as JavaScript does.
 func (l *lowerer) predicate(e *tsast.Node, params []typemap.Rep) value {
-	own := present(l.repOf(l.c.TypeAtLocation(e), e))
+	own := present(l.repOf(l.typeAt(e), e))
 	res := own.Result()
 	want := typemap.FuncOf(params, typemap.Bool)
 	if own.Kind() != typemap.KindFunc || res.Kind() == typemap.KindBool {

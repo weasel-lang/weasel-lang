@@ -40,8 +40,25 @@ type Signature struct {
 
 // TypeAtLocation returns the type of node, narrowed by control flow at that
 // point (Rule 0 of WSL-A-0003 relies on this).
+//
+// Inside an optional chain (a?.b.c), the checker gives the links before the
+// last one (a?.b) a type with an "optional marker", an undefined that only
+// says the chain may have stopped before them. TypeAtLocation leaves it out:
+// such a link is evaluated only once the chain has gone on, so its value is
+// never that undefined. The last link keeps the undefined that the chain's
+// result has.
 func (c *Checker) TypeAtLocation(node *ast.Node) Type {
-	return Type{c.c.GetTypeAtLocation(node)}
+	return Type{c.c.GetNonOptionalType(c.c.GetTypeAtLocation(node))}
+}
+
+// NonNullableType returns t without null and undefined, as TypeScript's
+// NonNullable<T>: the type of the receiver of an optional chain (a in a?.b)
+// where the chain goes on.
+func (c *Checker) NonNullableType(t Type) Type {
+	if t.IsZero() {
+		return Type{}
+	}
+	return Type{c.c.GetNonNullableType(t.t)}
 }
 
 // SymbolAtLocation returns the symbol that node (usually an identifier)
@@ -406,8 +423,19 @@ func (s Symbol) IsOptional() bool {
 // IsObjectShape reports whether s is the symbol of an interface, a type
 // literal ({ x: number }, also a mapped type) or an object literal: the
 // symbols of the object types that can be data shapes (WSL-A-0003).
+//
+// The type of an object rest element ({ a, ...rest } = o), the properties of
+// o that the pattern does not take, has the rest variable as its symbol, and
+// counts too.
 func (s Symbol) IsObjectShape() bool {
-	return !s.IsZero() && s.s.Flags()&(ast.SymbolFlagsInterface|ast.SymbolFlagsTypeLiteral|ast.SymbolFlagsObjectLiteral) != 0 &&
+	if s.IsZero() {
+		return false
+	}
+	if d := s.s.ValueDeclaration(); s.s.Flags()&ast.SymbolFlagsVariable != 0 && d != nil && d.Kind == ast.KindBindingElement &&
+		d.AsBindingElement().DotDotDotToken != nil && d.Parent.Kind == ast.KindObjectBindingPattern {
+		return true
+	}
+	return s.s.Flags()&(ast.SymbolFlagsInterface|ast.SymbolFlagsTypeLiteral|ast.SymbolFlagsObjectLiteral) != 0 &&
 		s.s.Flags()&ast.SymbolFlagsClass == 0
 }
 

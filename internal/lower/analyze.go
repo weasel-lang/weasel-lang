@@ -97,16 +97,18 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 	var functions, variables []*tsast.Node
 	walk(root, func(n *tsast.Node) {
 		switch n.Kind {
-		case tsast.KindVariableDeclaration, tsast.KindParameter, tsast.KindFunctionDeclaration:
-			if name := n.Name(); name != nil && tsast.IsIdentifier(name) {
-				if s := c.SymbolAtLocation(name); !s.IsZero() {
-					a.decls[s] = n
-				}
+		case tsast.KindVariableDeclaration, tsast.KindParameter, tsast.KindFunctionDeclaration, tsast.KindBindingElement:
+			name := n.Name()
+			if name == nil || !tsast.IsIdentifier(name) {
+				return // a destructuring pattern: its binding elements declare the names
 			}
-			switch n.Kind {
-			case tsast.KindFunctionDeclaration:
+			if s := c.SymbolAtLocation(name); !s.IsZero() {
+				a.decls[s] = n
+			}
+			switch {
+			case n.Kind == tsast.KindFunctionDeclaration:
 				functions = append(functions, n)
-			case tsast.KindVariableDeclaration:
+			case n.Kind == tsast.KindVariableDeclaration, n.Kind == tsast.KindBindingElement && variableOf(n) != nil:
 				variables = append(variables, n)
 			}
 		}
@@ -151,7 +153,7 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 
 	// Variables declared ahead.
 	for _, v := range variables {
-		stmt := v.Parent.Parent // VariableDeclaration → list → statement
+		stmt := declStatement(v)
 		if stmt == nil || stmt.Kind != tsast.KindVariableStatement {
 			continue // a loop variable: its scope is the loop
 		}
@@ -191,13 +193,40 @@ func inClauseBody(n, c *tsast.Node) bool {
 // clauseOf returns the case or default clause whose statements declare the
 // variable decl directly, or nil.
 func clauseOf(decl *tsast.Node) *tsast.Node {
-	if decl.Kind != tsast.KindVariableDeclaration || decl.Parent == nil || decl.Parent.Parent == nil {
-		return nil
-	}
-	if c := decl.Parent.Parent.Parent; isClause(c) {
-		return c
+	if stmt := declStatement(decl); stmt != nil && isClause(stmt.Parent) {
+		return stmt.Parent
 	}
 	return nil
+}
+
+// variableOf returns the variable declaration that declares decl: decl
+// itself, or for a binding element of a destructuring pattern the
+// declaration whose pattern holds it; nil for a parameter's binding element.
+func variableOf(decl *tsast.Node) *tsast.Node {
+	for n := decl; n != nil; n = n.Parent {
+		switch n.Kind {
+		case tsast.KindVariableDeclaration:
+			return n
+		case tsast.KindBindingElement, tsast.KindObjectBindingPattern, tsast.KindArrayBindingPattern:
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// declStatement returns the statement (a variable statement, for or for…of
+// loop, or catch clause) of the variable declaration that declares decl (see
+// variableOf), or nil.
+func declStatement(decl *tsast.Node) *tsast.Node {
+	v := variableOf(decl)
+	if v == nil || v.Parent == nil {
+		return nil
+	}
+	if v.Parent.Kind == tsast.KindCatchClause {
+		return v.Parent
+	}
+	return v.Parent.Parent // VariableDeclaration → list → statement
 }
 
 // symbolOf returns the symbol a declaration declares.
@@ -240,8 +269,9 @@ func (a *analysis) isConst(s tsc.Symbol) bool {
 		return true
 	case d.Kind == tsast.KindFunctionDeclaration:
 		return true
-	case d.Kind == tsast.KindVariableDeclaration:
-		return d.Parent.Flags&tsast.NodeFlagsConst != 0
+	case d.Kind == tsast.KindVariableDeclaration, d.Kind == tsast.KindBindingElement:
+		v := variableOf(d)
+		return v != nil && v.Parent.Flags&tsast.NodeFlagsConst != 0
 	}
 	return false
 }
@@ -342,30 +372,26 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	return out
 }
 
-// writeKind reports whether the identifier n is assigned (the target of an
-// assignment, compound assignment, ++ or --), and whether it is the target
-// of a plain '=' assignment, which does not read it.
+// writeKind reports whether the identifier (or property access) n is
+// assigned (the target of an assignment, compound assignment, ++ or --, also
+// as a target in a destructuring assignment such as [a, o.p] = xs), and
+// whether it is the target of a plain '=' assignment, which does not read
+// it.
 func writeKind(n *tsast.Node) (write, plain bool) {
-	child, p := n, n.Parent
-	for p != nil && p.Kind == tsast.KindParenthesizedExpression {
-		child, p = p, p.Parent
-	}
-	if p == nil {
+	if n.Parent == nil {
 		return false, false
 	}
-	switch p.Kind {
-	case tsast.KindBinaryExpression:
-		b := p.AsBinaryExpression()
-		if b.Left == child && tsast.IsAssignmentOperator(b.OperatorToken.Kind) {
-			return true, b.OperatorToken.Kind == tsast.KindEqualsToken
-		}
-	case tsast.KindPrefixUnaryExpression:
-		op := p.AsPrefixUnaryExpression().Operator
-		return op == tsast.KindPlusPlusToken || op == tsast.KindMinusMinusToken, false
-	case tsast.KindPostfixUnaryExpression:
-		return true, false
+	t := tsast.GetAssignmentTarget(n)
+	if t == nil {
+		return false, false
 	}
-	return false, false
+	switch t.Kind {
+	case tsast.KindBinaryExpression:
+		return true, t.AsBinaryExpression().OperatorToken.Kind == tsast.KindEqualsToken
+	case tsast.KindForInStatement, tsast.KindForOfStatement:
+		return true, true
+	}
+	return true, false
 }
 
 // unreachable reports whether n is in a statement that the binder found

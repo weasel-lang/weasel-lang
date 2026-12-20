@@ -71,7 +71,11 @@ func (l *lowerer) parameters(n *tsast.Node, sig typemap.Rep) (*ast.FieldList, []
 		if i < len(params) {
 			p := params[i]
 			at = p
-			if p.Initializer() != nil {
+			if tsast.IsBindingPattern(p.Name()) {
+				var stmts []ast.Stmt
+				goName, stmts = l.patternParam(p, rep)
+				prologue = append(prologue, stmts...)
+			} else if p.Initializer() != nil {
 				var stmts []ast.Stmt
 				goName, stmts = l.defaultParam(p, rep, &ok)
 				prologue = append(prologue, stmts...)
@@ -142,6 +146,32 @@ func (l *lowerer) defaultParam(p *tsast.Node, rep typemap.Rep, ok *string) (stri
 		out = append(out, at(l, blank(ident(name)), p))
 	}
 	return goName, out
+}
+
+// patternParam declares the parameter p, whose name is a destructuring
+// pattern ({ a, b }: P, or with a default value, [x, y] = [0, 0]), with the
+// representation rep in the Go signature, and returns the Go name of the
+// parameter and the statements that apply its default value, if it has one,
+// and destructure it.
+func (l *lowerer) patternParam(p *tsast.Node, rep typemap.Rep) (string, []ast.Stmt) {
+	name := l.scope.Fresh("arg")
+	var out []ast.Stmt
+	v := value{x: ident(name), rep: rep, pure: true}
+	if init := p.Initializer(); init != nil {
+		if !rep.IsReference() {
+			l.internal(p, "a destructured parameter of representation %s", rep.Describe())
+			return name, nil
+		}
+		// The same Go type: complete the parameter in place.
+		body := l.deliver(init, sink{kind: sinkStore, rep: rep, name: name})
+		test := binary(ident(name), token.EQL, ident("nil"))
+		out = append(out, at(l, &ast.IfStmt{Cond: test, Body: &ast.BlockStmt{List: body}}, p))
+		v.rep = rep.OrAbsent(typemap.Rep{})
+	}
+	pat := bindingPattern(p.Name())
+	pre, src := l.subSource(pat, v, p)
+	out = append(out, pre...)
+	return name, append(out, l.destructure(pat, src)...)
 }
 
 // --- Calls ---

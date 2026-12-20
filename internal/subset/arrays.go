@@ -73,7 +73,7 @@ func (v *validator) arrayCall(n *ast.Node, member string) bool {
 	if v.since(m) {
 		return false
 	}
-	recvType := v.typeOf(callee.Expression())
+	recvType := v.receiverType(callee)
 	recv, err := v.m.ValueOf(recvType)
 	if err != nil || recv.Kind() != typemap.KindArray {
 		// Reported where the receiver comes from.

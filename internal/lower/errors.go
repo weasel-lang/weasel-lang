@@ -107,7 +107,7 @@ func (l *lowerer) errorMember(n *tsast.Node) (value, bool) {
 	if field == "" {
 		return value{}, false
 	}
-	r, err := l.m.ValueOf(l.c.TypeAtLocation(n.Expression()))
+	r, err := l.m.ValueOf(l.typeAt(n.Expression()))
 	if err != nil || r.Kind() != typemap.KindError {
 		return value{}, false
 	}

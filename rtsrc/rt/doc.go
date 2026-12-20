@@ -20,7 +20,10 @@
 // A spread element ...xs copies the elements when it is evaluated (Spread,
 // SpreadMap, SpreadAny), and Concat joins the copies with the other elements
 // into the new array of an array literal or a rest parameter, or into the
-// arguments of console.log.
+// arguments of console.log. Array destructuring reads elements with Get,
+// a rest element copies the remaining ones (Rest), and a pattern whose
+// defaults may change the array steps through an ArrayIter, as
+// JavaScript's iterator protocol does.
 //
 // The methods of Array.prototype follow the specification for arrays
 // without holes (arraymethods.go): the iterating ones read the length once
@@ -43,7 +46,8 @@
 // (the struct of a data shape) describes itself through methods that
 // generated code declares (Object, object.go): a table of its properties
 // (ObjectType) and their values by index, and, where its objects do not all
-// have one property order, the object's own Order. Arrays of more than six entries are laid out in columns by
+// have one property order, the object's own Order (extended by Add, and
+// by AddMapped where object spread copies another object's order). Arrays of more than six entries are laid out in columns by
 // the display width of the entries, which the runtime knows only for ASCII
 // and the characters from U+00A0 to U+052F; another character traps there.
 //

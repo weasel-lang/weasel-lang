@@ -68,7 +68,7 @@ func (t *target) store(x ast.Expr) ast.Stmt {
 
 // variableTarget returns the target for an identifier.
 func (l *lowerer) variableTarget(n *tsast.Node) (*target, bool) {
-	s := l.c.SymbolAtLocation(n)
+	s := refSymbol(l.c, n) // the variable, for a shorthand target ({ x } = o)
 	if _, ok := l.a.decls[s]; !ok {
 		l.internal(n, "assigning '%s', which the program does not declare", n.Text())
 		return nil, false
@@ -191,7 +191,7 @@ func (l *lowerer) assignStmts(n *tsast.Node) []ast.Stmt {
 func (l *lowerer) assignExpr(n *tsast.Node) value {
 	defer l.enter()()
 	stmts, result := l.assign(n, true)
-	if want := l.valueRepOf(l.c.TypeAtLocation(n), n); want.HasGoType() && !want.Equal(result.rep) {
+	if want := l.valueRepOf(l.typeAt(n), n); want.HasGoType() && !want.Equal(result.rep) {
 		if conv, ok := typemap.Convert(result.rep, want); ok {
 			result = value{x: conv.Apply(result.x, want), rep: want}
 		}
@@ -209,6 +209,18 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	lhs, rhs := skipParens(b.Left), b.Right
 	if op == tsast.KindQuestionQuestionEqualsToken {
 		return l.nullishAssign(n)
+	}
+	if lhs.Kind == tsast.KindObjectLiteralExpression || lhs.Kind == tsast.KindArrayLiteralExpression {
+		if asValue {
+			return l.destructuringAssign(n)
+		}
+		// Keep the temporaries in a block of their own.
+		defer l.enter()()
+		stmts, _ := l.destructuringAssign(n)
+		if len(stmts) > 1 {
+			stmts = []ast.Stmt{at(l, &ast.BlockStmt{List: stmts}, n)}
+		}
+		return stmts, value{}
 	}
 
 	switch lhs.Kind {

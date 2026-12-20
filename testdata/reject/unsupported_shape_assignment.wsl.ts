@@ -2,15 +2,17 @@
 // properties, so a value of one shape cannot be used where a shape with
 // other properties is expected, although TypeScript allows it; neither can
 // a value that is not an object. Shapes with the same properties are one
-// struct, whatever their names, and move freely (the lines before the
-// last block), except recursive shapes (the last block).
-// @expect WSL2002 @line 25
-// @expect WSL2002 @line 29
+// struct, whatever their names, and move freely, except recursive shapes.
+// Spread and rest elements follow the same rule.
+// @expect WSL2002 @line 27
 // @expect WSL2002 @line 31
 // @expect WSL2002 @line 33
 // @expect WSL2002 @line 35
-// @expect WSL2002 @line 38
-// @expect WSL2002 @line 39
+// @expect WSL2002 @line 37
+// @expect WSL2002 @line 40
+// @expect WSL2002 @line 41
+// @expect WSL2002 @line 59
+// @expect WSL2002 @line 63
 interface Named {
     name: string;
 }
@@ -42,8 +44,8 @@ const back: { name: string; age: number } = person;
 console.log(admin.name, named.length, asNamed(u).name, either.name, sized.length, back === u);
 
 // Recursive shapes are structs of their own, even with the same properties.
-// @expect WSL2002 @line 50
-// @expect WSL2002 @line 51
+// @expect WSL2002 @line 52
+// @expect WSL2002 @line 53
 interface Chain1 { v: number; next: Chain1 | null }
 interface Chain2 { v: number; next: Chain2 | null }
 const ch1: Chain1 = { v: 1, next: null };
@@ -51,3 +53,11 @@ const ch2: Chain2 = ch1;
 const chs: Chain2[] = [ch1];
 const ch3: Chain1 = { v: 2, next: ch1 };
 console.log(ch2, chs, ch3);
+
+// Spreading an object with more properties than the expected type has, and
+// an object rest element whose type lacks some of the remaining ones.
+const spreadWide: Named = { ...u };
+let rest: { name: string } = { name: "" };
+let age = 0;
+const triple = { name: "c", age: 3, admin: false };
+({ age, ...rest } = triple);

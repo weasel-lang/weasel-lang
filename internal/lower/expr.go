@@ -13,6 +13,12 @@ import (
 
 // expr lowers an expression.
 func (l *lowerer) expr(n *tsast.Node) value {
+	if v, ok := l.bound[n]; ok {
+		return v // the receiver of a '?.' (see chain.go)
+	}
+	if isChainLink(n) && !l.chains[chainTop(n)] {
+		return l.optionalChain(n)
+	}
 	switch n.Kind {
 	case tsast.KindParenthesizedExpression, tsast.KindAsExpression: // 'as const' only
 		return l.expr(n.Expression())
@@ -44,7 +50,7 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.incExpr(n)
 	case tsast.KindCallExpression:
 		v := l.call(n)
-		if l.c.TypeAtLocation(n).Kind() == tsc.KindNever {
+		if l.typeAt(n).Kind() == tsc.KindNever {
 			v.never = true
 		}
 		return v
@@ -55,6 +61,9 @@ func (l *lowerer) expr(n *tsast.Node) value {
 	case tsast.KindArrayLiteralExpression:
 		return l.arrayLiteral(n)
 	case tsast.KindObjectLiteralExpression:
+		if hasSpreadAssignment(n) {
+			return l.spreadLiteral(n)
+		}
 		return l.objectLiteral(n)
 	case tsast.KindArrowFunction:
 		return l.arrowFunction(n)
@@ -147,7 +156,7 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 		x, pure = tdzCheck(x, flag, id), false
 	}
 	declared := l.declaredRep(s, id)
-	narrowed := l.valueRepOf(l.c.TypeAtLocation(id), id)
+	narrowed := l.valueRepOf(l.typeAt(id), id)
 	if isAbsentRep(narrowed) {
 		return value{x: x, rep: declared, pure: pure}
 	}
@@ -881,7 +890,7 @@ func (l *lowerer) elementRead(n *tsast.Node) value {
 // fullRead), converted per Rule 0 where the checker has narrowed it.
 func (l *lowerer) narrowElement(n *tsast.Node, raw ast.Expr, elem typemap.Rep) value {
 	opt := typemap.OptOf(elem)
-	t := l.c.TypeAtLocation(n)
+	t := l.typeAt(n)
 	want := l.valueRepOf(t, n)
 	plain := elem.Kind() == typemap.KindFloat64 || elem.Kind() == typemap.KindBool || elem.Kind() == typemap.KindString
 	switch {
@@ -973,7 +982,7 @@ func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 		}
 	}
 	if rep.IsZero() {
-		rep = l.repOf(l.c.TypeAtLocation(n), n)
+		rep = l.repOf(l.typeAt(n), n)
 	}
 	if rep.Kind() != typemap.KindArray {
 		l.internal(n, "an array literal of representation %s", rep)

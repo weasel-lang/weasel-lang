@@ -141,7 +141,11 @@ func (l *lowerer) hoistClauseVariables(stmts []*tsast.Node) (pre []ast.Stmt, fla
 		if s.Kind != tsast.KindVariableStatement {
 			continue
 		}
-		for _, d := range declarations(s.AsVariableStatement().DeclarationList) {
+		var names []*tsast.Node
+		for _, vd := range declarations(s.AsVariableStatement().DeclarationList) {
+			names = append(names, boundNames(vd)...)
+		}
+		for _, d := range names {
 			sym := l.a.symbolOf(d)
 			if !l.a.crossClause[sym] {
 				continue

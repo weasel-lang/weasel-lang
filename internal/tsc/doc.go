@@ -13,8 +13,11 @@
 // arguments, union members, call and construct signatures, properties and
 // index signatures, the declared type of an interface or type alias, a
 // property's type without exactOptionalPropertyTypes' "missing" undefined,
-// the variable a shorthand property reads, a TypeKind classification, and
-// type- and signature-to-string. Types, symbols and signatures are the wrapper types
+// the variable a shorthand property reads, a type without null and
+// undefined, a TypeKind classification, and type- and signature-to-string.
+// TypeAtLocation leaves out the "optional marker" undefined that tsc gives
+// the links inside an optional chain (a?.b in a?.b.c), which are only
+// evaluated where the chain goes on. Types, symbols and signatures are the wrapper types
 // Type, Symbol and Signature, so no other package depends on tsc's checker.
 //
 // PositionOf gives the Position (file, line, UTF-16 column) at which to report
