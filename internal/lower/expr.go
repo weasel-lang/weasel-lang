@@ -330,6 +330,8 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 		return l.bitwise(op, vs[0], vs[1])
 	case tsast.KindQuestionQuestionToken:
 		return l.nullish(n)
+	case tsast.KindInstanceOfKeyword:
+		return l.instanceOf(n)
 	}
 	if tsast.IsAssignmentOperator(op) {
 		return l.assignExpr(n)

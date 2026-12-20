@@ -176,8 +176,12 @@ func (l *lowerer) valueRepOf(t tsc.Type, node *tsast.Node) typemap.Rep {
 }
 
 // declaredRep returns the representation of the variable, parameter or
-// function that s names: that of its declared type.
+// function that s names: that of its declared type. A catch binding, of type
+// unknown, is Go any (see catchClause).
 func (l *lowerer) declaredRep(s tsc.Symbol, node *tsast.Node) typemap.Rep {
+	if d := l.a.decls[s]; d != nil && d.Parent != nil && d.Parent.Kind == tsast.KindCatchClause {
+		return typemap.Unknown
+	}
 	return l.repOf(l.c.TypeOfSymbol(s), node)
 }
 

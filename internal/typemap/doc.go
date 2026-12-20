@@ -56,7 +56,7 @@
 // Mapper.SignatureOf maps the signature of a function declaration the same
 // way.
 //
-// Every other type (unknown, any, never, bigint, symbol, other object types,
+// Every other type (unknown outside ValueOf, any, never, bigint, symbol, other object types,
 // tuples, enums, intersections, type parameters, other unions, recursive
 // types, and void, undefined or null outside the places above) is not supported
 // yet: the Mapper returns an *Unsupported error naming the TypeScript type as
@@ -69,9 +69,13 @@
 //	Of        storage: variables, parameters, elements, results
 //	Result    a return type: also void, as Void (no result)
 //	ValueOf   an expression's type: also undefined, null and null | undefined,
-//	          as Undefined, Null and NullOrUndefined
+//	          as Undefined, Null and NullOrUndefined, and unknown as Unknown
 //
-// Void, Undefined, Null and NullOrUndefined have no Go type.
+// Void, Undefined, Null and NullOrUndefined have no Go type. Unknown is Go
+// any: unknown is supported only as the type of a catch binding (WSL-T-0016),
+// which the lowering declares itself, so Of does not map it; ValueOf does,
+// for a reference to the binding where it is not narrowed. Narrowed with
+// instanceof to an error type, the binding converts with AssertError.
 //
 // # Rule 0
 //
@@ -83,7 +87,8 @@
 // value undefined or null into an rt.Opt or reference slot), and the
 // conversions into and out of rt.Nullish: WrapNullish, NullishNull,
 // NullishUndefined, OptOrNull, OptOrUndefined, RefOrNull, RefOrUndefined,
-// NullishOpt and NullishRef. Mapper.Conversion does the same for two checker
+// NullishOpt and NullishRef, and AssertError (a catch binding, Go any, to
+// *rt.Error where instanceof has narrowed it). Mapper.Conversion does the same for two checker
 // types, and Conversion.Apply builds the Go expression.
 //
 // This package depends on the TypeScript compiler only through the

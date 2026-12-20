@@ -40,7 +40,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	// Statements.
 	ast.KindEmptyStatement:    "Empty statements are",
 	ast.KindForInStatement:    "'for…in' loops are",
-	ast.KindTryStatement:      "'try' statements are",
 	ast.KindWithStatement:     "'with' statements are",
 	ast.KindDebuggerStatement: "'debugger' statements are",
 
@@ -71,10 +70,8 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindBarBarEqualsToken:             "The logical assignment '||=' is",
 	ast.KindCommaToken:                    "The comma operator is",
 	ast.KindInKeyword:                     "The 'in' operator is",
-	ast.KindInstanceOfKeyword:             "The 'instanceof' operator is",
 
 	// Types.
-	ast.KindUnknownKeyword:      "The type 'unknown' is",
 	ast.KindObjectKeyword:       "The type 'object' is",
 	ast.KindSymbolKeyword:       "The type 'symbol' is",
 	ast.KindBigIntKeyword:       "The type 'bigint' is",

@@ -86,7 +86,8 @@
 //
 // An Error, TypeError or RangeError is an *Error, created by NewError,
 // NewTypeError and NewRangeError; InstanceOfError and its siblings are
-// instanceof, on the Go any that a catch clause receives. Throw panics with a
+// instanceof, on the Go any that a catch clause receives, and AsError
+// converts that any to the *Error it holds once instanceof has accepted it. Throw panics with a
 // *Thrown, which holds the thrown value and the position of the throw, found
 // as a trap finds its position. Try runs a try statement: the try block, the
 // catch clause and the finally block are functions. It recovers only a

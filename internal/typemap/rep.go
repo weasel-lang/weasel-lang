@@ -57,6 +57,13 @@ const (
 	// KindError is *rt.Error, for the standard library's Error, TypeError
 	// and RangeError (and unions of them). A reference.
 	KindError
+	// KindUnknown is Go any, for the type unknown of a catch binding
+	// (WSL-A-0003): an interface holding the caught value, which in the
+	// subset is always an *rt.Error. Mapper.ValueOf gives it for an
+	// expression of type unknown; Of does not, since unknown is supported
+	// only as the type of a catch binding, which the lowering declares
+	// itself.
+	KindUnknown
 )
 
 var kindNames = [...]string{
@@ -74,6 +81,7 @@ var kindNames = [...]string{
 
 	KindNullOrUndefined: "null-or-undefined",
 	KindError:           "error",
+	KindUnknown:         "unknown",
 }
 
 func (k Kind) String() string {
@@ -112,6 +120,9 @@ var (
 	// Error is *rt.Error, the representation of Error, TypeError and
 	// RangeError.
 	Error = Rep{kind: KindError}
+	// Unknown is Go any, the representation of a catch binding of type
+	// unknown.
+	Unknown = Rep{kind: KindUnknown}
 )
 
 // ArrayOf returns *rt.Array[elem].
@@ -239,7 +250,7 @@ func (r Rep) IsValue() bool {
 
 // HasGoType reports whether r has a Go type: every valid kind except Void,
 // Undefined, Null and NullOrUndefined.
-func (r Rep) HasGoType() bool { return r.IsValue() || r.IsReference() }
+func (r Rep) HasGoType() bool { return r.IsValue() || r.IsReference() || r.kind == KindUnknown }
 
 // Equal reports whether r and o are the same representation: the same Go
 // type, for an Opt the same absent value, and for a Func the same rest
@@ -272,7 +283,7 @@ func (r Rep) Equal(o Rep) bool {
 
 // GoType returns a new go/ast expression for r's Go type, with runtime types
 // qualified by RuntimePackage: float64, *rt.Array[string], *rt.Error, rt.Opt[bool],
-// rt.Nullish[float64], func(float64, *rt.Array[string]) bool. It returns nil if r has no Go type
+// rt.Nullish[float64], func(float64, *rt.Array[string]) bool, any. It returns nil if r has no Go type
 // (see HasGoType). Each call builds fresh nodes, so the result can be placed
 // in a syntax tree without sharing.
 func (r Rep) GoType() ast.Expr {
@@ -283,6 +294,8 @@ func (r Rep) GoType() ast.Expr {
 		return &ast.StarExpr{X: runtimeType("Array", r.elem.GoType())}
 	case KindError:
 		return &ast.StarExpr{X: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Error")}}
+	case KindUnknown:
+		return ast.NewIdent("any")
 	case KindOpt:
 		return runtimeType("Opt", r.elem.GoType())
 	case KindNullish:
@@ -322,6 +335,8 @@ func (r Rep) write(b *strings.Builder) {
 	switch r.kind {
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
+	case KindUnknown:
+		b.WriteString("any")
 	case KindArray:
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.write(b)
@@ -368,6 +383,8 @@ func (r Rep) describe(b *strings.Builder) {
 	switch r.kind {
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
+	case KindUnknown:
+		b.WriteString("any")
 	case KindArray:
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.describe(b)

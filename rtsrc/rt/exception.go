@@ -82,6 +82,19 @@ func asError(v any) *Error {
 	return nil
 }
 
+// AsError returns the Error that v holds: an *Error, or a value of a type
+// that embeds Error. It is the conversion of a caught value (Go any) that
+// InstanceOfError, InstanceOfTypeError or InstanceOfRangeError has accepted
+// to the *Error that its narrowed type is represented by; unlike the type
+// assertion v.(*Error), it also accepts a later subclass of Error, which
+// embeds it. It panics if v holds no error, which the narrowing rules out.
+func AsError(v any) *Error {
+	if e := asError(v); e != nil {
+		return e
+	}
+	panic(fmt.Sprintf("rt.AsError: %T is not an error", v))
+}
+
 // InstanceOfError reports whether v instanceof Error: whether v holds an
 // Error, TypeError or RangeError. It is false for nil and for every value
 // that is not an error.

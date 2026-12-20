@@ -115,6 +115,10 @@ func init() {
 		ast.KindColonToken:            {conformance: "conditional.ts"},
 		ast.KindQuestionQuestionToken: {conformance: "nullish.ts null.ts"},
 
+		// instanceof, of a catch binding or an error, with Error, TypeError
+		// or RangeError (see instanceOf).
+		ast.KindInstanceOfKeyword: {conformance: "instanceof.ts try_catch.ts"},
+
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.ts arrays.ts"},
 		ast.KindPlusEqualsToken:                              {conformance: "assign.ts strings.ts sum.ts"},
@@ -142,14 +146,16 @@ func init() {
 		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts string_for_of.ts", check: (*validator).forOfStatement},
 		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts truthiness.ts", check: (*validator).doStatement},
 		ast.KindLabeledStatement:        {conformance: "labels.ts switch.ts", check: (*validator).labeledStatement},
-		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts switch.ts", check: (*validator).jump},
-		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts switch.ts", check: (*validator).jump},
+		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts switch.ts try_finally.ts", check: (*validator).jump},
+		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts switch.ts try_finally.ts", check: (*validator).jump},
 		ast.KindSwitchStatement:         {conformance: "switch.ts", check: (*validator).switchStatement},
 		ast.KindCaseBlock:               {conformance: "switch.ts"},
 		ast.KindCaseClause:              {conformance: "switch.ts", check: (*validator).caseClause},
 		ast.KindDefaultClause:           {conformance: "switch.ts", check: (*validator).caseClause},
-		ast.KindReturnStatement:         {conformance: "functions.ts"},
-		ast.KindThrowStatement:          {conformance: "uncaught_toplevel.ts uncaught_nested.ts uncaught_closure.ts uncaught_empty.ts never.ts", check: (*validator).throwStatement}, // of Error, TypeError and RangeError
+		ast.KindReturnStatement:         {conformance: "functions.ts try_catch.ts", check: (*validator).returnStatement},                                                                          // not out of a try statement's block
+		ast.KindThrowStatement:          {conformance: "uncaught_toplevel.ts uncaught_nested.ts uncaught_closure.ts uncaught_empty.ts never.ts try_catch.ts", check: (*validator).throwStatement}, // of Error, TypeError and RangeError, and rethrowing a catch binding
+		ast.KindTryStatement:            {conformance: "try_catch.ts try_finally.ts try_nested.ts"},                                                                                               // with no return, break or continue out of its blocks (see leavesTry)
+		ast.KindCatchClause:             {conformance: "try_catch.ts try_nested.ts instanceof.ts", check: (*validator).catchClause},                                                               // with or without a binding
 
 		// Functions.
 		ast.KindFunctionDeclaration: {conformance: "functions.ts closures.ts sum.ts", check: (*validator).function},
@@ -163,7 +169,8 @@ func init() {
 		ast.KindStringKeyword:     {conformance: "types.ts"},
 		ast.KindBooleanKeyword:    {conformance: "types.ts"},
 		ast.KindVoidKeyword:       {conformance: "types.ts functions.ts"},
-		ast.KindNeverKeyword:      {conformance: "never.ts", check: (*validator).neverType}, // as a function's result type
+		ast.KindNeverKeyword:      {conformance: "never.ts", check: (*validator).neverType},        // as a function's result type
+		ast.KindUnknownKeyword:    {conformance: "instanceof.ts", check: (*validator).unknownType}, // as a catch binding's type
 		ast.KindUndefinedKeyword:  {conformance: "types.ts undefined.ts"},
 		ast.KindLiteralType:       {conformance: "types.ts null.ts", check: (*validator).literalType}, // null included
 		ast.KindUnionType:         {conformance: "types.ts undefined.ts null.ts"},

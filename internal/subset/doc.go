@@ -36,7 +36,8 @@
 // array methods, WSL-T-0023; the string methods of class 1, WSL-T-0024;
 // conversions between numbers and strings and the exact Math functions,
 // WSL-T-0025; and of WSL-I-0003, throw and new of Error, TypeError and
-// RangeError, WSL-T-0015).
+// RangeError, WSL-T-0015, and try, catch, finally and instanceof,
+// WSL-T-0016).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -60,6 +61,19 @@
 //     type of a function declaration, an arrow function or a function type
 //     (neverType), a function that never returns; anywhere else it is
 //     WSL2001;
+//   - try statements (try.go, WSL-T-0016): try with catch, finally or both.
+//     The catch binding, if any, is a plain name, left without a type or
+//     annotated unknown (any is denied); unknown anywhere else is WSL2001.
+//     Unnarrowed, the binding may only be the left operand of instanceof or
+//     the operand of throw (rethrowing it), and it may not be assigned
+//     (catchBindingReference, WSL2002); narrowed by instanceof to an error,
+//     it is used as any error. instanceof takes Error, TypeError or
+//     RangeError on the right, and a catch binding or an error (which may
+//     be null or undefined) on the left. A return, break or continue that
+//     leaves a try or catch block is not supported yet, and one that leaves
+//     a finally block is not supported (it would discard the pending
+//     exception: ESLint's no-unsafe-finally); both are WSL2002 (leavesTry);
+//     one whose target is inside the block stays allowed;
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the
@@ -182,7 +196,8 @@
 //     function's inferred result type when a parameter or its body was
 //     rejected, a reference to a type the program declares (the declaration
 //     is rejected), a member of a value whose type has no representation,
-//     and operands of type any. The exception is any itself: the type of a
+//     and operands of type any, or of type unknown (a catch binding, reported
+//     where it is used). The exception is any itself: the type of a
 //     variable or result that is inferred as any is reported (WSL2004) even
 //     when its initializer was reported as not supported yet, because the
 //     deny rule has precedence; but not when the initializer was denied

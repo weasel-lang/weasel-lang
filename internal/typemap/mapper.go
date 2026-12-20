@@ -87,10 +87,14 @@ func (m *Mapper) Result(t tsc.Type) (Rep, error) {
 // ValueOf returns the representation of the type t of an expression, such as
 // the narrowed type of a reference (Rule 0) or the type of an assigned value:
 // Undefined for the type undefined, Null for null, NullOrUndefined for
-// null | undefined, else as Of. Use it with Convert, not to declare
-// anything: these three have no Go type.
+// null | undefined, Unknown for unknown (a catch binding that is not
+// narrowed), else as Of. Use it with Convert, not to declare anything: the
+// first three have no Go type, and unknown is supported only as the type of
+// a catch binding.
 func (m *Mapper) ValueOf(t tsc.Type) (Rep, error) {
 	switch t.Kind() {
+	case tsc.KindUnknown:
+		return Unknown, nil
 	case tsc.KindUndefined:
 		return Undefined, nil
 	case tsc.KindNull:
@@ -194,6 +198,8 @@ func (m *Mapper) compute(t tsc.Type) result {
 		return m.unsupported(t, "'undefined' is supported only in a union 'T | undefined'")
 	case tsc.KindNull:
 		return m.unsupported(t, "'null' is supported only in a union 'T | null'")
+	case tsc.KindUnknown:
+		return m.unsupported(t, "'unknown' is supported only as the type of a catch binding")
 	}
 	return m.unsupported(t, "")
 }

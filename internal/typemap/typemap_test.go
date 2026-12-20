@@ -159,7 +159,8 @@ var mapCases = []struct {
 	{ts: "null | undefined", err: "Type 'null | undefined' is not supported yet."},
 	{ts: "string | number | null", parts: []string{"Type '", "' is not supported yet: unions other than"}},
 	{ts: "Map<string, number> | null", err: "Type 'Map<string, number> | null' is not supported yet because of 'Map<string, number>'."},
-	{ts: "unknown", err: "Type 'unknown' is not supported yet."},
+	{ts: "unknown", err: "Type 'unknown' is not supported yet: 'unknown' is supported only as the type of a catch binding."},
+	{ts: "unknown[]", err: "Type 'unknown[]' is not supported yet because of 'unknown': 'unknown' is supported only as the type of a catch binding."},
 	{ts: "any", err: "Type 'any' is not supported yet."},
 	{ts: "never", err: "Type 'never' is not supported yet."},
 	{ts: "never[]", err: "Type 'never[]' is not supported yet because of 'never'."},
@@ -309,6 +310,7 @@ func TestResultAndValueOf(t *testing.T) {
 declare const vUndefined: undefined;
 declare const vNumber: number;
 declare const vNever: never;
+declare const vUnknown: unknown;
 `)
 	m := typemap.New(p.Checker())
 	vVoid, vUndefined, vNumber := declaredType(t, p, "vVoid"), declaredType(t, p, "vUndefined"), declaredType(t, p, "vNumber")
@@ -336,6 +338,13 @@ declare const vNever: never;
 	}
 	if _, err := m.ValueOf(vVoid); err == nil {
 		t.Error("ValueOf(void) must be unsupported")
+	}
+	vUnknown := declaredType(t, p, "vUnknown")
+	if r, err := m.ValueOf(vUnknown); err != nil || r.Kind() != typemap.KindUnknown || !r.HasGoType() || r.String() != "any" {
+		t.Errorf("ValueOf(unknown) = %s, %v; want Unknown (any)", r, err)
+	}
+	if _, err := m.Of(vUnknown); err == nil {
+		t.Error("Of(unknown) must be unsupported: unknown is only a catch binding's type")
 	}
 	if r, d := m.At(vNumber, tsc.Position{}); d != nil || !r.Equal(typemap.Float64) {
 		t.Errorf("At(number) = %s, %v; want float64 and no diagnostic", r, d)
@@ -671,6 +680,13 @@ func TestConvert(t *testing.T) {
 		{nsA, arrU, typemap.NullishRef, true},
 		{nsF, typemap.String, 0, false},
 		{typemap.NullOrUndefined, nsF, 0, false},
+
+		// A catch binding of type unknown, narrowed to an error.
+		{typemap.Unknown, typemap.Unknown, None, true},
+		{typemap.Unknown, typemap.Error, typemap.AssertError, true},
+		{typemap.Error, typemap.Unknown, 0, false},
+		{typemap.Unknown, f, 0, false},
+		{typemap.Unknown, typemap.Error.OrAbsent(u), typemap.AssertError, true},
 	}
 	for _, tt := range tests {
 		got, ok := typemap.Convert(tt.from, tt.to)
@@ -706,6 +722,7 @@ func TestApply(t *testing.T) {
 		{typemap.RefOrUndefined, x(), typemap.NullishOf(typemap.ArrayOf(typemap.Bool)), "rt.RefOrUndefined(x)"},
 		{typemap.NullishOpt, x(), typemap.NullOptOf(typemap.String), "x.Opt()"},
 		{typemap.NullishRef, x(), typemap.ArrayOf(typemap.Bool), "x.ValueOr(nil)"},
+		{typemap.AssertError, x(), typemap.Error, "rt.AsError(x)"},
 	}
 	for _, tt := range tests {
 		if got := printed(t, tt.conv.Apply(tt.x, tt.to)); got != tt.want {
@@ -715,7 +732,7 @@ func TestApply(t *testing.T) {
 	if typemap.Conversion(99).Apply(x(), optS) != nil {
 		t.Error("an unknown conversion must give nil")
 	}
-	for c, want := range map[typemap.Conversion]string{None: "none", typemap.UnwrapOpt: "unwrap-opt", typemap.WrapSome: "wrap-some", typemap.NoneOf: "none-of", typemap.Nil: "nil", typemap.NullishRef: "nullish-ref", 99: "Conversion(?)"} {
+	for c, want := range map[typemap.Conversion]string{None: "none", typemap.UnwrapOpt: "unwrap-opt", typemap.WrapSome: "wrap-some", typemap.NoneOf: "none-of", typemap.Nil: "nil", typemap.NullishRef: "nullish-ref", typemap.AssertError: "assert-error", 99: "Conversion(?)"} {
 		if c.String() != want {
 			t.Errorf("Conversion %d prints as %s, want %s", int(c), c, want)
 		}

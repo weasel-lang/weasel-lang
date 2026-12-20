@@ -34,6 +34,9 @@ func (v *validator) identifier(n *ast.Node) bool {
 		}
 		return v.reject(n, "The name '%s' is not supported yet.", n.Text())
 	}
+	if isCatchBinding(s) {
+		return v.catchBindingReference(n)
+	}
 	if !isLibrary(s) {
 		return true
 	}
@@ -524,10 +527,14 @@ func (v *validator) caseClause(n *ast.Node) bool {
 	return false
 }
 
-// jump allows break and continue, with or without a label; tsc has checked
-// that the label is that of an enclosing statement (of a loop, for
-// continue). The label is not a reference to check.
-func (v *validator) jump(*ast.Node) bool { return false }
+// jump allows break and continue, with or without a label, that do not leave
+// a try statement's block (see leavesTry); tsc has checked that the label is
+// that of an enclosing statement (of a loop, for continue). The label is not
+// a reference to check.
+func (v *validator) jump(n *ast.Node) bool {
+	v.leavesTry(n)
+	return false
+}
 
 // --- Expressions ---
 
@@ -706,6 +713,8 @@ func (v *validator) binary(n *ast.Node) bool {
 		}
 	case ast.KindQuestionQuestionToken, ast.KindQuestionQuestionEqualsToken:
 		return v.nullish(n)
+	case ast.KindInstanceOfKeyword:
+		return v.instanceOf(n)
 	case ast.KindLessThanToken, ast.KindLessThanEqualsToken, ast.KindGreaterThanToken, ast.KindGreaterThanEqualsToken:
 		// Numbers, or strings in UTF-16 code-unit order (WSL-A-0004 as
 		// amended).

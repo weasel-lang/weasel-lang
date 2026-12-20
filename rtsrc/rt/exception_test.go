@@ -69,6 +69,23 @@ func TestInstanceOf(t *testing.T) {
 	}
 }
 
+func TestAsError(t *testing.T) {
+	e := NewRangeError("r")
+	if got := AsError(e); got != e {
+		t.Errorf("AsError(*Error) = %p, want the same pointer %p", got, e)
+	}
+	sub := &subError{Error: *NewTypeError("sub")}
+	if got := AsError(sub); got != &sub.Error {
+		t.Errorf("AsError of a subclass = %p, want its embedded Error %p", got, &sub.Error)
+	}
+	var nilErr *Error
+	for _, v := range []any{nil, nilErr, "Error", &Thrown{Value: e}} {
+		if r := recovered(func() { AsError(v) }); r == nil {
+			t.Errorf("AsError(%#v) did not panic", v)
+		}
+	}
+}
+
 // recovered runs f and returns what it panicked with, or nil.
 func recovered(f func()) (r any) {
 	defer func() { r = recover() }()

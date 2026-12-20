@@ -61,6 +61,10 @@ const (
 	// x.ValueOr(nil). Rule 0, after narrowing R | null | undefined to
 	// R | null or R | undefined.
 	NullishRef
+	// AssertError: Go any (a catch binding of type unknown) to *rt.Error, as
+	// rt.AsError(x). Rule 0, after narrowing the binding with
+	// e instanceof Error (or TypeError, RangeError).
+	AssertError
 )
 
 var conversionNames = [...]string{
@@ -79,6 +83,7 @@ var conversionNames = [...]string{
 	RefOrUndefined:   "ref-or-undefined",
 	NullishOpt:       "nullish-opt",
 	NullishRef:       "nullish-ref",
+	AssertError:      "assert-error",
 }
 
 func (c Conversion) String() string {
@@ -129,6 +134,8 @@ func Convert(from, to Rep) (Conversion, bool) {
 		case to.IsReference() && to.absent != oppositeAbsent(from.Kind()):
 			return Nil, true
 		}
+	case from.Kind() == KindUnknown && to.Kind() == KindError:
+		return AssertError, true
 	case from.Kind() == KindOpt && from.Elem().Equal(to):
 		return UnwrapOpt, true
 	case to.Kind() == KindOpt && to.Elem().Equal(from):
@@ -207,6 +214,7 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 //	RefOrUndefined    rt.RefOrUndefined(x)
 //	NullishOpt        x.Opt()
 //	NullishRef        x.ValueOr(nil)
+//	AssertError       rt.AsError(x)
 //
 // NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
 // absent value: the caller must not pass an x whose evaluation has side
@@ -243,6 +251,8 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return method(x, "Opt")
 	case NullishRef:
 		return method(x, "ValueOr", ast.NewIdent("nil"))
+	case AssertError:
+		return &ast.CallExpr{Fun: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("AsError")}, Args: []ast.Expr{x}}
 	}
 	return nil
 }

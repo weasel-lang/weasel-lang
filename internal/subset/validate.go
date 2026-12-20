@@ -149,14 +149,17 @@ func printableRep(r typemap.Rep) bool {
 	return false
 }
 
-// anyIn reports whether any of ts is the type any, and if so counts a
-// deferred problem. A value of type any comes from a declaration or a
-// library call that is reported itself (the deny rule for any, or "not
-// supported yet"), so the operand-type checks skip it rather than report
-// the same problem again.
+// anyIn reports whether any of ts is the type any or unknown, and if so
+// counts a deferred problem. A value of type any comes from a declaration or
+// a library call that is reported itself (the deny rule for any, or "not
+// supported yet"). A value of type unknown comes from a catch binding,
+// whose reference is reported where it is used as anything but the operand
+// of instanceof or throw (catchBindingReference), or from a declaration of
+// that type, which is reported itself. So the operand-type checks skip
+// both rather than report the same problem again.
 func (v *validator) anyIn(ts ...tsc.Type) bool {
 	for _, t := range ts {
-		if t.Kind() == tsc.KindAny {
+		if k := t.Kind(); k == tsc.KindAny || k == tsc.KindUnknown {
 			v.deferred++
 			return true
 		}

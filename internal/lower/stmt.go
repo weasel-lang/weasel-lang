@@ -135,6 +135,8 @@ func (l *lowerer) stmt(n *tsast.Node) []ast.Stmt {
 		return l.returnStmt(n)
 	case tsast.KindThrowStatement:
 		return []ast.Stmt{at(l, l.throwStmt(n), n)}
+	case tsast.KindTryStatement:
+		return []ast.Stmt{at(l, l.tryStmt(n), n)}
 	}
 	l.internal(n, "unexpected statement %s", describeKind(n))
 	return nil

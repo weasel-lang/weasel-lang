@@ -1086,3 +1086,104 @@ console.log(empty.reduce((a, x) => a + x));
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+// TestTry checks the lowering of try statements (WSL-T-0016): rt.Try with a
+// function literal per block and nil for an absent one, func(any) for a
+// catch without a binding or with one that is never read, instanceof, and
+// the catch binding converted with rt.AsError where the checker has
+// narrowed it (Rule 0) and rethrown as it is where not. A try statement
+// whose try and catch blocks both throw does not complete: a case clause
+// that ends with one does not fall through, and a function with a result
+// that ends with one gets the panic Go requires.
+func TestTry(t *testing.T) {
+	source := `function parse(s: string): number {
+    if (s === "") {
+        throw new TypeError("empty");
+    }
+    return 1;
+}
+function classify(n: number): number {
+    switch (n) {
+        case 1:
+            try {
+                throw new Error("a");
+            } catch {
+                throw new RangeError("b");
+            }
+        case 2:
+            return 2;
+    }
+    return 0;
+}
+function always(): number {
+    try {
+        throw new Error("always");
+    } finally {
+        console.log("finally of always");
+    }
+}
+let n: number | undefined;
+try {
+    n = parse("");
+} catch (e) {
+    if (e instanceof TypeError) {
+        console.log(e.name, e.message);
+    } else {
+        throw e;
+    }
+} finally {
+    console.log("finally");
+}
+try {
+    console.log(n ?? 0, classify(2));
+} catch (unused) {
+}
+try {
+    always();
+} catch {
+    console.log("caught always");
+}
+`
+	src := generate(t, source)
+	contains(t, src,
+		"\trt.Try(func() {\n\t\t\tn = rt.Some[float64](parse(\"\"))\n\t\t}, func(e any) {\n\t\t\tif rt.InstanceOfTypeError(e) {",
+		"rt.ConsoleLog(rt.AsError(e).Name, rt.AsError(e).Message)",
+		"} else {\n\t\t\t\trt.Throw(e)\n\t\t\t}",
+		"}, func() {\n\t\t\trt.ConsoleLog(\"finally\")\n\t\t})",
+		"}, func(any) {\n\t\t}, nil)",
+		"}, nil, func() {\n\t\trt.ConsoleLog(\"finally of always\")\n\t})\n\tpanic(\"unreachable\")\n}",
+		"\t\t}, nil)\n\tcase 2:",
+	)
+	lacks(t, src, "fallthrough", "unused")
+	wantOutput(t, source, "TypeError empty\nfinally\n0 2\nfinally of always\ncaught always\n")
+}
+
+// TestTrapInTry checks that a trap is not an exception: catch does not see
+// it, finally still runs (innermost first), and the program then stops with
+// the trap's report and exit code 70.
+func TestTrapInTry(t *testing.T) {
+	source := `const xs = [1, 2];
+try {
+    try {
+        console.log("before");
+        xs[5] = 1;
+        console.log("not reached");
+    } catch {
+        console.log("inner catch");
+    } finally {
+        console.log("inner finally");
+    }
+} catch (e) {
+    console.log("outer catch");
+} finally {
+    console.log("outer finally");
+}
+console.log("after");
+`
+	stdout, stderr, code := run(t, source)
+	if code != 70 || stdout != "before\ninner finally\nouter finally\n" ||
+		!strings.HasPrefix(stderr, "weasel: runtime error: array index 5 out of range for a write (length 2)\n    at ") ||
+		!strings.HasSuffix(stderr, "main.ts:5\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

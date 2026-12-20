@@ -19,7 +19,10 @@ default and rest parameters, spread of arrays, the common `Array` methods,
 the string methods, `for…of` over strings and string comparison that do
 not depend on the encoding, and conversions between numbers and strings,
 `toFixed`, `Number`'s predicates and constants, and the `Math` functions whose
-results Go reproduces exactly), to
+results Go reproduces exactly), and exceptions from
+[`WSL-I-0003`](.vloom/WSL-I-0003.md) (`throw` and `new` of `Error`,
+`TypeError` and `RangeError`, and `try`/`catch`/`finally` with `instanceof`,
+as long as no `return`, `break` or `continue` leaves a `try` block), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

@@ -48,10 +48,11 @@ func (v *validator) holdsError(t tsc.Type) bool {
 	return false
 }
 
-// throwStatement allows throw e where e is an error (see isError). Throwing
-// any other value, a string, a number or an error that may be undefined, is
-// not supported yet: it waits for unknown and object types (WSL-I-0003's
-// non-goals).
+// throwStatement allows throw e where e is an error (see isError), or a
+// catch binding of type unknown, which is rethrown (its reference is
+// checked by catchBindingReference). Throwing any other value, a string, a
+// number or an error that may be undefined, is not supported yet: it waits
+// for unknown and object types (WSL-I-0003's non-goals).
 func (v *validator) throwStatement(n *ast.Node) bool {
 	e := n.Expression()
 	m := v.mark()
@@ -59,7 +60,7 @@ func (v *validator) throwStatement(n *ast.Node) bool {
 	if v.since(m) {
 		return false
 	}
-	if t := v.typeOf(e); !v.isError(t) && !v.anyIn(t) {
+	if t := v.typeOf(e); t.Kind() != tsc.KindUnknown && !v.isError(t) && !v.anyIn(t) {
 		v.report(diag.UnsupportedSyntax, e, "Throwing a value of type '%s' is not supported yet: only Error, TypeError and RangeError values can be thrown, as in 'throw new Error(\"…\")'.", v.str(t))
 	}
 	return false

@@ -184,7 +184,8 @@ func switchTerminates(s *ast.SwitchStmt, label string) bool {
 // unlike a terminating statement, a break, continue or fallthrough does not
 // complete either, nor does a throw (rt.Throw, see isThrow) or a call of a
 // function that never returns (of result type never, see
-// lowerer.neverStmt), which Go does not know. So where completes and
+// lowerer.neverStmt), which Go does not know, nor a try statement whose
+// blocks do not (see tryCompletes). So where completes and
 // isTerminating disagree, Go still needs a terminating statement after the
 // call (see lowerer.implicitReturn), and go vet does not see the code after
 // it as unreachable.
@@ -193,6 +194,9 @@ func (l *lowerer) completes(s ast.Stmt) bool {
 	case *ast.ReturnStmt, *ast.BranchStmt:
 		return false
 	case *ast.ExprStmt:
+		if c := rtCallOf(s, "Try"); c != nil {
+			return l.tryCompletes(c)
+		}
 		return !isTerminating(s) && !isThrow(s) && !l.noReturn[s]
 	case *ast.BlockStmt:
 		return l.completesList(s.List)
@@ -240,21 +244,45 @@ func (l *lowerer) switchCompletes(s *ast.SwitchStmt, label string) bool {
 
 // isThrow reports whether s is the lowering of a throw statement, a call
 // rt.Throw(…).
-func isThrow(s ast.Stmt) bool {
+func isThrow(s ast.Stmt) bool { return rtCallOf(s, "Throw") != nil }
+
+// rtCallOf returns the call if s is a statement rt.name(…), else nil.
+func rtCallOf(s ast.Stmt, name string) *ast.CallExpr {
 	e, ok := s.(*ast.ExprStmt)
 	if !ok {
-		return false
+		return nil
 	}
 	c, ok := e.X.(*ast.CallExpr)
 	if !ok {
-		return false
+		return nil
 	}
 	sel, ok := c.Fun.(*ast.SelectorExpr)
 	if !ok {
-		return false
+		return nil
 	}
-	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == typemap.RuntimePackage && sel.Sel.Name == "Throw"
+	if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != typemap.RuntimePackage || sel.Sel.Name != name {
+		return nil
+	}
+	return c
+}
+
+// tryCompletes reports whether control can reach the end of a try
+// statement, the call rt.Try(body, catch, finally) (see tryStmt): as for
+// JavaScript's reachability, when the try block or the catch block can
+// complete, and the finally block, if any, can complete too.
+func (l *lowerer) tryCompletes(c *ast.CallExpr) bool {
+	block := func(i int) (*ast.FuncLit, bool) {
+		f, ok := c.Args[i].(*ast.FuncLit)
+		return f, ok
+	}
+	body, _ := block(0)
+	catch, hasCatch := block(1)
+	finally, hasFinally := block(2)
+	if body == nil {
+		return true
+	}
+	ends := l.completesList(body.Body.List) || hasCatch && l.completesList(catch.Body.List)
+	return ends && (!hasFinally || l.completesList(finally.Body.List))
 }
 
 // isTerminatingList reports whether a statement list ends in a terminating

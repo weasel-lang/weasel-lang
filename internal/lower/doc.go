@@ -75,7 +75,7 @@
 // constants rounded to the doubles V8 uses, kept out of Go's exact constant
 // arithmetic. NaN is math.NaN() and Infinity math.Inf(1).
 //
-// # Errors and throw
+// # Errors, throw and try
 //
 // An Error, TypeError or RangeError is an *rt.Error (errors.go):
 // new Error(m) is rt.NewError(m) (rt.NewTypeError, rt.NewRangeError), with
@@ -88,6 +88,27 @@
 // completing (a case clause that ends in a throw gets no fallthrough), and a
 // function with a result whose end is reached only by throwing ends with
 // panic("unreachable") (implicitReturn).
+//
+// A try statement (tryStmt) is rt.Try(body, catch, finally), each block a
+// function literal and nil for an absent clause; the subset lets no return,
+// break or continue leave a block, so the literals have no result:
+//
+//	try { a } catch (e) { b } finally { c }   rt.Try(func() { a }, func(e any) { b }, func() { c })
+//	try { a } catch { b }                     rt.Try(func() { a }, func(any) { b }, nil)
+//
+// The catch binding has type unknown, which is Go any (typemap.Unknown,
+// declaredRep); a binding that is never read is left out. e instanceof
+// TypeError is rt.InstanceOfTypeError(e) (likewise for Error and
+// RangeError). Where the checker has narrowed the binding to an error, Rule
+// 0 converts it with rt.AsError(e) (typemap.AssertError), which also accepts
+// a later user subclass that embeds rt.Error; unnarrowed, it is only tested
+// or rethrown, rt.Throw(e). Variables declared outside and assigned in a
+// block are captured by the function literal, which runs before rt.Try
+// returns, so reads after the statement see the assignments as in
+// JavaScript; the analyses of analyze.go (closureWritten) are about
+// TypeScript functions, which the blocks are not. A try statement completes
+// when its try or catch block does and its finally block, if any, does too
+// (tryCompletes).
 //
 // A function whose result type is never (written, or inferred for an arrow
 // function that only throws) has no Go result, as a void one. A call of one
