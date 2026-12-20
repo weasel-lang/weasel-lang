@@ -82,6 +82,7 @@ function generic<T>(value: T): T { return value; }
 var mapCases = []struct {
 	ts    string
 	want  string
+	desc  string // if not "", Rep.Describe, which shows the absent values
 	err   string
 	parts []string
 }{
@@ -124,11 +125,29 @@ var mapCases = []struct {
 	{ts: "(f: (x: number) => number) => (y: string) => string", want: "func(func(float64) float64) func(string) string"},
 	{ts: "(x: number | undefined) => number | undefined", want: "func(rt.Opt[float64]) rt.Opt[float64]"},
 	{ts: "(xs: number[]) => number[] | undefined", want: "func(*rt.Array[float64]) *rt.Array[float64]"},
+	// T | null: rt.Opt for value representations, nil for references, with
+	// null as the absent value; T | null | undefined: rt.Nullish
+	{ts: "number | undefined", want: "rt.Opt[float64]", desc: "rt.Opt[float64](undefined)"},
+	{ts: "number | null", want: "rt.Opt[float64]", desc: "rt.Opt[float64](null)"},
+	{ts: "boolean | null", want: "rt.Opt[bool]", desc: "rt.Opt[bool](null)"},
+	{ts: `"a" | "b" | null`, want: "rt.Opt[string]", desc: "rt.Opt[string](null)"},
+	{ts: "number[]", want: "*rt.Array[float64]", desc: "*rt.Array[float64]"},
+	{ts: "number[] | undefined", want: "*rt.Array[float64]", desc: "*rt.Array[float64](undefined)"},
+	{ts: "number[] | null", want: "*rt.Array[float64]", desc: "*rt.Array[float64](null)"},
+	{ts: "(() => void) | null", want: "func()", desc: "func()(null)"},
+	{ts: "(number | null)[]", want: "*rt.Array[rt.Opt[float64]]", desc: "*rt.Array[rt.Opt[float64](null)]"},
+	{ts: "(number[] | null)[] | undefined", want: "*rt.Array[*rt.Array[float64]]", desc: "*rt.Array[*rt.Array[float64](null)](undefined)"},
+	{ts: "string | null | undefined", want: "rt.Nullish[string]", desc: "rt.Nullish[string]"},
+	{ts: "1 | 2 | null | undefined", want: "rt.Nullish[float64]"},
+	{ts: "number[] | null | undefined", want: "rt.Nullish[*rt.Array[float64]]", desc: "rt.Nullish[*rt.Array[float64]]"},
+	{ts: "((x: number | null) => string | null | undefined) | null | undefined", want: "rt.Nullish[func(rt.Opt[float64]) rt.Nullish[string]]", desc: "rt.Nullish[func(rt.Opt[float64](null)) rt.Nullish[string]]"},
+	{ts: "(boolean | null | undefined)[]", want: "*rt.Array[rt.Nullish[bool]]"},
 
 	// outside the slice
-	{ts: "null", err: "Type 'null' is not supported yet."},
-	{ts: "number | null", err: "Type 'number | null' is not supported yet because of 'null'."},
-	{ts: "string | null | undefined", err: "Type 'string | null | undefined' is not supported yet because of 'null'."},
+	{ts: "null", err: "Type 'null' is not supported yet: 'null' is supported only in a union 'T | null'."},
+	{ts: "null | undefined", err: "Type 'null | undefined' is not supported yet."},
+	{ts: "string | number | null", parts: []string{"Type '", "' is not supported yet: unions other than"}},
+	{ts: "Map<string, number> | null", err: "Type 'Map<string, number> | null' is not supported yet because of 'Map<string, number>'."},
 	{ts: "unknown", err: "Type 'unknown' is not supported yet."},
 	{ts: "any", err: "Type 'any' is not supported yet."},
 	{ts: "never", err: "Type 'never' is not supported yet."},
@@ -142,7 +161,7 @@ var mapCases = []struct {
 	{ts: "Point", err: "Type 'Point' is not supported yet."},
 	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
 	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
-	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined' and unions of literals of one primitive type are not supported yet."},
+	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', and unions of literals of one primitive type, are not supported yet."},
 	{ts: `1 | "a"`, parts: []string{"Type '", "1", `"a"`, "' is not supported yet: unions other than"}},
 	{ts: "number[] | string[]", parts: []string{"Type '", "number[]", "string[]", "' is not supported yet: unions other than"}},
 	{ts: "[number, string]", err: "Type '[number, string]' is not supported yet."},
@@ -192,6 +211,9 @@ func TestOf(t *testing.T) {
 				}
 				if got := printed(t, rep.GoType()); got != tc.want {
 					t.Errorf("GoType of %s prints as %s, want %s", tc.ts, got, tc.want)
+				}
+				if tc.desc != "" && rep.Describe() != tc.desc {
+					t.Errorf("Of(%s).Describe() = %s, want %s", tc.ts, rep.Describe(), tc.desc)
 				}
 				return
 			}
@@ -439,6 +461,39 @@ if (list !== undefined) {
 
 let n = 1;
 console.log(n);
+
+declare function maybeNull(): number | null;
+declare function nullish(): string | null | undefined;
+declare function nullishList(): number[] | null | undefined;
+
+let p = maybeNull();
+if (p !== null) {
+    console.log(p);
+} else {
+    console.log(p);
+}
+
+let q = nullish();
+if (q !== undefined) {
+    console.log(q);
+    if (q !== null) {
+        console.log(q);
+    }
+}
+if (q == null) {
+    console.log(q);
+}
+if (q !== null) {
+    console.log(q);
+}
+
+let r = nullishList();
+if (r !== null) {
+    console.log(r);
+}
+if (r != null) {
+    console.log(r);
+}
 `)
 	c := p.Checker()
 	m := typemap.New(c)
@@ -453,6 +508,9 @@ console.log(n);
 		{"s", []typemap.Conversion{None, typemap.UnwrapOpt}},
 		{"list", []typemap.Conversion{None, None}},
 		{"n", []typemap.Conversion{None}},
+		{"p", []typemap.Conversion{None, typemap.UnwrapOpt, None}},
+		{"q", []typemap.Conversion{None, typemap.NullishOpt, typemap.NullishOpt, typemap.UnwrapOpt, None, None, None, typemap.NullishOpt}},
+		{"r", []typemap.Conversion{None, typemap.NullishRef, None, typemap.UnwrapOpt}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -487,6 +545,12 @@ func TestConvert(t *testing.T) {
 		fn   = typemap.FuncOf([]typemap.Rep{f}, typemap.Void)
 		fn2  = typemap.FuncOf([]typemap.Rep{f}, f)
 		u    = typemap.Undefined
+		n    = typemap.Null
+		nOpt = typemap.NullOptOf(f)
+		nsF  = typemap.NullishOf(f)
+		nsA  = typemap.NullishOf(arr)
+		arrU = arr.OrAbsent(u)
+		arrN = arr.OrAbsent(n)
 	)
 	tests := []struct {
 		from, to typemap.Rep
@@ -515,6 +579,40 @@ func TestConvert(t *testing.T) {
 		{arr, typemap.ArrayOf(typemap.OptOf(f)), 0, false},
 		{typemap.Void, typemap.Void, 0, false},
 		{typemap.Rep{}, f, 0, false},
+
+		// null, and T | null | undefined.
+		{nOpt, f, typemap.UnwrapOpt, true},
+		{f, nOpt, typemap.WrapSome, true},
+		{n, nOpt, typemap.NoneOf, true},
+		{n, arrN, typemap.Nil, true},
+		{n, arr, typemap.Nil, true},
+		{n, arrU, 0, false},
+		{u, arrN, 0, false},
+		{n, optF, 0, false},
+		{u, nOpt, 0, false},
+		{nOpt, optF, 0, false},
+		{arrN, arr, None, true},
+		{arrN, arrU, None, true},
+		{nOpt, n, None, true},
+		{nsF, n, None, true},
+		{nsF, typemap.NullOrUndefined, None, true},
+		{arrN, typemap.NullOrUndefined, None, true},
+		{f, nsF, typemap.WrapNullish, true},
+		{arr, nsA, typemap.WrapNullish, true},
+		{n, nsF, typemap.NullishNull, true},
+		{u, nsA, typemap.NullishUndefined, true},
+		{nOpt, nsF, typemap.OptOrNull, true},
+		{optF, nsF, typemap.OptOrUndefined, true},
+		{arrN, nsA, typemap.RefOrNull, true},
+		{arrU, nsA, typemap.RefOrUndefined, true},
+		{nsF, f, typemap.UnwrapOpt, true},
+		{nsF, nOpt, typemap.NullishOpt, true},
+		{nsF, optF, typemap.NullishOpt, true},
+		{nsA, arr, typemap.UnwrapOpt, true},
+		{nsA, arrN, typemap.NullishRef, true},
+		{nsA, arrU, typemap.NullishRef, true},
+		{nsF, typemap.String, 0, false},
+		{typemap.NullOrUndefined, nsF, 0, false},
 	}
 	for _, tt := range tests {
 		got, ok := typemap.Convert(tt.from, tt.to)
@@ -541,6 +639,15 @@ func TestApply(t *testing.T) {
 		{typemap.WrapSome, &ast.BasicLit{Kind: token.INT, Value: "1"}, typemap.OptOf(typemap.Float64), "rt.Some[float64](1)"},
 		{typemap.NoneOf, x(), optS, "rt.None[string]()"},
 		{typemap.Nil, x(), typemap.ArrayOf(typemap.String), "nil"},
+		{typemap.WrapNullish, &ast.BasicLit{Kind: token.INT, Value: "1"}, typemap.NullishOf(typemap.Float64), "rt.NullishOf[float64](1)"},
+		{typemap.NullishNull, x(), typemap.NullishOf(typemap.String), "rt.NullishNull[string]()"},
+		{typemap.NullishUndefined, x(), typemap.NullishOf(typemap.ArrayOf(typemap.Bool)), "rt.NullishUndefined[*rt.Array[bool]]()"},
+		{typemap.OptOrNull, x(), typemap.NullishOf(typemap.String), "x.OrNull()"},
+		{typemap.OptOrUndefined, x(), typemap.NullishOf(typemap.String), "x.OrUndefined()"},
+		{typemap.RefOrNull, x(), typemap.NullishOf(typemap.ArrayOf(typemap.Bool)), "rt.RefOrNull(x)"},
+		{typemap.RefOrUndefined, x(), typemap.NullishOf(typemap.ArrayOf(typemap.Bool)), "rt.RefOrUndefined(x)"},
+		{typemap.NullishOpt, x(), typemap.NullOptOf(typemap.String), "x.Opt()"},
+		{typemap.NullishRef, x(), typemap.ArrayOf(typemap.Bool), "x.ValueOr(nil)"},
 	}
 	for _, tt := range tests {
 		if got := printed(t, tt.conv.Apply(tt.x, tt.to)); got != tt.want {
@@ -550,7 +657,7 @@ func TestApply(t *testing.T) {
 	if typemap.Conversion(99).Apply(x(), optS) != nil {
 		t.Error("an unknown conversion must give nil")
 	}
-	for c, want := range map[typemap.Conversion]string{None: "none", typemap.UnwrapOpt: "unwrap-opt", typemap.WrapSome: "wrap-some", typemap.NoneOf: "none-of", typemap.Nil: "nil", 99: "Conversion(?)"} {
+	for c, want := range map[typemap.Conversion]string{None: "none", typemap.UnwrapOpt: "unwrap-opt", typemap.WrapSome: "wrap-some", typemap.NoneOf: "none-of", typemap.Nil: "nil", typemap.NullishRef: "nullish-ref", 99: "Conversion(?)"} {
 		if c.String() != want {
 			t.Errorf("Conversion %d prints as %s, want %s", int(c), c, want)
 		}

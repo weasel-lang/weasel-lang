@@ -13,8 +13,9 @@ booleans, arrays, `T | undefined`, functions and closures, control flow and
 `console.log`; see [`WSL-I-0001`](.vloom/WSL-I-0001.md)), and the first
 constructs of [`WSL-I-0004`](.vloom/WSL-I-0004.md) (`?:`, `??` and `??=`,
 `do…while`, labels, the bitwise and shift operators, JavaScript's truthiness
-in conditions, `&&` and `||` that return an operand, and `switch`), to native
-executables, and `weasel check` reports everything outside it. Every
+in conditions, `&&` and `||` that return an operand, `switch`, `null` with
+`T | null` and `T | null | undefined`, and `console.log` of arrays), to
+native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
 decisions are kept in [`.vloom/`](.vloom/) (start with

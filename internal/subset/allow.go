@@ -49,6 +49,7 @@ func init() {
 		ast.KindNoSubstitutionTemplateLiteral: {conformance: "template.ts", check: (*validator).stringValue},
 		ast.KindTrueKeyword:                   {conformance: "literals.ts logic.ts"},
 		ast.KindFalseKeyword:                  {conformance: "literals.ts logic.ts"},
+		ast.KindNullKeyword:                   {conformance: "null.ts"},
 		ast.KindAsExpression:                  {conformance: "literals.ts", check: (*validator).asConst}, // 'as const' only; see the deny rules
 
 		// Template literals.
@@ -63,7 +64,7 @@ func init() {
 		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts logical_operands.ts assign.ts strings.ts", check: (*validator).binary},
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts truthiness.ts assign.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
-		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts arrays.ts", check: (*validator).call},
+		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts", check: (*validator).call},
 		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts", check: (*validator).propertyAccess},
 		ast.KindElementAccessExpression:  {conformance: "arrays.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.ts", check: (*validator).arrayLiteral},
@@ -94,10 +95,10 @@ func init() {
 		ast.KindLessThanEqualsToken:          {conformance: "compare.ts"},
 		ast.KindGreaterThanToken:             {conformance: "compare.ts"},
 		ast.KindGreaterThanEqualsToken:       {conformance: "compare.ts"},
-		ast.KindEqualsEqualsEqualsToken:      {conformance: "equality.ts"},
-		ast.KindExclamationEqualsEqualsToken: {conformance: "equality.ts"},
-		ast.KindEqualsEqualsToken:            {conformance: "equality.ts"}, // same primitive type only (deny rule)
-		ast.KindExclamationEqualsToken:       {conformance: "equality.ts"}, // same primitive type only (deny rule)
+		ast.KindEqualsEqualsEqualsToken:      {conformance: "equality.ts null.ts"},
+		ast.KindExclamationEqualsEqualsToken: {conformance: "equality.ts null.ts"},
+		ast.KindEqualsEqualsToken:            {conformance: "equality.ts null.ts"}, // same primitive type, or with null (deny rule)
+		ast.KindExclamationEqualsToken:       {conformance: "equality.ts null.ts"}, // same primitive type, or with null (deny rule)
 
 		// Logical operators, with JavaScript's truthiness: && and || return
 		// an operand.
@@ -110,7 +111,7 @@ func init() {
 		ast.KindConditionalExpression: {conformance: "conditional.ts truthiness.ts", check: (*validator).conditional},
 		ast.KindQuestionToken:         {conformance: "conditional.ts"},
 		ast.KindColonToken:            {conformance: "conditional.ts"},
-		ast.KindQuestionQuestionToken: {conformance: "nullish.ts"},
+		ast.KindQuestionQuestionToken: {conformance: "nullish.ts null.ts"},
 
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.ts arrays.ts"},
@@ -160,8 +161,8 @@ func init() {
 		ast.KindBooleanKeyword:    {conformance: "types.ts"},
 		ast.KindVoidKeyword:       {conformance: "types.ts functions.ts"},
 		ast.KindUndefinedKeyword:  {conformance: "types.ts undefined.ts"},
-		ast.KindLiteralType:       {conformance: "types.ts", check: (*validator).literalType},
-		ast.KindUnionType:         {conformance: "types.ts undefined.ts"},
+		ast.KindLiteralType:       {conformance: "types.ts null.ts", check: (*validator).literalType}, // null included
+		ast.KindUnionType:         {conformance: "types.ts undefined.ts null.ts"},
 		ast.KindParenthesizedType: {conformance: "types.ts"},
 		ast.KindArrayType:         {conformance: "arrays.ts types.ts"},
 		ast.KindTypeOperator:      {conformance: "arrays.ts", check: (*validator).typeOperator},  // readonly T[]

@@ -60,16 +60,33 @@
 // conditional is a whole statement, initializer, assigned value or returned
 // value, and inside an immediately invoked function literal elsewhere. a ??
 // b is a.ValueOr(b) for an rt.Opt and a literal b, and a function literal
-// that tests a and evaluates b only if it is undefined otherwise; x ??= y is
-// an if statement (see conditional.go).
+// that tests a and evaluates b only if it is null or undefined otherwise;
+// x ??= y is an if statement (see conditional.go).
+//
+// # null
+//
+// The literal null has no Go expression of its own: like undefined, it is
+// converted to the slot it flows into (rt.None[T]() for a T | null,
+// nil for a reference, rt.NullishNull[T]() for a T | null | undefined).
+// x === null and x === undefined test the absent value the representation
+// says x can hold (!o.IsSome(), xs == nil, n.IsNull(), n.IsUndefined()),
+// and are false for a value that cannot be that absent value; x == null
+// tests for either (!n.IsPresent()). Values whose absent values differ (a
+// T | null and a T | undefined) compare as rt.Nullish values, since
+// null !== undefined. Reading an element of an array of T | null gives an
+// rt.Nullish (rt.NullOptElem, rt.NullRefElem), as JavaScript's read can
+// also be undefined. console.log marks the depths at which an empty rt.Opt
+// or a nil array is null (rt.WithNulls), since the runtime cannot tell an
+// rt.Opt for null from one for undefined.
 //
 // # Truthiness, '&&' and '||'
 //
 // A condition, or the operand of '!', is tested with JavaScript's
 // truthiness, inline where the value is a variable: n != 0 && n == n for a
 // number (rt.Truthy(x) for any other number expression, evaluated once),
-// s != "" for a string, o.ValueOr(zero) tested for an rt.Opt, xs != nil for
-// an array or function that may be undefined; a boolean is its own test. In
+// s != "" for a string, o.ValueOr(zero) tested for an rt.Opt or rt.Nullish,
+// xs != nil for an array or function that may be null or undefined (and
+// n.IsPresent() for one that may be both); a boolean is its own test. In
 // a condition, '&&' and '||' are Go's operators over the operands' tests. As
 // values, '&&' and '||' between booleans are Go's operators; otherwise they
 // return an operand, lowered like a conditional into if statements (in place,

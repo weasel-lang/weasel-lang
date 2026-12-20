@@ -360,8 +360,9 @@ func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *as
 // implicitReturn completes a function body that Go does not see ending in a
 // terminating statement. A function whose result can be undefined returns
 // undefined at its end, as in JavaScript. For any other result type the
-// checker has proved the end unreachable (a function of type number must
-// return a number), and the body ends with a panic that Go requires.
+// checker has proved the end unreachable (a function of type number or
+// number | null must return one), and the body ends with a panic that Go
+// requires.
 func (l *lowerer) implicitReturn(list []ast.Stmt, fn *tsast.Node) []ast.Stmt {
 	r := l.fn.result
 	if r.Kind() == typemap.KindVoid || isTerminatingList(list) {
@@ -370,9 +371,11 @@ func (l *lowerer) implicitReturn(list []ast.Stmt, fn *tsast.Node) []ast.Stmt {
 	end := fn.Body()
 	var s ast.Stmt
 	switch {
-	case r.Kind() == typemap.KindOpt:
+	case r.Kind() == typemap.KindOpt && r.Absent().Kind() == typemap.KindUndefined:
 		s = &ast.ReturnStmt{Results: []ast.Expr{typemap.NoneOf.Apply(nil, r)}}
-	case r.IsReference():
+	case r.Kind() == typemap.KindNullish:
+		s = &ast.ReturnStmt{Results: []ast.Expr{typemap.NullishUndefined.Apply(nil, r)}}
+	case r.IsReference() && r.Absent().Kind() != typemap.KindNull:
 		s = &ast.ReturnStmt{Results: []ast.Expr{ident("nil")}}
 	default:
 		s = &ast.ExprStmt{X: &ast.CallExpr{Fun: ident("panic"), Args: []ast.Expr{strLit("unreachable")}}}

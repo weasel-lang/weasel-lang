@@ -46,7 +46,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindDebuggerStatement: "'debugger' statements are",
 
 	// Expressions.
-	ast.KindNullKeyword:                 "'null' is",
 	ast.KindThisKeyword:                 "'this' is",
 	ast.KindSuperKeyword:                "'super' is",
 	ast.KindObjectLiteralExpression:     "Object literals are",

@@ -30,6 +30,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return value{x: ident("true"), rep: typemap.Bool, pure: true}
 	case tsast.KindFalseKeyword:
 		return value{x: ident("false"), rep: typemap.Bool, pure: true}
+	case tsast.KindNullKeyword:
+		return value{rep: typemap.Null, pure: true}
 	case tsast.KindIdentifier:
 		return l.reference(n)
 	case tsast.KindTemplateExpression:
@@ -66,12 +68,22 @@ func (l *lowerer) expr(n *tsast.Node) value {
 func (l *lowerer) arrowFunction(n *tsast.Node) value {
 	sig := l.signature(n)
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
-		if want, err := l.m.Of(ctx); err == nil && want.Kind() == typemap.KindFunc && fitsAs(sig, want) {
-			sig = want
+		if want, err := l.m.Of(ctx); err == nil && present(want).Kind() == typemap.KindFunc && fitsAs(sig, present(want)) {
+			sig = present(want)
 		}
 	}
 	typ, body := l.functionAs(n, sig)
 	return value{x: &ast.FuncLit{Type: typ, Body: body}, rep: sig}
+}
+
+// present returns the representation of the value of r when it is present:
+// the element of an rt.Nullish, else r. A function or array literal written
+// for a slot of type R | null | undefined is lowered as an R.
+func present(r typemap.Rep) typemap.Rep {
+	if r.Kind() == typemap.KindNullish {
+		return r.Elem()
+	}
+	return r
 }
 
 // fitsAs reports whether a function literal with the signature own can be
@@ -94,8 +106,9 @@ func fitsAs(own, want typemap.Rep) bool {
 // undefined). The Go variable has the representation of the declared type;
 // the reference converts it to the type the checker has narrowed it to at
 // this point (Rule 0 of WSL-A-0003), such as x.Value() for a number | undefined
-// narrowed to number. A reference narrowed to undefined keeps the declared
-// representation (an empty rt.Opt, or nil). A reference that may run before
+// narrowed to number. A reference narrowed to undefined, null or
+// null | undefined keeps the declared representation (an empty rt.Opt, nil,
+// or an absent rt.Nullish). A reference that may run before
 // the variable's declaration in a switch is checked (see switchStmt).
 func (l *lowerer) reference(id *tsast.Node) value {
 	s := l.c.SymbolAtLocation(id)
@@ -113,7 +126,7 @@ func (l *lowerer) reference(id *tsast.Node) value {
 	}
 	declared := l.declaredRep(s, id)
 	narrowed := l.valueRepOf(l.c.TypeAtLocation(id), id)
-	if narrowed.Kind() == typemap.KindUndefined {
+	if isAbsentRep(narrowed) {
 		return value{x: x, rep: declared, pure: pure}
 	}
 	conv, ok := typemap.Convert(declared, narrowed)
@@ -139,7 +152,7 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 		}
 		return bad(to)
 	}
-	if (conv == typemap.NoneOf || conv == typemap.Nil) && !v.pure {
+	if (conv == typemap.NoneOf || conv == typemap.Nil || conv == typemap.NullishNull || conv == typemap.NullishUndefined) && !v.pure {
 		l.internal(node, "a value converted to undefined has effects")
 	}
 	return value{x: conv.Apply(v.x, to), rep: to, pure: v.pure}
@@ -414,30 +427,68 @@ func (l *lowerer) bitwise(op tsast.Kind, x, y value) value {
 }
 
 // equality lowers ===, !==, == and != (the last two only between operands
-// of one primitive type, which the validator ensures). Values of one
-// representation compare with Go's == (which matches JavaScript for numbers,
-// strings, booleans, array identity and rt.Opt values); a T compares with a
-// T | undefined as rt.Some(x); and a comparison with undefined tests the
-// representation's absent value.
+// of one primitive type, or with the literal null, which the validator
+// ensures). Values of one representation compare with Go's == (which
+// matches JavaScript for numbers, strings, booleans, array identity, and
+// rt.Opt and rt.Nullish values); a T compares with a T | undefined as
+// rt.Some(x), and with a T | null | undefined as rt.NullishOf(x); values
+// whose absent values differ (a T | null and a T | undefined) compare as
+// rt.Nullish values, since null !== undefined. A comparison with the
+// literal undefined or null tests for that absent value, or with == and !=
+// for either (see isAbsent).
 func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 	b := n.AsBinaryExpression()
+	op := b.OperatorToken.Kind
+	loose := op == tsast.KindEqualsEqualsToken || op == tsast.KindExclamationEqualsToken
 	vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value { return l.expr(e) })
 	x, y := vs[0], vs[1]
+	xLit, yLit := x.x == nil && isAbsentRep(x.rep), y.x == nil && isAbsentRep(y.rep)
 	switch {
-	case x.rep.Kind() == typemap.KindUndefined && y.rep.Kind() == typemap.KindUndefined:
-		return value{x: ident(boolName(tok == token.EQL)), rep: typemap.Bool, pure: true}
-	case x.rep.Kind() == typemap.KindUndefined:
-		return l.isUndefined(y, tok, b.Right)
-	case y.rep.Kind() == typemap.KindUndefined:
-		return l.isUndefined(x, tok, b.Left)
-	case x.rep.Kind() == typemap.KindOpt && !y.rep.Equal(x.rep):
+	case xLit && yLit:
+		same := loose || x.rep.Kind() == y.rep.Kind()
+		return value{x: ident(boolName(same == (tok == token.EQL))), rep: typemap.Bool, pure: true}
+	case xLit:
+		return l.isAbsent(y, x.rep, loose, tok, b.Right)
+	case yLit:
+		return l.isAbsent(x, y.rep, loose, tok, b.Left)
+	case x.rep.Equal(y.rep) && !(x.rep.IsReference() && differentAbsent(x.rep, y.rep)):
+	case x.rep.Kind() == typemap.KindNullish:
 		y = l.convert(y, x.rep, b.Right)
-	case y.rep.Kind() == typemap.KindOpt && !x.rep.Equal(y.rep):
+	case y.rep.Kind() == typemap.KindNullish:
 		x = l.convert(x, y.rep, b.Left)
-	case !x.rep.Equal(y.rep):
-		l.internal(n, "comparing %s with %s", x.rep, y.rep)
+	case x.rep.Kind() == typemap.KindOpt && y.rep.Kind() == typemap.KindOpt,
+		x.rep.IsReference() && y.rep.IsReference():
+		// null and undefined both present: compare as rt.Nullish values.
+		ns := typemap.NullishOf(x.rep.Elem())
+		if x.rep.IsReference() {
+			ns = typemap.NullishOf(x.rep)
+		}
+		x, y = l.convert(x, ns, b.Left), l.convert(y, ns, b.Right)
+	case x.rep.Kind() == typemap.KindOpt:
+		y = l.convert(y, x.rep, b.Right)
+	case y.rep.Kind() == typemap.KindOpt:
+		x = l.convert(x, y.rep, b.Left)
+	default:
+		l.internal(n, "comparing %s with %s", x.rep.Describe(), y.rep.Describe())
 	}
 	return value{x: binary(x.x, tok, y.x), rep: typemap.Bool, pure: x.pure && y.pure}
+}
+
+// differentAbsent reports whether a and b, which may be absent, stand for
+// different absent values (one null, the other undefined).
+func differentAbsent(a, b typemap.Rep) bool {
+	aa, ba := a.Absent(), b.Absent()
+	return !aa.IsZero() && !ba.IsZero() && aa.Kind() != ba.Kind()
+}
+
+// isAbsentRep reports whether r is the representation of undefined, null or
+// null | undefined, which has no Go type.
+func isAbsentRep(r typemap.Rep) bool {
+	switch r.Kind() {
+	case typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
+		return true
+	}
+	return false
 }
 
 func boolName(b bool) string {
@@ -447,20 +498,40 @@ func boolName(b bool) string {
 	return "false"
 }
 
-// isUndefined lowers v === undefined (tok EQL) or v !== undefined (NEQ).
-func (l *lowerer) isUndefined(v value, tok token.Token, node *tsast.Node) value {
+// isAbsent lowers v === absent (tok EQL) or v !== absent (NEQ), where absent
+// is Undefined or Null; with loose (== and !=), v == null, which tests for
+// either absent value. An rt.Opt or a reference tests for its absent value,
+// if that is the one tested for; an rt.Nullish tests its state; a value that
+// cannot be absent compares false.
+func (l *lowerer) isAbsent(v value, absent typemap.Rep, loose bool, tok token.Token, node *tsast.Node) value {
 	eq := tok == token.EQL
-	switch {
-	case v.rep.Kind() == typemap.KindOpt:
-		x := ast.Expr(methodCall(v.x, "IsSome"))
+	not := func(x ast.Expr) value {
 		if eq {
 			x = unary(token.NOT, x)
 		}
 		return value{x: x, rep: typemap.Bool}
-	case v.rep.IsReference():
+	}
+	matches := func(r typemap.Rep) bool { return loose || r.Absent().IsZero() || r.Absent().Kind() == absent.Kind() }
+	switch {
+	case v.rep.Kind() == typemap.KindOpt && matches(v.rep):
+		return not(methodCall(v.x, "IsSome"))
+	case v.rep.Kind() == typemap.KindNullish && loose:
+		return not(methodCall(v.x, "IsPresent"))
+	case v.rep.Kind() == typemap.KindNullish:
+		method := "IsUndefined"
+		if absent.Kind() == typemap.KindNull {
+			method = "IsNull"
+		}
+		x := ast.Expr(methodCall(v.x, method))
+		if !eq {
+			x = unary(token.NOT, x)
+		}
+		return value{x: x, rep: typemap.Bool}
+	case v.rep.IsReference() && matches(v.rep):
 		return value{x: binary(v.x, tok, ident("nil")), rep: typemap.Bool}
-	case v.pure:
-		// A value that cannot be undefined.
+	case v.pure && !isIdent(v.x):
+		// A constant that cannot be the absent value tested for. A
+		// variable is still read below, so that Go sees it used.
 		return value{x: ident(boolName(!eq)), rep: typemap.Bool, pure: true}
 	}
 	x := iife(ident("bool"), at(l, blank(l.typed(v, v.rep, node)), node), at(l, &ast.ReturnStmt{Results: []ast.Expr{ident(boolName(!eq))}}, node))
@@ -636,10 +707,16 @@ func (l *lowerer) call(n *tsast.Node) value {
 			vals := l.operands(args, func(_ int, e *tsast.Node) value { return l.expr(e) })
 			xs := make([]ast.Expr, len(vals))
 			for i, v := range vals {
-				if v.rep.Kind() == typemap.KindUndefined {
+				switch {
+				case v.x == nil && v.rep.Kind() == typemap.KindNull:
+					xs[i] = rtSel("Null")
+				case v.x == nil:
 					xs[i] = rtSel("Undefined")
-				} else {
+				default:
 					xs[i] = l.typed(v, v.rep, args[i])
+					if depths := nullDepths(v.rep, 0, nil); len(depths) > 0 {
+						xs[i] = rtCall("WithNulls", append([]ast.Expr{xs[i]}, depths...)...)
+					}
 				}
 			}
 			return value{x: rtCall(fn, xs...), rep: typemap.Void}
@@ -740,24 +817,56 @@ func (l *lowerer) elementRead(n *tsast.Node) value {
 // itself while the read may be undefined; the element, unwrapped, once the
 // checker has narrowed the read (after a test or an assignment); and for an
 // element type that holds undefined itself (an rt.Opt or a reference), the
-// element, with a missing element read as undefined.
+// element, with a missing element read as undefined. An element that may be
+// null reads as an rt.Nullish while the read may also be undefined (see
+// fullRead), converted per Rule 0 where the checker has narrowed it.
 func (l *lowerer) narrowElement(n *tsast.Node, raw ast.Expr, elem typemap.Rep) value {
 	opt := typemap.OptOf(elem)
 	t := l.c.TypeAtLocation(n)
 	want := l.valueRepOf(t, n)
-	plain := elem.IsValue() && elem.Kind() != typemap.KindOpt
+	plain := elem.Kind() == typemap.KindFloat64 || elem.Kind() == typemap.KindBool || elem.Kind() == typemap.KindString
 	switch {
-	case plain && (want.Equal(opt) || want.Kind() == typemap.KindUndefined):
+	case plain && (want.Equal(opt) || isAbsentRep(want)):
 		return value{x: raw, rep: opt}
 	case want.Equal(elem) && !hasUndefined(t):
 		return value{x: methodCall(raw, "Value"), rep: elem}
-	case want.Equal(elem) || want.Kind() == typemap.KindUndefined:
-		return value{x: methodCall(raw, "ValueOr", undefinedOf(elem)), rep: elem}
-	case elem.Kind() == typemap.KindOpt && want.Equal(elem.Elem()):
+	case (elem.Kind() == typemap.KindOpt || elem.Kind() == typemap.KindNullish) && want.Equal(elem.Elem()):
 		return value{x: methodCall(methodCall(raw, "Value"), "Value"), rep: want}
 	}
-	l.internal(n, "reading an element of representation %s as %s", elem, want)
-	return bad(want)
+	full, x := fullRead(raw, elem)
+	if isAbsentRep(want) || want.Equal(full) {
+		return value{x: x, rep: full}
+	}
+	conv, ok := typemap.Convert(full, want)
+	if !ok {
+		l.internal(n, "reading an element of representation %s as %s", elem.Describe(), want.Describe())
+		return bad(want)
+	}
+	return value{x: conv.Apply(x, want), rep: want}
+}
+
+// fullRead returns the representation of reading an element of
+// representation elem, as JavaScript does, with undefined past the end, and
+// the Go expression that converts raw, Array.Get's rt.Opt[elem], to it:
+//
+//	number          rt.Opt[float64]            raw
+//	number | undef  rt.Opt[float64]            raw.ValueOr(rt.None[float64]())
+//	number | null   rt.Nullish[float64]        rt.NullOptElem(raw)
+//	T[]             *rt.Array[T]               raw.ValueOr(nil)
+//	T[] | null      rt.Nullish[*rt.Array[T]]   rt.NullRefElem(raw)
+//	T | null | und  rt.Nullish[T]              raw.ValueOr(rt.NullishUndefined[T]())
+func fullRead(raw ast.Expr, elem typemap.Rep) (typemap.Rep, ast.Expr) {
+	switch {
+	case elem.Kind() == typemap.KindOpt && elem.Absent().Kind() == typemap.KindNull:
+		return typemap.NullishOf(elem.Elem()), rtCall("NullOptElem", raw)
+	case elem.IsReference() && elem.Absent().Kind() == typemap.KindNull:
+		return typemap.NullishOf(elem), rtCall("NullRefElem", raw)
+	case elem.Kind() == typemap.KindOpt || elem.Kind() == typemap.KindNullish:
+		return elem, methodCall(raw, "ValueOr", undefinedOf(elem))
+	case elem.IsReference():
+		return elem.OrAbsent(typemap.Undefined), methodCall(raw, "ValueOr", ident("nil"))
+	}
+	return typemap.OptOf(elem), raw
 }
 
 // hasUndefined reports whether the type t is undefined or a union with
@@ -774,6 +883,24 @@ func hasUndefined(t tsc.Type) bool {
 	return false
 }
 
+// nullDepths appends to depths the nesting depths at which the absent values
+// of a value of representation r are null, r being at depth d: the depths
+// that rt.WithNulls needs to print the value (an empty rt.Opt and a nil
+// reference print as undefined otherwise). An rt.Nullish needs none for
+// itself.
+func nullDepths(r typemap.Rep, d int, depths []ast.Expr) []ast.Expr {
+	if r.Absent().Kind() == typemap.KindNull {
+		depths = append(depths, intLit(int64(d)))
+	}
+	switch r.Kind() {
+	case typemap.KindNullish:
+		return nullDepths(r.Elem(), d, depths)
+	case typemap.KindArray:
+		return nullDepths(r.Elem(), d+1, depths)
+	}
+	return depths
+}
+
 // arrayLiteral lowers an array literal to rt.NewArray[T](…). The element
 // type comes from the contextual type, if there is one (the declared type of
 // the variable it initializes, the parameter it is passed to), so that
@@ -781,8 +908,8 @@ func hasUndefined(t tsc.Type) bool {
 func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 	rep := typemap.Rep{}
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
-		if r, err := l.m.Of(ctx); err == nil && r.Kind() == typemap.KindArray {
-			rep = r
+		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindArray {
+			rep = present(r)
 		}
 	}
 	if rep.IsZero() {
@@ -802,11 +929,14 @@ func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 	return value{x: rtGenericCall("NewArray", l.goType(elem, n), args...), rep: rep}
 }
 
-// undefinedOf returns the value undefined in rep, an rt.Opt or a reference
-// representation.
+// undefinedOf returns the value undefined in rep, an rt.Opt for undefined,
+// an rt.Nullish or a reference representation.
 func undefinedOf(rep typemap.Rep) ast.Expr {
-	if rep.Kind() == typemap.KindOpt {
+	switch rep.Kind() {
+	case typemap.KindOpt:
 		return typemap.NoneOf.Apply(nil, rep)
+	case typemap.KindNullish:
+		return typemap.NullishUndefined.Apply(nil, rep)
 	}
 	return ident("nil")
 }

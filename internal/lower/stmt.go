@@ -669,6 +669,8 @@ func (l *lowerer) zero(rep typemap.Rep, node *tsast.Node) ast.Expr {
 		return strLit("")
 	case typemap.KindOpt:
 		return typemap.NoneOf.Apply(nil, rep)
+	case typemap.KindNullish:
+		return typemap.NullishUndefined.Apply(nil, rep)
 	}
 	return &ast.CallExpr{Fun: &ast.ParenExpr{X: l.goType(rep, node)}, Args: []ast.Expr{ident("nil")}}
 }

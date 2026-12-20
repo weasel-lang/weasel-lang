@@ -1,5 +1,6 @@
 // Package typemap maps TypeScript types to their Go representations, as
-// decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001.
+// decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001 and
+// null (WSL-T-0021).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -11,14 +12,26 @@
 //	T[], Array<T>, readonly T[]              *rt.Array[T']
 //	T | undefined, T' a value representation rt.Opt[T']
 //	T | undefined, T' a reference            T', with nil for undefined
+//	T | null, T' a value representation      rt.Opt[T'], empty for null
+//	T | null, T' a reference                 T', with nil for null
+//	T | null | undefined                     rt.Nullish[T'] (value or reference T')
 //	literal unions of one primitive          that primitive (1 | 2 → float64)
 //	(a: A, b: B) => R                        func(A', B') R'
 //	void, as a function's return type        no result
 //
-// Value representations are float64, bool, string and rt.Opt; reference
-// representations, whose absent value is nil, are *rt.Array and func. tsc
-// flattens unions, so boolean | undefined arrives as true | false | undefined
-// and is still rt.Opt[bool].
+// Value representations are float64, bool, string, rt.Opt and rt.Nullish;
+// reference representations, whose absent value is nil, are *rt.Array and
+// func. tsc flattens unions, so boolean | undefined arrives as
+// true | false | undefined and is still rt.Opt[bool].
+//
+// Which absent value an empty rt.Opt or a nil reference stands for, null or
+// undefined, is not part of the Go type but of the Rep (Rep.Absent): the
+// lowering needs it to compare with null and undefined, to convert into an
+// rt.Nullish, and to print. Rep.Equal compares it for an rt.Opt, so that an
+// rt.Opt for null and one for undefined never convert silently, but not for
+// a reference, whose Go value is the same whether it can be absent or not
+// (number[] and number[] | null are assignable to each other in Go).
+// Rep.Describe shows it.
 //
 // A function type must have exactly one call signature and nothing else (no
 // construct signatures, properties or index signatures). Its signature must
@@ -29,9 +42,9 @@
 // source states none. Mapper.SignatureOf maps the signature of a function
 // declaration the same way.
 //
-// Every other type (null, unknown, any, never, bigint, symbol, object types,
+// Every other type (unknown, any, never, bigint, symbol, object types,
 // tuples, enums, intersections, type parameters, other unions, recursive
-// types, and void or undefined outside the places above) is not supported
+// types, and void, undefined or null outside the places above) is not supported
 // yet: the Mapper returns an *Unsupported error naming the TypeScript type as
 // tsc writes it, and Mapper.At or Unsupported.Diagnostic turn it into a
 // WSL2001 diagnostic at the use site. The Mapper never panics on a type it
@@ -41,18 +54,22 @@
 //
 //	Of        storage: variables, parameters, elements, results
 //	Result    a return type: also void, as Void (no result)
-//	ValueOf   an expression's type: also undefined, as Undefined
+//	ValueOf   an expression's type: also undefined, null and null | undefined,
+//	          as Undefined, Null and NullOrUndefined
 //
-// Void and Undefined have no Go type.
+// Void, Undefined, Null and NullOrUndefined have no Go type.
 //
 // # Rule 0
 //
 // A variable is represented by its declared type, and each reference by its
 // narrowed type (WSL-A-0003, Rule 0). Convert(from, to) says which
 // Conversion turns a Go value of representation from into representation to:
-// None, UnwrapOpt (rt.Opt[T] to T, after narrowing away undefined), WrapSome
-// (T into an rt.Opt[T] slot), NoneOf and Nil (the value undefined into an
-// rt.Opt or reference slot). Mapper.Conversion does the same for two checker
+// None, UnwrapOpt (rt.Opt[T] or rt.Nullish[T] to T, after narrowing away the
+// absent values), WrapSome (T into an rt.Opt[T] slot), NoneOf and Nil (the
+// value undefined or null into an rt.Opt or reference slot), and the
+// conversions into and out of rt.Nullish: WrapNullish, NullishNull,
+// NullishUndefined, OptOrNull, OptOrUndefined, RefOrNull, RefOrUndefined,
+// NullishOpt and NullishRef. Mapper.Conversion does the same for two checker
 // types, and Conversion.Apply builds the Go expression.
 //
 // This package depends on the TypeScript compiler only through the

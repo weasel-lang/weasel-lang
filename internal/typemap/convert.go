@@ -18,19 +18,49 @@ type Conversion int
 const (
 	// None: the value is used as it is.
 	None Conversion = iota
-	// UnwrapOpt: rt.Opt[T] to T, as x.Value(). Rule 0, after narrowing
-	// T | undefined to T (x !== undefined, assignment of a T, …).
+	// UnwrapOpt: rt.Opt[T] or rt.Nullish[T] to T, as x.Value(). Rule 0,
+	// after narrowing T | undefined to T (x !== undefined, assignment of a
+	// T, …).
 	UnwrapOpt
 	// WrapSome: T to rt.Opt[T], as rt.Some[T](x). A T flows into a
 	// T | undefined slot.
 	WrapSome
-	// NoneOf: undefined to rt.Opt[T], as rt.None[T](). The value undefined
-	// flows into a T | undefined slot of a value representation.
+	// NoneOf: undefined or null to rt.Opt[T], as rt.None[T](). The value
+	// undefined (null) flows into a T | undefined (T | null) slot of a
+	// value representation.
 	NoneOf
-	// Nil: undefined to a reference representation, as nil. The value
-	// undefined flows into a T | undefined slot of a reference
+	// Nil: undefined or null to a reference representation, as nil. The
+	// value flows into a T | undefined or T | null slot of a reference
 	// representation.
 	Nil
+	// WrapNullish: T to rt.Nullish[T], as rt.NullishOf[T](x).
+	WrapNullish
+	// NullishNull: null to rt.Nullish[T], as rt.NullishNull[T]().
+	NullishNull
+	// NullishUndefined: undefined to rt.Nullish[T], as
+	// rt.NullishUndefined[T]().
+	NullishUndefined
+	// OptOrNull: an rt.Opt[T] for T | null to rt.Nullish[T], as
+	// x.OrNull().
+	OptOrNull
+	// OptOrUndefined: an rt.Opt[T] for T | undefined to rt.Nullish[T], as
+	// x.OrUndefined().
+	OptOrUndefined
+	// RefOrNull: a reference for R | null to rt.Nullish[R], as
+	// rt.RefOrNull(x): nil is null.
+	RefOrNull
+	// RefOrUndefined: a reference for R | undefined to rt.Nullish[R], as
+	// rt.RefOrUndefined(x): nil is undefined.
+	RefOrUndefined
+	// NullishOpt: rt.Nullish[T] to an rt.Opt[T], as x.Opt(). Rule 0, after
+	// narrowing T | null | undefined to T | null or T | undefined: either
+	// absent value, of which the checker has proved only one possible, is
+	// the empty Opt.
+	NullishOpt
+	// NullishRef: rt.Nullish[R] to the reference R that may be absent, as
+	// x.ValueOr(nil). Rule 0, after narrowing R | null | undefined to
+	// R | null or R | undefined.
+	NullishRef
 )
 
 var conversionNames = [...]string{
@@ -39,6 +69,16 @@ var conversionNames = [...]string{
 	WrapSome:  "wrap-some",
 	NoneOf:    "none-of",
 	Nil:       "nil",
+
+	WrapNullish:      "wrap-nullish",
+	NullishNull:      "nullish-null",
+	NullishUndefined: "nullish-undefined",
+	OptOrNull:        "opt-or-null",
+	OptOrUndefined:   "opt-or-undefined",
+	RefOrNull:        "ref-or-null",
+	RefOrUndefined:   "ref-or-undefined",
+	NullishOpt:       "nullish-opt",
+	NullishRef:       "nullish-ref",
 }
 
 func (c Conversion) String() string {
@@ -59,32 +99,72 @@ func (c Conversion) String() string {
 // reference). For a value flowing into a slot, from is the value's
 // representation and to the slot's.
 //
-// A to of Undefined (a reference narrowed to undefined) keeps the value as it
-// is (None): an rt.Opt that is None, or a nil reference. The expression then
-// still has representation from.
+// A to of Undefined, Null or NullOrUndefined (a reference narrowed to an
+// absent value) keeps the value as it is (None): an empty rt.Opt, a nil
+// reference or an absent rt.Nullish. The expression then still has
+// representation from.
+//
+// The absent value of an Opt or reference decides between conversions
+// into an rt.Nullish (OptOrNull or OptOrUndefined), and an Opt for null and
+// one for undefined do not convert into each other, nor does null flow into
+// a T | undefined slot or undefined into a T | null one.
 func Convert(from, to Rep) (Conversion, bool) {
 	switch {
 	case from.IsZero() || to.IsZero() || from.Kind() == KindVoid || to.Kind() == KindVoid:
 		return 0, false
 	case from.Equal(to):
 		return None, true
-	case to.Kind() == KindUndefined:
-		if from.Kind() == KindOpt || from.IsReference() {
+	case to.Kind() == KindUndefined || to.Kind() == KindNull || to.Kind() == KindNullOrUndefined:
+		if from.Kind() == KindOpt || from.Kind() == KindNullish || from.IsReference() {
 			return None, true
 		}
-	case from.Kind() == KindUndefined:
-		if to.Kind() == KindOpt {
+	case from.Kind() == KindUndefined || from.Kind() == KindNull:
+		switch {
+		case to.Kind() == KindNullish && from.Kind() == KindNull:
+			return NullishNull, true
+		case to.Kind() == KindNullish:
+			return NullishUndefined, true
+		case to.Kind() == KindOpt && to.absent == from.Kind():
 			return NoneOf, true
-		}
-		if to.IsReference() {
+		case to.IsReference() && to.absent != oppositeAbsent(from.Kind()):
 			return Nil, true
 		}
 	case from.Kind() == KindOpt && from.Elem().Equal(to):
 		return UnwrapOpt, true
 	case to.Kind() == KindOpt && to.Elem().Equal(from):
 		return WrapSome, true
+	case to.Kind() == KindNullish:
+		switch {
+		case from.Kind() == KindOpt && from.Elem().Equal(to.Elem()) && from.absent == KindNull:
+			return OptOrNull, true
+		case from.Kind() == KindOpt && from.Elem().Equal(to.Elem()):
+			return OptOrUndefined, true
+		case from.IsReference() && from.Equal(to.Elem()) && from.absent == KindNull:
+			return RefOrNull, true
+		case from.IsReference() && from.Equal(to.Elem()) && from.absent == KindUndefined:
+			return RefOrUndefined, true
+		case from.Equal(to.Elem()):
+			return WrapNullish, true
+		}
+	case from.Kind() == KindNullish:
+		switch {
+		case to.IsReference() && from.Elem().Equal(to) && to.absent != KindInvalid:
+			return NullishRef, true
+		case from.Elem().Equal(to):
+			return UnwrapOpt, true
+		case to.Kind() == KindOpt && from.Elem().Equal(to.Elem()):
+			return NullishOpt, true
+		}
 	}
 	return 0, false
+}
+
+// oppositeAbsent returns null for undefined and undefined for null.
+func oppositeAbsent(k Kind) Kind {
+	if k == KindNull {
+		return KindUndefined
+	}
+	return KindNull
 }
 
 // Conversion maps the TypeScript types from and to with ValueOf and returns
@@ -113,32 +193,67 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 // Apply returns the Go expression that converts x, of the representation that
 // Convert was given as from, to representation to:
 //
-//	None       x
-//	UnwrapOpt  x.Value()
-//	WrapSome   rt.Some[T](x)
-//	NoneOf     rt.None[T]()
-//	Nil        nil
+//	None              x
+//	UnwrapOpt         x.Value()
+//	WrapSome          rt.Some[T](x)
+//	NoneOf            rt.None[T]()
+//	Nil               nil
+//	WrapNullish       rt.NullishOf[T](x)
+//	NullishNull       rt.NullishNull[T]()
+//	NullishUndefined  rt.NullishUndefined[T]()
+//	OptOrNull         x.OrNull()
+//	OptOrUndefined    x.OrUndefined()
+//	RefOrNull         rt.RefOrNull(x)
+//	RefOrUndefined    rt.RefOrUndefined(x)
+//	NullishOpt        x.Opt()
+//	NullishRef        x.ValueOr(nil)
 //
-// NoneOf and Nil drop x, which stands for the value undefined: the caller must
-// not pass an x whose evaluation has side effects. Apply returns nil for an
-// unknown conversion.
+// NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
+// absent value: the caller must not pass an x whose evaluation has side
+// effects. Apply returns nil for an unknown conversion.
 func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 	switch c {
 	case None:
 		return x
 	case UnwrapOpt:
-		switch x.(type) {
-		case *ast.Ident, *ast.SelectorExpr, *ast.CallExpr, *ast.IndexExpr, *ast.IndexListExpr, *ast.ParenExpr:
-		default:
-			x = &ast.ParenExpr{X: x}
-		}
-		return &ast.CallExpr{Fun: &ast.SelectorExpr{X: x, Sel: ast.NewIdent("Value")}}
+		return method(x, "Value")
 	case WrapSome:
 		return &ast.CallExpr{Fun: runtimeType("Some", to.Elem().GoType()), Args: []ast.Expr{x}}
 	case NoneOf:
 		return &ast.CallExpr{Fun: runtimeType("None", to.Elem().GoType())}
 	case Nil:
 		return ast.NewIdent("nil")
+	case WrapNullish:
+		return &ast.CallExpr{Fun: runtimeType("NullishOf", to.Elem().GoType()), Args: []ast.Expr{x}}
+	case NullishNull:
+		return &ast.CallExpr{Fun: runtimeType("NullishNull", to.Elem().GoType())}
+	case NullishUndefined:
+		return &ast.CallExpr{Fun: runtimeType("NullishUndefined", to.Elem().GoType())}
+	case OptOrNull:
+		return method(x, "OrNull")
+	case OptOrUndefined:
+		return method(x, "OrUndefined")
+	case RefOrNull, RefOrUndefined:
+		name := "RefOrNull"
+		if c == RefOrUndefined {
+			name = "RefOrUndefined"
+		}
+		return &ast.CallExpr{Fun: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent(name)}, Args: []ast.Expr{x}}
+	case NullishOpt:
+		return method(x, "Opt")
+	case NullishRef:
+		return method(x, "ValueOr", ast.NewIdent("nil"))
 	}
 	return nil
+}
+
+// method returns x.name(args...), with x in parentheses unless it is a
+// primary expression.
+func method(x ast.Expr, name string, args ...ast.Expr) ast.Expr {
+	switch x.(type) {
+	case *ast.Ident, *ast.SelectorExpr, *ast.CallExpr, *ast.IndexExpr, *ast.IndexListExpr, *ast.ParenExpr:
+	default:
+		x = &ast.ParenExpr{X: x}
+	}
+	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: x, Sel: ast.NewIdent(name)}, Args: args}
 }

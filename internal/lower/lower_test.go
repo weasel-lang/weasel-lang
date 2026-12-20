@@ -770,3 +770,52 @@ f(2);
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+// TestNull checks the lowering of null: T | null as an rt.Opt or a nil
+// reference, T | null | undefined as an rt.Nullish, the conversions between
+// them, the tests against null and undefined, ?? and truthiness, and the
+// marks that make the console print an empty rt.Opt or nil as null.
+func TestNull(t *testing.T) {
+	source := `function find(xs: number[], x: number): number | null {
+    for (const v of xs) if (v === x) return v;
+    return null;
+}
+function lookup(k: number): string | null | undefined {
+    if (k === 0) return undefined;
+    return k === 1 ? null : "v";
+}
+function rows(k: number): number[] | null {
+    return k > 0 ? [k] : null;
+}
+const n = find([1, 2], 3);
+const s = lookup(1);
+const r = rows(0);
+const both: number | null | undefined = n;
+const cells: (number | null)[] = [1, null];
+console.log(n, s, r, cells, cells[1], cells[2], both);
+console.log(n === null, n === undefined, s === null, s === undefined, s == null, r == null);
+console.log(n ?? 0, s ?? "d", n || 7, s ? 1 : 2, r ? 1 : 2);
+const same = n === find([3], 3);
+console.log(same);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"func find(xs *rt.Array[float64], x float64) rt.Opt[float64] {",
+		"return rt.None[float64]()",
+		"func lookup(k float64) rt.Nullish[string] {",
+		"return rt.NullishUndefined[string]()",
+		"return rt.NullishNull[string]()",
+		`return rt.NullishOf[string]("v")`,
+		"return nil",
+		"both := n.OrNull()",
+		"cells := rt.NewArray[rt.Opt[float64]](rt.Some[float64](1), rt.None[float64]())",
+		"rt.ConsoleLog(rt.WithNulls(n, 0), s, rt.WithNulls(r, 0), rt.WithNulls(cells, 1), rt.NullOptElem(cells.Get(1)), rt.NullOptElem(cells.Get(2)), rt.WithNulls(both.Opt(), 0))",
+		"!n.IsSome()",
+		"s.IsNull(), s.IsUndefined(), !s.IsPresent(), r == nil",
+		"n.ValueOr(0)",
+		`s.ValueOr("d")`,
+		"r != nil",
+		"same := n == find(rt.NewArray[float64](3), 3)",
+	)
+	wantOutput(t, source, "null null null [ 1, null ] null undefined null\ntrue false true false true true\n0 d 7 2 2\nfalse\n")
+}

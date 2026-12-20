@@ -109,7 +109,7 @@ func TestMainExit(t *testing.T) {
 		stdout, stderr string
 	}{
 		{"ok", 0, "out 1\n", "err true\n"},
-		{"trap", TrapExitCode, "partial\n", "weasel: runtime error: read of an absent value (undefined)\n"},
+		{"trap", TrapExitCode, "partial\n", "weasel: runtime error: read of an absent value (null or undefined)\n"},
 		{"panic", 2, "partial\n", "panic: compiler bug"},
 	} {
 		cmd := exec.Command(exe, "-test.run=^$")

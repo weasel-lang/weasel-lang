@@ -81,3 +81,11 @@ func (a *Array[T]) Values() iter.Seq[T] {
 		}
 	}
 }
+
+// isNil reports whether a is nil: an absent array (undefined or null).
+func (a *Array[T]) isNil() bool { return a == nil }
+
+// jsLen and jsElem give the console functions the elements of any Array
+// instantiation (see arrayLike).
+func (a *Array[T]) jsLen() int       { return len(a.elems) }
+func (a *Array[T]) jsElem(i int) any { return a.elems[i] }

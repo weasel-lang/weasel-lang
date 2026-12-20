@@ -85,11 +85,26 @@ func (m *Mapper) Result(t tsc.Type) (Rep, error) {
 
 // ValueOf returns the representation of the type t of an expression, such as
 // the narrowed type of a reference (Rule 0) or the type of an assigned value:
-// Undefined for the type undefined, else as Of. Use it with Convert, not to
-// declare anything: Undefined has no Go type.
+// Undefined for the type undefined, Null for null, NullOrUndefined for
+// null | undefined, else as Of. Use it with Convert, not to declare
+// anything: these three have no Go type.
 func (m *Mapper) ValueOf(t tsc.Type) (Rep, error) {
-	if t.Kind() == tsc.KindUndefined {
+	switch t.Kind() {
+	case tsc.KindUndefined:
 		return Undefined, nil
+	case tsc.KindNull:
+		return Null, nil
+	case tsc.KindUnion:
+		absent := 0
+		members := t.UnionMembers()
+		for _, member := range members {
+			if k := member.Kind(); k == tsc.KindUndefined || k == tsc.KindNull {
+				absent++
+			}
+		}
+		if absent == 2 && len(members) == 2 {
+			return NullOrUndefined, nil
+		}
 	}
 	return m.Of(t)
 }
@@ -173,26 +188,28 @@ func (m *Mapper) compute(t tsc.Type) result {
 		return m.unsupported(t, "'void' is supported only as the return type of a function")
 	case tsc.KindUndefined:
 		return m.unsupported(t, "'undefined' is supported only in a union 'T | undefined'")
+	case tsc.KindNull:
+		return m.unsupported(t, "'null' is supported only in a union 'T | null'")
 	}
 	return m.unsupported(t, "")
 }
 
-// union maps T | undefined and unions of literals of one primitive. tsc
-// flattens unions, so boolean | undefined arrives as true | false | undefined
-// and "a" | "b" | undefined as three members.
+// union maps T | undefined, T | null, T | null | undefined and unions of
+// literals of one primitive. tsc flattens unions, so boolean | undefined
+// arrives as true | false | undefined and "a" | "b" | undefined as three
+// members.
 func (m *Mapper) union(t tsc.Type) result {
 	var (
-		hasUndefined bool
-		rest         []tsc.Type
+		hasUndefined, hasNull bool
+		rest                  []tsc.Type
 	)
 	for _, member := range t.UnionMembers() {
-		if member.Kind() == tsc.KindNull {
-			// R | null and T | null | undefined (WSL-A-0003) come later.
-			return m.because(t, &Unsupported{Subject: m.c.TypeToString(member)})
-		}
-		if member.Kind() == tsc.KindUndefined {
+		switch member.Kind() {
+		case tsc.KindUndefined:
 			hasUndefined = true
-		} else {
+		case tsc.KindNull:
+			hasNull = true
+		default:
 			rest = append(rest, member)
 		}
 	}
@@ -206,17 +223,26 @@ func (m *Mapper) union(t tsc.Type) result {
 	default:
 		prim, ok := primitiveOfAll(rest)
 		if !ok {
-			return m.unsupported(t, "unions other than 'T | undefined' and unions of literals of one primitive type are not supported yet")
+			return m.unsupported(t, "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', and unions of literals of one primitive type, are not supported yet")
 		}
 		base = result{rep: prim}
 	}
 	if base.err != nil {
 		return m.because(t, base.err)
 	}
-	if !hasUndefined || base.rep.IsReference() {
-		return base
+	switch {
+	case hasNull && hasUndefined:
+		return result{rep: NullishOf(base.rep)}
+	case hasNull && base.rep.IsReference():
+		return result{rep: base.rep.OrAbsent(Null)}
+	case hasNull:
+		return result{rep: NullOptOf(base.rep)}
+	case hasUndefined && base.rep.IsReference():
+		return result{rep: base.rep.OrAbsent(Undefined)}
+	case hasUndefined:
+		return result{rep: OptOf(base.rep)}
 	}
-	return result{rep: OptOf(base.rep)}
+	return base
 }
 
 // primitiveOfAll returns the primitive representation shared by every type

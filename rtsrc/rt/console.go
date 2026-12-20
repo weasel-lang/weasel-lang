@@ -21,37 +21,41 @@ var Undefined UndefinedType
 // console.log does in Node.js: formatted by util.format and followed by a
 // newline.
 //
-// The arguments are primitives: float64 (number), string, bool, Undefined, or
-// an Opt of one of these (printed as its value or as undefined). See format
-// for the formatting rules.
+// The arguments are float64 (number), string, bool, Undefined, Null, an
+// *Array of these or of arrays, an Opt or Nullish of any of these, or such
+// a value marked by WithNulls. An empty Opt and a nil array print as
+// undefined, unless WithNulls marks them as null. See format for the
+// formatting rules.
 func ConsoleLog(args ...any) { stdio.writeLine(stdio.out, format(args)) }
 
 // ConsoleError is ConsoleLog for standard error: JavaScript's console.error.
 func ConsoleError(args ...any) { stdio.writeLine(stdio.err, format(args)) }
 
 // format formats args as Node.js's util.format does (formatWithOptions in
-// lib/internal/util/inspect.js), for primitive arguments:
+// lib/internal/util/inspect.js), for arguments that are primitives, null,
+// undefined and arrays (see jsValue):
 //
 //   - Arguments are joined with single spaces. Strings are written as they
 //     are and other values as util.inspect writes them; numbers as
-//     NumberToString does, except that -0 is "-0".
+//     NumberToString does, except that -0 is "-0"; arrays as inspect does.
 //   - If the first argument is a string and there are more arguments, the
-//     string is a format: %s (String(), but -0 is "-0"), %d (Number()), %i
-//     (parseInt()), %f (parseFloat()), %j (JSON.stringify()), %o and %O
-//     (util.inspect(), which quotes strings) and %c (consumes an argument,
-//     writes nothing) each take the next argument, and %% is %. A specifier
-//     with no argument left, and any other % sequence, stays as it is.
-//     Arguments that no specifier takes follow, joined with spaces.
+//     string is a format: %s (String(), but -0 is "-0", and an array is
+//     inspected to depth 0), %d (Number()), %i (parseInt()), %f
+//     (parseFloat()), %j (JSON.stringify()), %O (util.inspect(), which
+//     quotes strings), %o (util.inspect() with showHidden, which lists an
+//     array's length, and depth 4) and %c (consumes an argument, writes
+//     nothing) each take the next argument, and %% is %. A specifier with no
+//     argument left, and any other % sequence, stays as it is. Arguments
+//     that no specifier takes follow, joined with spaces.
 func format(args []any) string {
 	if len(args) == 0 {
 		return ""
 	}
+	vals := make([]any, len(args))
 	for i, a := range args {
-		if _, ok := a.(optional); ok {
-			args = unwrapOpts(args, i)
-			break
-		}
+		vals[i] = jsValue(a)
 	}
+	args = vals
 	first, isStr := args[0].(string)
 	if isStr && len(args) == 1 {
 		return first
@@ -78,10 +82,13 @@ func format(args []any) string {
 			switch next {
 			case 's':
 				a++
-				if f, ok := args[a].(float64); ok {
-					s = inspectNumber(f)
-				} else {
-					s = toJSString(args[a])
+				switch v := args[a].(type) {
+				case float64:
+					s = inspectNumber(v)
+				case jsArray:
+					s = inspectDepthZero(v)
+				default:
+					s = toJSString(v)
 				}
 			case 'j':
 				a++
@@ -89,9 +96,12 @@ func format(args []any) string {
 			case 'd':
 				a++
 				s = inspectNumber(toNumber(args[a]))
-			case 'O', 'o':
+			case 'O':
 				a++
 				s = inspect(args[a])
+			case 'o':
+				a++
+				s = inspectHidden(args[a])
 			case 'i':
 				a++
 				s = inspectNumber(parseInt(toJSString(args[a])))
@@ -129,27 +139,20 @@ func format(args []any) string {
 	return b.String()
 }
 
-// unwrapOpts returns a copy of args in which every Opt, from index i on, is
-// replaced by its value or Undefined.
-func unwrapOpts(args []any, i int) []any {
-	args = append([]any(nil), args...)
-	for ; i < len(args); i++ {
-		if o, ok := args[i].(optional); ok {
-			args[i] = o.boxed()
-		}
-	}
-	return args
-}
-
-// badArg panics on an argument that is not a primitive the runtime knows. The
+// badArg panics on an argument that is not a value the runtime knows. The
 // compiler emits only primitives, so this is a compiler bug, not a trap.
 func badArg(v any) {
 	panic(fmt.Sprintf("rt: unsupported console argument of Go type %T", v))
 }
 
-// toJSString converts a primitive to a string as JavaScript's String(v) does.
+// toJSString converts a JavaScript value (see jsValue) to a string as
+// JavaScript's String(v) does.
 func toJSString(v any) string {
 	switch v := v.(type) {
+	case NullType:
+		return "null"
+	case jsArray:
+		return arrayToString(v)
 	case string:
 		return v
 	case float64:
@@ -163,9 +166,14 @@ func toJSString(v any) string {
 	return ""
 }
 
-// toNumber converts a primitive to a number as JavaScript's Number(v) does.
+// toNumber converts a JavaScript value (see jsValue) to a number as
+// JavaScript's Number(v) does; an array converts through its string.
 func toNumber(v any) float64 {
 	switch v := v.(type) {
+	case NullType:
+		return 0
+	case jsArray:
+		return stringToNumber(arrayToString(v))
 	case float64:
 		return v
 	case string:
@@ -198,30 +206,18 @@ const (
 	inspectMinLineLength   = 16    // kMinLineLength
 )
 
-// inspect formats a primitive as util.inspect does with the default options.
-func inspect(v any) string {
-	switch v := v.(type) {
-	case float64:
-		return inspectNumber(v)
-	case string:
-		return inspectString(v)
-	case bool, UndefinedType:
-		return toJSString(v)
-	}
-	badArg(v)
-	return ""
-}
-
-// inspectString formats a string as util.inspect does (formatPrimitive): quoted
+// inspectString formats a string as util.inspect does (formatPrimitive) at
+// the indentation level indentation (2 per level of array nesting): quoted
 // and escaped, cut after 10000 UTF-16 code units, and, if it is long, split
-// after each newline into quoted pieces joined by " +\n  ".
+// after each newline into quoted pieces joined by " +\n" and indentation+2
+// spaces.
 //
 // JavaScript cuts in UTF-16 code units, so the cut can split a character
 // above U+FFFF and leave the high half of its surrogate pair at the end.
 // util.inspect escapes such a lone surrogate, so Node.js writes it as the
 // six characters \ud83d (for U+1F600); the cut string ends with that escape
 // here too.
-func inspectString(s string) string {
+func inspectString(s string, indentation int) string {
 	trailer := ""
 	split := "" // the escape of the lone high surrogate that the cut leaves
 	length := utf16Len(s)
@@ -238,11 +234,12 @@ func inspectString(s string) string {
 			trailer += "s"
 		}
 	}
-	if length > inspectMinLineLength && length > inspectBreakLength-4 {
+	if length > inspectMinLineLength && length > inspectBreakLength-indentation-4 {
 		var b strings.Builder
+		join := " +\n" + strings.Repeat(" ", indentation+2)
 		piece := func(line, tail string) {
 			if b.Len() > 0 {
-				b.WriteString(" +\n  ")
+				b.WriteString(join)
 			}
 			b.WriteString(quoteString(line, tail))
 		}
@@ -369,10 +366,15 @@ func quoteString(s, tail string) string {
 	return string(append(b, quote))
 }
 
-// jsonStringify formats a primitive as JSON.stringify does; undefined, for
-// which JSON.stringify returns undefined, gives "undefined".
+// jsonStringify formats a JavaScript value (see jsValue) as JSON.stringify
+// does; undefined, for which JSON.stringify returns undefined, gives
+// "undefined".
 func jsonStringify(v any) string {
 	switch v := v.(type) {
+	case NullType:
+		return "null"
+	case jsArray:
+		return arrayToJSON(v)
 	case float64:
 		if v != v || v-v != 0 { // NaN or an infinity
 			return "null"

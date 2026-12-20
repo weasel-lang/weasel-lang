@@ -12,9 +12,10 @@ import (
 // Truthiness, '!', '&&' and '||'.
 //
 // A condition (of an if, a loop or '?:') and the operand of '!' may be a
-// number, a string, a boolean, or one of these that may be undefined (an
-// rt.Opt), or an array or function that may be undefined (nil). They lower to
-// JavaScript's truthiness test, inline where the value is a Go variable:
+// number, a string, a boolean, or one of these that may be null or undefined
+// (an rt.Opt or rt.Nullish), or an array or function that may be null or
+// undefined (nil, or an rt.Nullish). They lower to JavaScript's truthiness
+// test, inline where the value is a Go variable:
 //
 //	n            n != 0 && n == n          (false for 0, -0 and NaN)
 //	f()          rt.Truthy(f())            (a number evaluated once)
@@ -22,7 +23,9 @@ import (
 //	o            o.ValueOr("") != ""       (an rt.Opt: absent, or present
 //	             o.ValueOr(false)           and truthy; undefined and the
 //	             rt.Truthy(o.ValueOr(0))    zero value are both falsy)
-//	xs           xs != nil                 (an array that may be undefined)
+//	xs           xs != nil                 (an array that may be null or undefined)
+//	n            n.ValueOr(…)              (an rt.Nullish of a primitive, as an rt.Opt)
+//	ys           ys.IsPresent()            (an rt.Nullish of an array or function)
 //
 // A boolean is its own test, so a boolean condition lowers exactly as
 // before. '!' negates the test: !n is n == 0 || n != n, !s is s == "".
@@ -130,7 +133,7 @@ func (l *lowerer) truthy(v value, e *tsast.Node, negate bool) ast.Expr {
 			return binary(binary(v.x, ne, intLit(0)), and, binary(v.x, oppositeEq(ne), v.x))
 		}
 		return not(rtCall("Truthy", v.x))
-	case typemap.KindOpt:
+	case typemap.KindOpt, typemap.KindNullish:
 		switch v.rep.Elem().Kind() {
 		case typemap.KindString:
 			return binary(methodCall(v.x, "ValueOr", strLit("")), eq, strLit(""))
@@ -138,10 +141,12 @@ func (l *lowerer) truthy(v value, e *tsast.Node, negate bool) ast.Expr {
 			return not(methodCall(v.x, "ValueOr", ident("false")))
 		case typemap.KindFloat64:
 			return not(rtCall("Truthy", methodCall(v.x, "ValueOr", intLit(0))))
+		case typemap.KindArray, typemap.KindFunc:
+			return not(methodCall(v.x, "IsPresent"))
 		}
 	case typemap.KindArray, typemap.KindFunc:
 		return binary(v.x, eq, ident("nil"))
-	case typemap.KindUndefined:
+	case typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return ident(boolName(negate))
 	}
 	l.internal(e, "testing the truthiness of a value of representation %s", v.rep)
@@ -193,7 +198,7 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 	right := func() []ast.Stmt { return l.deliverChain(n, or, operands[1:], s) }
 	left := l.expr(first)
 	if left.x == nil {
-		// The literal undefined: falsy.
+		// The literal undefined or null: falsy.
 		if or {
 			return right()
 		}
@@ -213,7 +218,7 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 	stmt := &ast.IfStmt{}
 	// The left operand's value where it decides the result.
 	decided := left
-	if or && left.rep.Kind() == typemap.KindOpt && s.kind != sinkDiscard && !s.rep.Equal(left.rep) {
+	if or && (left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish) && s.kind != sinkDiscard && !s.rep.Equal(left.rep) {
 		// The result is the value held: if v, ok := o.Get(); ok && <v is
 		// truthy> { deliver v }.
 		v, ok := l.scope.Fresh("v"), l.scope.Fresh("ok")
@@ -232,8 +237,18 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 		decided = left
 	}
 	if !or && left.rep.IsReference() && !s.rep.IsZero() && !s.rep.IsReference() {
-		// A falsy array or function is undefined (nil).
-		decided = value{rep: typemap.Undefined, pure: true}
+		// A falsy array or function is its absent value (nil): null or
+		// undefined.
+		absent := left.rep.Absent()
+		if absent.IsZero() {
+			absent = typemap.Undefined
+		}
+		decided = value{rep: absent, pure: true}
+	}
+	if !or && left.rep.Kind() == typemap.KindNullish && left.rep.Elem().IsReference() && s.rep.Kind() == typemap.KindNullish && !s.rep.Equal(left.rep) {
+		// A falsy array or function that may be null or undefined is
+		// whichever it is: rt.AbsentAs[U](v).
+		decided = value{x: rtGenericCall("AbsentAs", l.goType(s.rep.Elem(), first), left.x), rep: s.rep, pure: true}
 	}
 
 	// then delivers the left operand where it decides (truthy for '||',

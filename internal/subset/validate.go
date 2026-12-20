@@ -130,21 +130,23 @@ func (v *validator) isPrimitive(t tsc.Type) bool {
 }
 
 // isPrintable reports whether console.log prints a value of type t as the
-// runtime does: a primitive, undefined, or a union of those.
+// runtime does: a type whose representation is a primitive, null or
+// undefined, one of these that may be null or undefined, or an array of
+// printable elements, which may be null or undefined itself.
 func (v *validator) isPrintable(t tsc.Type) bool {
-	if v.isPrimitive(t) || t.Kind() == tsc.KindUndefined {
+	r, err := v.m.ValueOf(t)
+	return err == nil && printableRep(r)
+}
+
+func printableRep(r typemap.Rep) bool {
+	switch r.Kind() {
+	case typemap.KindFloat64, typemap.KindString, typemap.KindBool,
+		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
+		return printableRep(r.Elem())
 	}
-	members := t.UnionMembers()
-	if len(members) == 0 {
-		return false
-	}
-	for _, m := range members {
-		if !v.isPrimitive(m) && m.Kind() != tsc.KindUndefined {
-			return false
-		}
-	}
-	return true
+	return false
 }
 
 // anyIn reports whether any of ts is the type any, and if so counts a

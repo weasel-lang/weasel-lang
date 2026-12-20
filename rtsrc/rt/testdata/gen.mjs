@@ -3,6 +3,8 @@
 //   numbers.json  String(x), util.inspect(x), x | 0 and x >>> 0 for numbers
 //   console.json  what console.log and console.error write for argument lists
 //   pow.json      x ** y
+//   inspect.json  what console.log writes for arguments that are null or
+//                 arrays (util.inspect's layout of arrays)
 //
 // Run it with the pinned Node.js (see README.md) from the repository root:
 //
@@ -14,7 +16,8 @@
 // Encodings: a number is the 16 hex digits of its IEEE 754 bits, so that -0,
 // NaN and the infinities survive JSON. A string argument is {"s": string}. It
 // must be well-formed UTF-16: weasel-ts strings are UTF-8 and cannot hold a
-// lone surrogate (WSL-A-0004).
+// lone surrogate (WSL-A-0004). null is {"null": true} and an array
+// {"a": [elements]}.
 
 import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +64,9 @@ function encodeArg(v) {
       return { s: v };
     case 'boolean': return { b: v };
     case 'undefined': return { undefined: true };
+    case 'object':
+      if (v === null) return { null: true };
+      if (Array.isArray(v)) return { a: v.map(encodeArg) };
   }
   throw new Error(`unsupported argument ${v}`);
 }
@@ -173,25 +179,31 @@ for (const s of quoteStrings) {
 // The expected output of each case is util.format's result and a newline,
 // encoded as UTF-8. Check that this is what console.log and console.error
 // really write, by running all cases through them in a child process.
-const expected = consoleCases.map((args) => Buffer.from(format(...args) + '\n', 'utf8'));
 const child = `
 const cases = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const decode = (a) => 'n' in a ? (() => { const v = new DataView(new ArrayBuffer(8)); v.setBigUint64(0, BigInt('0x' + a.n)); return v.getFloat64(0); })()
-  : 's' in a ? a.s : 'u' in a ? String.fromCharCode(...a.u) : 'b' in a ? a.b : undefined;
+  : 's' in a ? a.s : 'u' in a ? String.fromCharCode(...a.u) : 'b' in a ? a.b : 'null' in a ? null : 'a' in a ? a.a.map(decode) : undefined;
 for (const c of cases) console.log(...c.map(decode));
 for (const c of cases) console.error(...c.map(decode));
 `;
-const encodedCases = consoleCases.map((args) => args.map(encodeArg));
-const run = spawnSync(process.execPath, ['-e', child], {
-  input: JSON.stringify(encodedCases),
-  maxBuffer: 1 << 30,
-});
-if (run.status !== 0) throw new Error(`child failed: ${run.stderr}`);
-const all = Buffer.concat(expected);
-if (!run.stdout.equals(all)) throw new Error('console.log output differs from util.format');
-if (!run.stderr.equals(all)) throw new Error('console.error output differs from util.format');
 
-write('console.json', encodedCases.map((args, i) => ({ args, out: expected[i].toString('utf8') })));
+// consoleTable checks that console.log and console.error write util.format's
+// result for each case and writes the table.
+function consoleTable(name, cases) {
+  const expected = cases.map((args) => Buffer.from(format(...args) + '\n', 'utf8'));
+  const encodedCases = cases.map((args) => args.map(encodeArg));
+  const run = spawnSync(process.execPath, ['-e', child], {
+    input: JSON.stringify(encodedCases),
+    maxBuffer: 1 << 30,
+  });
+  if (run.status !== 0) throw new Error(`child failed: ${run.stderr}`);
+  const all = Buffer.concat(expected);
+  if (!run.stdout.equals(all)) throw new Error(`${name}: console.log output differs from util.format`);
+  if (!run.stderr.equals(all)) throw new Error(`${name}: console.error output differs from util.format`);
+  write(name, encodedCases.map((args, i) => ({ args, out: expected[i].toString('utf8') })));
+}
+
+consoleTable('console.json', consoleCases);
 
 // ---- exponentiation ----------------------------------------------------------
 //
@@ -211,3 +223,72 @@ for (let i = 0; i < 2000; i++) pows.push([nextFloat() * 100, nextFloat() * 20 - 
 for (let i = 0; i < 500; i++) pows.push([nextFloat() * 2, nextFloat() * 2000 - 1000]);
 for (let i = 0; i < 500; i++) pows.push([fromBits(next64()), nextFloat() * 4 - 2]);
 write('pow.json', pows.map(([x, y]) => ({ x: bits(x), y: bits(y), pow: bits(x ** y) })));
+
+// ---- arrays and null ---------------------------------------------------------
+//
+// inspect.json: console.log of null, undefined and arrays, which util.inspect
+// lays out: on one line or one entry per line, grouped in columns when there
+// are more than six entries, to depth 2, and 100 elements at most. Strings in
+// arrays are ASCII or from U+00A0 to U+052F: the runtime does not have the
+// display widths of other characters (see displayWidth).
+
+const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+const inspectCases = [
+  [null], [undefined, null], ['%s', null], ['%d', null], ['%i', null], ['%f', null],
+  ['%j', null], ['%o', null], ['%O', null], ['%c|', null], ['a', null, 'b'],
+  [[]], [[1, null, undefined]], [[null]], [[undefined]], [['a', "it's", '']],
+  [[true, false]], [[-0, 0, NaN, Infinity, -1.5e300]], [[[]]], [[[], [[]], [[[]]], [[[[]]]]]],
+  [[[[[1]]]]], [[[[[]]]]], [[1, [2, [3, [4, [5]]]]]], [[[1, 2], [3, [4]]]],
+  [[[[1]], [[2]], [[3]]]], [[[[[1, 2, 3]]]]],
+  [range(6, (i) => i)], [range(7, (i) => i)], [range(26, (i) => i * 7)],
+  [range(100, (i) => i)], [range(101, (i) => i)], [range(102, (i) => i)], [range(250, (i) => -i)],
+  [range(7, (i) => 'x'.repeat(i))], [range(30, (i) => 'w' + i)], [range(8, (i) => i % 2 ? null : i)],
+  [range(10, (i) => [i, i + 1])], [range(7, (i) => (i % 3 ? undefined : 'u'))],
+  [range(20, (i) => 'é' + 'x'.repeat(i % 5))], [range(9, (i) => 'Ωμέγα' + i)], [range(9, (i) => 'e\u0301' + i)],
+  [range(9, (i) => 'Привет' + i)], [range(9, (i) => 'soft\u00ad' + i)], [range(9, (i) => '\u00a0' + i)],
+  [['x'.repeat(80)]], [['y'.repeat(70), 'z']], [['line one\nline two\n'.repeat(4)]],
+  [[['a'.repeat(60) + '\n' + 'b'.repeat(20)]]], [range(3, () => 'q'.repeat(30))],
+  [range(7, () => range(7, (i) => i))], [range(3, () => range(3, () => range(3, (i) => i)))],
+  ['%s', [1, [2, [3]], 'a', null, undefined]], ['%d', [5]], ['%d', []], ['%d', [1, 2]], ['%d', [null]],
+  ['%d', [[' 7 ']]], ['%i', ['12.5px', 3]], ['%f', [[1.5], 2]], ['%j', [1, null, undefined, NaN, 'a"', [-0, Infinity]]],
+  ['%o', [1, 2, 3]], ['%o', []], ['%o', [[1, [2, [3, [4, [5, [6]]]]]]]], ['%o', range(8, (i) => i)],
+  ['%o', range(101, (i) => i)], ['%O', [[[[1]]]]], ['%c%s', [1], [2]], ['%s %s', [], [[]]],
+  ['xs:', [1, null], 'n:', null], [[1], [2], null, undefined],
+];
+
+function randomString() {
+  const kinds = nextInt(10);
+  const alphabet = kinds < 6 ? 'abcdefghij0123456789 ' : kinds < 8 ? "AZaz'\"`\\${}\n\t" : 'éßøΩЖж\u0301\u00ad';
+  let n = nextInt(10) < 8 ? nextInt(12) : 60 + nextInt(60);
+  let s = '';
+  while (n-- > 0) s += alphabet[nextInt(alphabet.length)];
+  return s;
+}
+function randomElement(depth) {
+  switch (nextInt(depth < 4 ? 9 : 8)) {
+    case 0: return nextInt(1000);
+    case 1: return (nextInt(2) ? -1 : 1) * nextFloat() * 10 ** (nextInt(30) - 10);
+    case 2: return [0, -0, NaN, Infinity, -Infinity][nextInt(5)];
+    case 3: case 4: return randomString();
+    case 5: return nextInt(2) === 1;
+    case 6: return null;
+    case 7: return undefined;
+    default: return randomArray(depth + 1);
+  }
+}
+function randomArray(depth) {
+  const sizes = [nextInt(4), nextInt(9), nextInt(30), 95 + nextInt(15)];
+  // Large arrays only at the top: nested ones would make the table huge.
+  const n = sizes[nextInt(depth === 0 ? 4 : 2)];
+  // Arrays of one kind of element are common, and grouped differently.
+  if (nextInt(3) === 0) {
+    const make = [() => nextInt(100000), () => randomString(), () => null, () => randomArray(depth + 1)][nextInt(depth < 2 ? 4 : 3)];
+    return range(n, make);
+  }
+  return range(n, () => randomElement(depth));
+}
+for (let i = 0; i < 400; i++) {
+  const spec = ['', '', '', '', '%s', '%o', '%j', '%d'][nextInt(8)];
+  inspectCases.push(spec === '' ? [randomArray(0)] : [spec, randomArray(0)]);
+}
+consoleTable('inspect.json', inspectCases);

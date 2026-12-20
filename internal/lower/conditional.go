@@ -35,13 +35,15 @@ import (
 // number | undefined becomes rt.Some[float64](1) and rt.None[float64]().
 // The condition is lowered by cond.
 //
-// a ?? b takes a's value unless it is undefined, and evaluates b only then:
+// a ?? b takes a's value unless it is null or undefined, and evaluates b
+// only then:
 //
-//	a.ValueOr(0)                                        (an rt.Opt and a literal)
+//	a.ValueOr(0)                                        (an rt.Opt or rt.Nullish and a literal)
 //	func() T { if v, ok := a.Get(); ok { return v }; return b }()
 //	func() T { if v := a; v != nil { return v }; return b }()   (a reference)
 //
-// x ??= y assigns x only if it is undefined: if !x.IsSome() { x = rt.Some(y) }.
+// x ??= y assigns x only if it is null or undefined:
+// if !x.IsSome() { x = rt.Some(y) }, or if !x.IsPresent() for an rt.Nullish.
 
 // sinkKind says what happens to the value of a lowered expression.
 type sinkKind int
@@ -157,8 +159,12 @@ func (l *lowerer) conditional(n *tsast.Node) value {
 // initializes or the parameter type of the function it is passed to), if it
 // has one, because the branches are lowered for that type too (an empty
 // array literal, an arrow function); else that of the expression's own type.
+// The left operand of '??' or '||' always uses its own type: the checker
+// gives it the contextual type of the whole expression, but its value is
+// tested before it becomes the result, and may be null or undefined where
+// that type has no absent value (a ?? b ?? 0 returned as a number).
 func (l *lowerer) slotRep(n *tsast.Node) typemap.Rep {
-	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
+	if ctx := l.c.ContextualType(n); !ctx.IsZero() && !isDefaulted(n) {
 		if r, err := l.m.Result(ctx); err == nil {
 			return r
 		}
@@ -169,6 +175,21 @@ func (l *lowerer) slotRep(n *tsast.Node) typemap.Rep {
 		return typemap.Float64
 	}
 	return r
+}
+
+// isDefaulted reports whether n, in parentheses or not, is the left operand
+// of a '??' or '||'.
+func isDefaulted(n *tsast.Node) bool {
+	p := n.Parent
+	for p != nil && p.Kind == tsast.KindParenthesizedExpression {
+		n, p = p, p.Parent
+	}
+	if p == nil || p.Kind != tsast.KindBinaryExpression {
+		return false
+	}
+	b := p.AsBinaryExpression()
+	op := b.OperatorToken.Kind
+	return b.Left == n && (op == tsast.KindQuestionQuestionToken || op == tsast.KindBarBarToken)
 }
 
 // isLiteral reports whether e is a number, string or boolean literal (or a
@@ -193,7 +214,7 @@ func (l *lowerer) nullish(n *tsast.Node) value {
 	own := l.valueRepOf(l.c.TypeAtLocation(n), n)
 	if isLiteral(b.Right) {
 		left := l.expr(b.Left)
-		if left.rep.Kind() == typemap.KindOpt && left.rep.Elem().Equal(own) {
+		if (left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish) && left.rep.Elem().Equal(own) {
 			right := l.convert(l.expr(b.Right), own, b.Right)
 			return value{x: methodCall(left.x, "ValueOr", right.x), rep: own}
 		}
@@ -207,7 +228,7 @@ func (l *lowerer) nullish(n *tsast.Node) value {
 func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 	b := n.AsBinaryExpression()
 	if left.x == nil {
-		// The literal undefined: the value is the right operand's.
+		// The literal undefined or null: the value is the right operand's.
 		return l.expr(b.Right)
 	}
 	rep := l.slotRep(n)
@@ -215,7 +236,7 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 	v := l.scope.Fresh("v")
 	var test *ast.IfStmt
 	switch {
-	case left.rep.Kind() == typemap.KindOpt:
+	case left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish:
 		ok := l.scope.Fresh("ok")
 		get := &ast.AssignStmt{Lhs: []ast.Expr{ident(v), ident(ok)}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(left.x, "Get")}}
 		test = &ast.IfStmt{Init: get, Cond: ident(ok)}
@@ -234,14 +255,15 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 	return value{x: iife(l.goType(rep, n), body...), rep: rep}
 }
 
-// nullishStmts lowers a ?? b used as a statement: if a is undefined { b }.
+// nullishStmts lowers a ?? b used as a statement: if a is null or undefined
+// { b }.
 func (l *lowerer) nullishStmts(n *tsast.Node) []ast.Stmt {
 	b := n.AsBinaryExpression()
 	left := l.expr(b.Left)
 	if left.x == nil {
 		return l.exprStmt(b.Right)
 	}
-	test := l.isUndefined(left, token.EQL, b.Left)
+	test := l.isAbsent(left, typemap.Null, true, token.EQL, b.Left)
 	body := l.exprStmt(b.Right)
 	if len(body) == 0 {
 		return l.discard(left, b.Left)
@@ -249,8 +271,8 @@ func (l *lowerer) nullishStmts(n *tsast.Node) []ast.Stmt {
 	return []ast.Stmt{at(l, &ast.IfStmt{Cond: test.x, Body: &ast.BlockStmt{List: body}}, n)}
 }
 
-// nullishAssign lowers x ??= y, where x is a variable: if x is undefined,
-// x = y (assigned branch by branch if y is a conditional). It also returns
+// nullishAssign lowers x ??= y, where x is a variable: if x is null or
+// undefined, x = y (assigned branch by branch if y is a conditional). It also returns
 // the value, which is x's afterwards.
 func (l *lowerer) nullishAssign(n *tsast.Node) ([]ast.Stmt, value) {
 	b := n.AsBinaryExpression()
@@ -262,7 +284,7 @@ func (l *lowerer) nullishAssign(n *tsast.Node) ([]ast.Stmt, value) {
 	if t.tdz != "" {
 		cur = value{x: tdzCheck(cur.x, t.tdz, t.node), rep: t.rep}
 	}
-	test := l.isUndefined(cur, token.EQL, b.Left)
+	test := l.isAbsent(cur, typemap.Null, true, token.EQL, b.Left)
 	body := l.deliver(b.Right, sink{kind: sinkStore, rep: t.rep, name: t.name})
 	stmt := &ast.IfStmt{Cond: test.x, Body: &ast.BlockStmt{List: body}}
 	return []ast.Stmt{at(l, stmt, n)}, value{x: ident(t.name), rep: t.rep}

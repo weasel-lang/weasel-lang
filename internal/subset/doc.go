@@ -18,6 +18,7 @@
 //	WSL2007  'as T' and '<T>x' type assertions, other than 'as const'
 //	WSL2008  non-null assertions x!
 //	WSL2009  '==' and '!=', except between operands of the same primitive type
+//	         and with the literal null (x == null tests for null and undefined)
 //
 // The deny rules are applied to a node before the allow-list, so that a
 // denied construct gets its specific diagnostic rather than "not supported
@@ -29,7 +30,9 @@
 // node kind): the language slice of WSL-I-0001, and the constructs that the
 // tasks of WSL-I-0004 have added (so far ?:, ??, ??=, do…while, labels and
 // the bitwise operators, WSL-T-0018; truthiness, and '&&' and '||' that
-// return an operand, WSL-T-0019; switch, WSL-T-0020). Adding an
+// return an operand, WSL-T-0019; switch, WSL-T-0020; null, the types
+// T | null and T | null | undefined, and printing arrays, WSL-T-0021).
+// Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
 // reported as not supported yet (WSL2002, or WSL2001 for a type written in an
@@ -49,9 +52,10 @@
 //   - truthiness (WSL-T-0019): conditions (of if, the loops and '?:'), the
 //     operand of '!' and the left operand of '&&' and '||' are tested with
 //     JavaScript's truthiness, which is supported for numbers, strings,
-//     booleans, their literal types, undefined, and these or an array or
-//     function that may be undefined. An array or function that cannot be
-//     undefined is always truthy, and testing it is rejected as a mistake.
+//     booleans, their literal types, null and undefined, and these or an
+//     array or function that may be null or undefined. An array or function
+//     that cannot be either is always truthy, and testing it is rejected as
+//     a mistake.
 //     A '&&' or '||' whose value is only tested (a condition, the operand of
 //     '!') may join any testable operands; one used as a value must have a
 //     type with a Go representation (n && s, of type 'string | 0', has
@@ -61,13 +65,18 @@
 //     than rely on the narrowing;
 //   - operand types: arithmetic, comparison and the bitwise and shift
 //     operators take numbers; '+' adds numbers or concatenates a string with
-//     a primitive; console.log prints primitives and undefined;
+//     a primitive; console.log prints primitives, null, undefined, and
+//     arrays of these (or of arrays); '===' and '!==' compare values whose
+//     types agree apart from null and undefined (tsc also allows a
+//     'number | null' with a 'string | null', equal only as null, which is
+//     rejected), and functions only with null or undefined;
 //   - the type of a conditional expression, and of '??', must have a Go
-//     representation (or be void, for a conditional statement);
-//   - the left operand of '??' must have a type that includes undefined (for
-//     '??=', the variable's declared type), else its right operand could
-//     never run: tsc reports that only for some operands, so weasel-ts checks
-//     it. '??=' assigns variables only;
+//     representation (or be void, for a conditional statement), unless the
+//     conditional's contextual type has one, in which it is lowered;
+//   - the left operand of '??' must have a type that includes null or
+//     undefined (for '??=', the variable's declared type), else its right
+//     operand could never run: tsc reports that only for some operands, so
+//     weasel-ts checks it. '??=' assigns variables only;
 //   - labels go on loops, blocks and switch statements (or on another
 //     label) only;
 //   - a switch's value must be a number, a string or a boolean (or a

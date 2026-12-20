@@ -31,7 +31,7 @@ const (
 
 	msgNonNull = "The non-null assertion '!' is not allowed: it is not checked at run time. Check the value explicitly instead, as in 'if (x !== undefined) { … }'."
 
-	msgLooseEquality = "'%s' is not allowed between operands of type '%s' and '%s': it converts its operands before comparing them. Use '%s' instead."
+	msgLooseEquality = "'%s' is not allowed between operands of type '%s' and '%s': it converts its operands before comparing them. Use '%s' instead, or compare with null ('x == null' is true for both null and undefined)."
 )
 
 // deny applies the deny rules to n. It reports and returns true if one
@@ -91,7 +91,7 @@ func (v *validator) deny(n *ast.Node) bool {
 			return false
 		}
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
-		if v.samePrimitive(lt, rt) {
+		if v.samePrimitive(lt, rt) || isNullLiteral(b.Left) || isNullLiteral(b.Right) {
 			return false
 		}
 		strict := "==="
@@ -125,6 +125,14 @@ func (v *validator) calledGlobal(callee *ast.Node) string {
 		}
 	}
 	return ""
+}
+
+// isNullLiteral reports whether e, in parentheses or not, is the literal
+// null. 'x == null' and 'x != null' are allowed whatever x's type: they test
+// for both null and undefined, the one use of loose equality that idiomatic
+// TypeScript keeps.
+func isNullLiteral(e *ast.Node) bool {
+	return ast.SkipParentheses(e).Kind == ast.KindNullKeyword
 }
 
 // samePrimitive reports whether two types are of the same primitive type

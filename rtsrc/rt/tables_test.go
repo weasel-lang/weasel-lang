@@ -51,6 +51,8 @@ type jsArg struct {
 	S         *string     `json:"s"`
 	B         *bool       `json:"b"`
 	Undefined bool        `json:"undefined"`
+	Null      bool        `json:"null"`
+	A         *[]jsArg    `json:"a"`
 }
 
 func (a jsArg) value(t *testing.T) any {
@@ -64,6 +66,14 @@ func (a jsArg) value(t *testing.T) any {
 		return *a.B
 	case a.Undefined:
 		return Undefined
+	case a.Null:
+		return Null
+	case a.A != nil:
+		elems := make([]any, len(*a.A))
+		for i, e := range *a.A {
+			elems[i] = e.value(t)
+		}
+		return NewArray(elems...)
 	}
 	t.Fatalf("bad argument %+v", a)
 	return nil
@@ -81,6 +91,14 @@ func describe(v any) string {
 		return strconv.Quote(v)
 	case UndefinedType:
 		return "Undefined"
+	case NullType:
+		return "Null"
+	case *Array[any]:
+		s := format([]any{"%j", v})
+		if len(s) > 60 {
+			s = s[:60] + "..."
+		}
+		return "array " + s
 	}
 	return strconv.Quote(toJSString(v))
 }

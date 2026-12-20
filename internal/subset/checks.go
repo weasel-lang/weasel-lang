@@ -249,29 +249,27 @@ func (v *validator) condition(e *ast.Node) {
 	case v.isFunction(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
 	default:
-		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array or a function that may be undefined.", v.str(t))
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array or a function that may be null or undefined.", v.str(t))
 	}
 }
 
 // testable reports whether weasel-ts supports JavaScript's truthiness test
 // of a value of type t: a number (falsy if 0, -0 or NaN), a string (falsy if
 // empty), a boolean, a literal type or union of literals of one of these,
-// undefined (always falsy), any of these that may be undefined (an rt.Opt),
-// and an array or function that may be undefined, which is truthy if it is
-// present.
+// undefined and null (always falsy), any of these that may be null or
+// undefined (an rt.Opt or rt.Nullish), and an array or function that may be
+// null or undefined, which is truthy if it is present.
 func (v *validator) testable(t tsc.Type) bool {
-	if t.Kind() == tsc.KindUndefined {
-		return true
-	}
 	r, err := v.m.ValueOf(t)
 	if err != nil {
 		return false
 	}
 	switch r.Kind() {
-	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt:
+	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
+		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
 	case typemap.KindArray, typemap.KindFunc:
-		return hasUndefined(t)
+		return hasNullish(t)
 	}
 	return false
 }
@@ -383,7 +381,7 @@ func (v *validator) logical(n *ast.Node) bool {
 // represented by its declared type.
 func (v *validator) leftFits(left *ast.Node, t tsc.Type, or bool) bool {
 	lt := v.typeOf(left)
-	if id := ast.SkipParentheses(left); lt.Kind() == tsc.KindUndefined && ast.IsIdentifier(id) {
+	if id := ast.SkipParentheses(left); absentOnly(lt) && ast.IsIdentifier(id) {
 		if s := v.c.SymbolAtLocation(id); !s.IsZero() && !isLibrary(s) {
 			lt = v.c.TypeOfSymbol(s)
 		}
@@ -394,18 +392,26 @@ func (v *validator) leftFits(left *ast.Node, t tsc.Type, or bool) bool {
 		return false
 	}
 	switch {
-	case from.Kind() == typemap.KindUndefined:
-		// The literal undefined, which never decides '||'.
-		return or
-	case or && from.Kind() == typemap.KindOpt:
-		// The value held, or the rt.Opt as it is.
+	case from.Kind() == typemap.KindUndefined || from.Kind() == typemap.KindNull:
+		// The literal undefined or null, which never decides '||'.
+		if or {
+			return true
+		}
+	case or && (from.Kind() == typemap.KindOpt || from.Kind() == typemap.KindNullish):
+		// The value held, or the rt.Opt or rt.Nullish as it is.
 		if _, ok := typemap.Convert(from.Elem(), to); ok {
 			return true
 		}
 	case !or && from.IsReference():
-		// A falsy array or function is undefined.
-		_, ok := typemap.Convert(typemap.Undefined, to)
+		// A falsy array or function is its absent value.
+		_, ok := typemap.Convert(from.Absent(), to)
 		return ok
+	case !or && from.Kind() == typemap.KindNullish && from.Elem().IsReference():
+		// A falsy array or function that may be null or undefined is
+		// either.
+		_, ok1 := typemap.Convert(typemap.Null, to)
+		_, ok2 := typemap.Convert(typemap.Undefined, to)
+		return ok1 && ok2
 	}
 	_, ok := typemap.Convert(from, to)
 	return ok
@@ -520,24 +526,40 @@ func (v *validator) jump(*ast.Node) bool { return false }
 // conditional checks c ? a : b: a testable condition, and a type of the whole
 // expression (which the checker computes from both branches) that has a Go
 // representation, or void, where the conditional is a statement or the body
-// of an arrow function without a result. The type is not reported again if
+// of an arrow function without a result, unless its contextual type has one
+// (see fitsContext). The type is not reported again if
 // a branch was reported.
 func (v *validator) conditional(n *ast.Node) bool {
 	m := v.mark()
 	v.walkChildren(n)
 	branchFailed := v.since(m)
 	v.condition(n.AsConditionalExpression().Condition)
-	if t := v.typeOf(n); !branchFailed && !v.anyIn(t) {
+	if t := v.typeOf(n); !branchFailed && !v.anyIn(t) && !v.fitsContext(n) {
 		v.checkType(n, nil, "the conditional expression", t, false, true)
 	}
 	return false
 }
 
+// fitsContext reports whether the conditional n has a contextual type (the
+// type of the variable it initializes, the conditional it is a branch of, …)
+// with a Go representation. The lowering delivers each branch in that
+// representation, so the conditional's own type need not have one: in
+// 'const c: string | null | undefined = a ? "s" : b ? null : undefined', the
+// inner conditional has the type null | undefined.
+func (v *validator) fitsContext(n *ast.Node) bool {
+	ctx := v.c.ContextualType(n)
+	if ctx.IsZero() {
+		return false
+	}
+	_, err := v.m.Result(ctx)
+	return err == nil
+}
+
 // nullish checks a ?? b and x ??= y. The left operand must be a value that
-// may be undefined: its type (for ??=, the variable's declared type) is a
-// union with undefined. On any other type the right operand would never be
-// evaluated; tsc reports that only for some operands, such as literals, so
-// weasel-ts checks it itself. ??= must assign a variable. The type of the
+// may be null or undefined: its type (for ??=, the variable's declared type)
+// is null, undefined or a union with one of them. On any other type the
+// right operand would never be evaluated; tsc reports that only for some
+// operands, such as literals, so weasel-ts checks it itself. ??= must assign a variable. The type of the
 // whole expression must have a Go representation.
 func (v *validator) nullish(n *ast.Node) bool {
 	b := n.AsBinaryExpression()
@@ -559,25 +581,41 @@ func (v *validator) nullish(n *ast.Node) bool {
 	if v.anyIn(lt) {
 		return false
 	}
-	if !hasUndefined(lt) {
-		v.report(diag.UnsupportedSyntax, b.Left, "'%s' on an operand of type '%s' is not supported: the operand cannot be undefined here, so the right operand would never be evaluated. Use the operand on its own instead.", text, v.str(lt))
+	if !hasNullish(lt) {
+		v.report(diag.UnsupportedSyntax, b.Left, "'%s' on an operand of type '%s' is not supported: the operand cannot be null or undefined here, so the right operand would never be evaluated. Use the operand on its own instead.", text, v.str(lt))
 		return false
 	}
 	v.checkType(n, nil, "the '"+text+"' expression", v.typeOf(n), false, false)
 	return false
 }
 
-// hasUndefined reports whether t is undefined or a union with undefined.
-func hasUndefined(t tsc.Type) bool {
-	if t.Kind() == tsc.KindUndefined {
+// hasNullish reports whether t is null or undefined or a union with one of
+// them.
+func hasNullish(t tsc.Type) bool {
+	if k := t.Kind(); k == tsc.KindUndefined || k == tsc.KindNull {
 		return true
 	}
 	for _, m := range t.UnionMembers() {
-		if m.Kind() == tsc.KindUndefined {
+		if k := m.Kind(); k == tsc.KindUndefined || k == tsc.KindNull {
 			return true
 		}
 	}
 	return false
+}
+
+// absentOnly reports whether t is null, undefined or null | undefined: the
+// type of the literals, and of a variable narrowed to its absent values.
+func absentOnly(t tsc.Type) bool {
+	if k := t.Kind(); k == tsc.KindUndefined || k == tsc.KindNull {
+		return true
+	}
+	members := t.UnionMembers()
+	for _, m := range members {
+		if k := m.Kind(); k != tsc.KindUndefined && k != tsc.KindNull {
+			return false
+		}
+	}
+	return len(members) > 0
 }
 
 // asConst allows 'x as const'; other type assertions are denied (see deny).
@@ -669,16 +707,40 @@ func (v *validator) binary(n *ast.Node) bool {
 		if (!v.isNumber(lt) || !v.isNumber(rt)) && !v.anyIn(lt, rt) {
 			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it takes numbers only.", text, v.str(lt), v.str(rt))
 		}
-	case ast.KindEqualsEqualsEqualsToken, ast.KindExclamationEqualsEqualsToken:
+	case ast.KindEqualsEqualsEqualsToken, ast.KindExclamationEqualsEqualsToken, ast.KindEqualsEqualsToken, ast.KindExclamationEqualsToken:
 		// WSL-A-0003 rejects function equality. Comparing a function value
-		// with undefined tests whether there is one (f !== undefined, with f
-		// of type F | undefined, narrowed or not), which is supported.
+		// with undefined or null tests whether there is one (f !== undefined,
+		// with f of type F | undefined, narrowed or not), which is supported.
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
-		if lt.Kind() != tsc.KindUndefined && rt.Kind() != tsc.KindUndefined && (v.isFunction(lt) || v.isFunction(rt)) {
+		switch {
+		case absentOnly(lt) || absentOnly(rt) || v.anyIn(lt, rt):
+		case v.isFunction(lt) || v.isFunction(rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
+		case !v.samePresent(lt, rt):
+			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
 		}
 	}
 	return true
+}
+
+// samePresent reports whether values of types a and b, compared with '===',
+// have the same representation where they are present, that is, apart from
+// null and undefined. tsc allows comparing a 'number | null' with a
+// 'string | null', which can be equal only as null; weasel-ts does not lower
+// that. A type without a representation is reported elsewhere.
+func (v *validator) samePresent(a, b tsc.Type) bool {
+	ra, err1 := v.m.ValueOf(a)
+	rb, err2 := v.m.ValueOf(b)
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	present := func(r typemap.Rep) typemap.Rep {
+		if r.Kind() == typemap.KindOpt || r.Kind() == typemap.KindNullish {
+			return r.Elem()
+		}
+		return r
+	}
+	return present(ra).Equal(present(rb))
 }
 
 func (v *validator) prefixUnary(n *ast.Node) bool {
@@ -737,7 +799,7 @@ func (v *validator) call(n *ast.Node) bool {
 			continue
 		}
 		if t := v.typeOf(a); !v.isPrintable(t) && !v.anyIn(t) {
-			v.report(diag.UnsupportedLibrary, a, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans and undefined only.", v.str(t))
+			v.report(diag.UnsupportedLibrary, a, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays of these.", v.str(t))
 		}
 	}
 	return false
@@ -897,12 +959,14 @@ func (v *validator) typeOperator(n *ast.Node) bool {
 }
 
 // literalType allows number, string and boolean literal types, -1
-// included, but not null.
+// included, and the type null.
 func (v *validator) literalType(n *ast.Node) bool {
 	lit := n.AsLiteralTypeNode().Literal
 	switch lit.Kind {
 	case ast.KindNumericLiteral, ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral, ast.KindTrueKeyword, ast.KindFalseKeyword:
 		return true
+	case ast.KindNullKeyword:
+		return false
 	case ast.KindPrefixUnaryExpression:
 		if u := lit.AsPrefixUnaryExpression(); u.Operator == ast.KindMinusToken && u.Operand.Kind == ast.KindNumericLiteral {
 			return false

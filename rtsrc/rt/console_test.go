@@ -48,6 +48,39 @@ func TestConsoleTable(t *testing.T) {
 	}
 }
 
+// TestConsoleInspect checks console.log and console.error against the
+// reference table of null and arrays (see gen.mjs).
+func TestConsoleInspect(t *testing.T) {
+	type consoleCase struct {
+		Args []jsArg
+		Out  string
+	}
+	cases := readTable[consoleCase](t, "inspect.json")
+	stdout, stderr := captureOutput(t)
+	for _, c := range cases {
+		args := make([]any, len(c.Args))
+		descs := make([]string, len(c.Args))
+		for i, a := range c.Args {
+			args[i] = a.value(t)
+			descs[i] = describe(args[i])
+		}
+		ConsoleLog(args...)
+		ConsoleError(args...)
+		stdio.flush()
+		if got := stdout.String(); got != c.Out {
+			t.Errorf("ConsoleLog(%s)\n got %q\nwant %q", strings.Join(descs, ", "), got, c.Out)
+		}
+		if got := stderr.String(); got != c.Out {
+			t.Errorf("ConsoleError(%s)\n got %q\nwant %q", strings.Join(descs, ", "), got, c.Out)
+		}
+		stdout.Reset()
+		stderr.Reset()
+	}
+	if len(cases) < 300 {
+		t.Errorf("inspect.json has %d cases, want at least 300", len(cases))
+	}
+}
+
 func TestConsoleBasics(t *testing.T) {
 	negZero := 0.0
 	negZero = -negZero
@@ -157,7 +190,7 @@ func TestInspectStringCut(t *testing.T) {
 		{x + "日本" + grin, quoted[:len(quoted)-1] + "日本'... 2 more characters"},
 		{x + "a\xffb", quoted[:len(quoted)-1] + "a\uFFFD'... 1 more character"},
 	} {
-		if got := inspectString(c.s); got != c.want {
+		if got := inspectString(c.s, 0); got != c.want {
 			t.Errorf("inspectString(%s)\n got ...%q\nwant ...%q", describe(c.s), tail(got), tail(c.want))
 		}
 	}
