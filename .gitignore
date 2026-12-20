@@ -1,0 +1,8 @@
+# Generated Go modules and build artefacts written by weasel (default .weasel/gen)
+.weasel/
+
+# Build outputs
+/bin/
+/weasel
+*.test
+*.out
