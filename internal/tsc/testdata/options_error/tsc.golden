@@ -1,0 +1,2 @@
+tsconfig.json(5,9): error TS5023: Unknown compiler option 'notAnOption'.
+tsconfig.json(6,9): error TS5052: Option 'exactOptionalPropertyTypes' cannot be specified without specifying option 'strictNullChecks'.

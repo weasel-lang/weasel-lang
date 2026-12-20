@@ -1,14 +1,22 @@
 // Package tsc is weasel-ts's adapter to the TypeScript 7.1 compiler
 // (module github.com/microsoft/TypeScript/tsc), which it calls in-process.
 //
-// It loads a program from a tsconfig.json with the bundled lib files, checks
-// the compiler options the subset requires, reports tsc's own syntactic,
-// semantic and global diagnostics, and answers checker queries (types,
-// symbols and signatures at a node).
+// Load reads a tsconfig.json, builds the program with the bundled lib files,
+// and reports tsc's own config, syntactic, options, global and semantic
+// diagnostics exactly as stock tsc prints them (see the golden tests). It also
+// enforces the subset's project rules: strict and noUncheckedIndexedAccess must
+// be true (WSL1001), and the program must have a single source file (WSL1002).
+//
+// Program.Checker answers checker queries: the type, symbol and signature at
+// a node, return types, contextual types, arrays and their element types, type
+// arguments, union members, a TypeKind classification and type-to-string.
+// Types, symbols and signatures are the wrapper types Type, Symbol and
+// Signature, so no other package depends on tsc's checker.
 //
 // Dependency boundary: this is the only package that may import tsc's
 // checker, compiler, options, filesystem and lib packages. Packages subset
 // and lower may also import tsc/internal/ast (and scanner, for positions)
-// because they walk the syntax tree. Types, symbols and signatures reach
-// every other package only as wrapper types defined here.
+// because they walk the syntax tree; Program.UserFiles therefore returns
+// *ast.SourceFile and the queries take *ast.Node. TestDependencyBoundary
+// enforces this with go list.
 package tsc

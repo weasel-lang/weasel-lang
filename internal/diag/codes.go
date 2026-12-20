@@ -1,0 +1,91 @@
+package diag
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Code is a registered weasel-ts diagnostic code.
+type Code struct {
+	// ID is the code as printed, such as "WSL1001".
+	ID string
+	// Description says what the code means, for documentation and for the
+	// rejection tests. It is not the message of a particular diagnostic,
+	// which usually names the construct or option involved.
+	Description string
+}
+
+// The registered codes. See the package documentation for the numbering
+// scheme. Add new codes here, in numeric order.
+var (
+	// RequiredOption: a compiler option the subset depends on is not
+	// enabled. The message names the option.
+	RequiredOption = register("WSL1001", "A compiler option that weasel-ts requires is not enabled.")
+
+	// MultipleSourceFiles: the program has more than one user source file.
+	// Multi-module programs are not supported yet.
+	MultipleSourceFiles = register("WSL1002", "The program has more than one source file; only single-file programs are supported.")
+
+	// InvalidProjectPath: the path given for the tsconfig.json cannot be
+	// resolved to a file path.
+	InvalidProjectPath = register("WSL1003", "The project path cannot be resolved.")
+
+	// Internal: a bug in weasel-ts or an unexpected failure inside the
+	// TypeScript compiler.
+	Internal = register("WSL9001", "Internal compiler error.")
+)
+
+var (
+	registry = map[string]Code{}
+	codeID   = regexp.MustCompile(`^WSL[1-9][0-9]{3}$`)
+)
+
+// register adds a code to the registry. It panics on a malformed or
+// duplicate ID, so a mistake fails every test at package initialization.
+func register(id, description string) Code {
+	if !codeID.MatchString(id) {
+		panic(fmt.Sprintf("diag: malformed code %q", id))
+	}
+	if _, dup := registry[id]; dup {
+		panic(fmt.Sprintf("diag: code %s registered twice", id))
+	}
+	c := Code{ID: id, Description: description}
+	registry[id] = c
+	return c
+}
+
+// Lookup returns the registered code with the given ID.
+func Lookup(id string) (Code, bool) {
+	c, ok := registry[id]
+	return c, ok
+}
+
+// Codes returns every registered code, ordered by ID.
+func Codes() []Code {
+	cs := make([]Code, 0, len(registry))
+	for _, c := range registry {
+		cs = append(cs, c)
+	}
+	slices.SortFunc(cs, func(a, b Code) int { return strings.Compare(a.ID, b.ID) })
+	return cs
+}
+
+// At returns an error diagnostic with this code at a 1-based line and UTF-16
+// column of file.
+func (c Code) At(file string, line, col int, format string, args ...any) Diagnostic {
+	return Diagnostic{
+		File:     file,
+		Line:     line,
+		Col:      col,
+		Code:     c.ID,
+		Category: Error,
+		Message:  fmt.Sprintf(format, args...),
+	}
+}
+
+// Global returns an error diagnostic with this code and no location.
+func (c Code) Global(format string, args ...any) Diagnostic {
+	return Diagnostic{Code: c.ID, Category: Error, Message: fmt.Sprintf(format, args...)}
+}
