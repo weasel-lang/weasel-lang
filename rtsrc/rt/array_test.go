@@ -171,3 +171,32 @@ func TestArrayValuesLive(t *testing.T) {
 		t.Errorf("visited %v before break, want %v", visited, want)
 	}
 }
+
+func TestSpread(t *testing.T) {
+	a := NewArray(1.0, 2, 3)
+	s := a.Spread()
+	a.Set(0, 9)
+	a.Push(4)
+	if !slices.Equal(s, []float64{1, 2, 3}) {
+		t.Errorf("Spread must copy the elements: got %v", s)
+	}
+	if got := SpreadMap(a, func(v float64) Opt[float64] { return Some(v) }); len(got) != 4 || got[0].Value() != 9 || got[3].Value() != 4 {
+		t.Errorf("SpreadMap = %v", got)
+	}
+	if got := SpreadAny(NewArray("x", "y")); !slices.Equal(got, []any{"x", "y"}) {
+		t.Errorf("SpreadAny = %v", got)
+	}
+	if got := NewArray[float64]().Spread(); len(got) != 0 {
+		t.Errorf("Spread of an empty array = %v", got)
+	}
+	one := []float64{1}
+	if got := Concat(one); &got[0] != &one[0] {
+		t.Error("Concat of one part must return it")
+	}
+	if got := Concat([]float64{1}, nil, []float64{2, 3}, []float64{}); !slices.Equal(got, []float64{1, 2, 3}) {
+		t.Errorf("Concat = %v", got)
+	}
+	if got := Concat[string](); len(got) != 0 {
+		t.Errorf("Concat() = %v", got)
+	}
+}

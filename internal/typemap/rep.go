@@ -31,6 +31,8 @@ const (
 	// an empty Opt stands for.
 	KindOpt
 	// KindFunc is func(Params...) Result, for function types. A reference.
+	// If HasRest, the last parameter is a rest parameter: an *rt.Array that
+	// the caller builds from the remaining arguments.
 	KindFunc
 	// KindVoid is the absence of a result: a function returning void. It
 	// has no Go type and appears only as a Func's result (see
@@ -84,6 +86,8 @@ type Rep struct {
 	elem   *Rep  // KindArray, KindOpt, KindNullish
 	params []Rep // KindFunc
 	result *Rep  // KindFunc; KindVoid for no result
+	// rest says the last parameter of a Func is a rest parameter.
+	rest bool
 	// absent is the absent value that an empty Opt or a nil reference
 	// stands for: KindUndefined or KindNull, or for a reference that cannot
 	// be absent KindInvalid. It is not part of the Go type.
@@ -150,6 +154,38 @@ func FuncOf(params []Rep, result Rep) Rep {
 	return Rep{kind: KindFunc, params: append([]Rep(nil), params...), result: &result}
 }
 
+// RestFuncOf returns func(params...) result whose last parameter, an Array,
+// is a rest parameter (...xs: T[]): callers pass the arguments from that
+// position on in a new *rt.Array[T].
+func RestFuncOf(params []Rep, result Rep) Rep {
+	r := FuncOf(params, result)
+	r.rest = true
+	return r
+}
+
+// HasRest reports whether r is a Func whose last parameter is a rest
+// parameter.
+func (r Rep) HasRest() bool { return r.rest }
+
+// WithUndefined returns the representation of r | undefined: an Opt for a
+// plain value, an rt.Nullish for an Opt for null, a reference that may be
+// undefined for a reference that cannot be absent, an rt.Nullish for one
+// that may be null, and r itself if it can be undefined already. It is the
+// representation of an optional parameter as a caller sees it.
+func (r Rep) WithUndefined() Rep {
+	switch {
+	case r.kind == KindFloat64 || r.kind == KindBool || r.kind == KindString:
+		return OptOf(r)
+	case r.kind == KindOpt && r.absent == KindNull:
+		return NullishOf(r.Elem())
+	case r.IsReference() && r.absent == KindInvalid:
+		return r.OrAbsent(Undefined)
+	case r.IsReference() && r.absent == KindNull:
+		return NullishOf(r)
+	}
+	return r
+}
+
 // Kind returns r's kind.
 func (r Rep) Kind() Kind { return r.kind }
 
@@ -197,7 +233,9 @@ func (r Rep) IsValue() bool {
 func (r Rep) HasGoType() bool { return r.IsValue() || r.IsReference() }
 
 // Equal reports whether r and o are the same representation: the same Go
-// type, and for an Opt the same absent value. The absent value of a
+// type, for an Opt the same absent value, and for a Func the same rest
+// parameter (func(*rt.Array[float64]) is (xs: number[]) => … or
+// (...xs: number[]) => …, which are called differently). The absent value of a
 // reference is not compared: number[] and number[] | null are the same Go
 // value, and assignable to each other's slots in both directions as far as
 // Go is concerned.
@@ -211,7 +249,7 @@ func (r Rep) Equal(o Rep) bool {
 	case KindArray, KindNullish:
 		return r.elem.Equal(*o.elem)
 	case KindFunc:
-		if len(r.params) != len(o.params) || !r.result.Equal(*o.result) {
+		if len(r.params) != len(o.params) || r.rest != o.rest || !r.result.Equal(*o.result) {
 			return false
 		}
 		for i := range r.params {
@@ -303,8 +341,10 @@ func (r Rep) write(b *strings.Builder) {
 
 // Describe returns r as String does, followed by the absent value of each
 // Opt and absent-able reference in it in parentheses, such as
-// "rt.Opt[float64](null)" or "*rt.Array[rt.Opt[string](undefined)](null)":
-// for tests and internal error messages.
+// "rt.Opt[float64](null)" or "*rt.Array[rt.Opt[string](undefined)](null)",
+// and with "..." before a rest parameter, as in
+// "func(float64, ...*rt.Array[float64])": for tests and internal error
+// messages.
 func (r Rep) Describe() string {
 	var b strings.Builder
 	r.describe(&b)
@@ -330,6 +370,9 @@ func (r Rep) describe(b *strings.Builder) {
 		for i, p := range r.params {
 			if i > 0 {
 				b.WriteString(", ")
+			}
+			if r.rest && i == len(r.params)-1 {
+				b.WriteString("...")
 			}
 			p.describe(b)
 		}

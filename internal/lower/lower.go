@@ -23,9 +23,10 @@ import (
 // Lowering does not check the program again: a construct it does not expect
 // is a bug in weasel-ts, reported as an internal error (WSL9001) at the
 // TypeScript position, never compiled by guesswork. The one exception is a
-// function value that would need an adapter to fit the function type it is
-// assigned to (such as a function returning a number passed where a void
-// callback is expected); that is reported as not supported yet (WSL2002).
+// function value that would need an adapter that lowering cannot build to
+// fit the function type it is assigned to (such as a function taking a
+// (number | undefined)[] where one taking a number[] is expected); that is
+// reported as not supported yet (WSL2002). See adapt.
 func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
 	files := p.UserFiles()
 	if len(files) != 1 {
@@ -314,29 +315,12 @@ func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *as
 	defer func() { l.fn = outerFn }()
 	defer l.enter()()
 
-	params := n.Parameters()
-	if len(params) > len(sig.Params()) {
+	if params := n.Parameters(); len(params) > len(sig.Params()) {
 		l.internal(n, "the signature has %d parameters, the declaration %d", len(sig.Params()), len(params))
 		return &ast.FuncType{Params: &ast.FieldList{}}, &ast.BlockStmt{}
 	}
-	typ := &ast.FuncType{Params: &ast.FieldList{}}
-	var prev typemap.Rep
-	for i, rep := range sig.Params() {
-		goName := "_" // a parameter the function does not declare
-		at := n
-		if i < len(params) {
-			goName = l.declare(params[i], false)
-			at = params[i]
-		}
-		// Consecutive parameters of one type share it: func(a, b float64).
-		if i > 0 && rep.Equal(prev) {
-			f := typ.Params.List[len(typ.Params.List)-1]
-			f.Names = append(f.Names, ident(goName))
-			continue
-		}
-		typ.Params.List = append(typ.Params.List, &ast.Field{Names: []*ast.Ident{ident(goName)}, Type: l.goType(rep, at)})
-		prev = rep
-	}
+	fields, prologue := l.parameters(n, sig)
+	typ := &ast.FuncType{Params: fields}
 	if r := sig.Result(); r.HasGoType() {
 		typ.Results = &ast.FieldList{List: []*ast.Field{{Type: l.goType(r, n)}}}
 	}
@@ -353,7 +337,7 @@ func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *as
 			list = l.deliver(body, sink{kind: sinkReturn, rep: sig.Result()})
 		}
 	}
-	list = l.implicitReturn(list, n)
+	list = l.implicitReturn(append(prologue, list...), n)
 	return typ, &ast.BlockStmt{List: list}
 }
 

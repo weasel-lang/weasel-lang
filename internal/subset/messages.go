@@ -58,7 +58,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindVoidExpression:              "'void' expressions are",
 	ast.KindAwaitExpression:             "'await' expressions are",
 	ast.KindYieldExpression:             "'yield' expressions are",
-	ast.KindSpreadElement:               "Spread elements ('...') are",
 	ast.KindOmittedExpression:           "Holes in array literals (sparse arrays) are",
 	ast.KindRegularExpressionLiteral:    "Regular expressions are",
 	ast.KindBigIntLiteral:               "BigInt literals are",

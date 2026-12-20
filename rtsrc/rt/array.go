@@ -3,6 +3,7 @@ package rt
 import (
 	"iter"
 	"math"
+	"slices"
 )
 
 // Array is a JavaScript array with elements of type T: the representation of
@@ -65,6 +66,47 @@ func (a *Array[T]) Set(i float64, v T) {
 func (a *Array[T]) Push(vs ...T) float64 {
 	a.elems = append(a.elems, vs...)
 	return float64(len(a.elems))
+}
+
+// Spread returns a copy of the elements, for the spread element ...a in an
+// array literal or a call: the elements as they are when the spread is
+// evaluated, which later changes to a do not affect.
+func (a *Array[T]) Spread() []T { return slices.Clone(a.elems) }
+
+// SpreadMap returns the elements of a converted by f, in order, for a spread
+// whose elements are converted to the representation of the place they go
+// to (number elements spread into an array of number | undefined).
+func SpreadMap[T, U any](a *Array[T], f func(T) U) []U {
+	out := make([]U, len(a.elems))
+	for i, v := range a.elems {
+		out[i] = f(v)
+	}
+	return out
+}
+
+// SpreadAny returns the elements of a as values of type any, for a spread
+// into the arguments of console.log or console.error.
+func SpreadAny[T any](a *Array[T]) []any {
+	return SpreadMap(a, func(v T) any { return v })
+}
+
+// Concat returns the concatenation of parts, the elements of an array
+// literal or of the arguments for a rest parameter that hold a spread
+// element: each part is a spread (see Spread) or a run of other elements.
+// It takes ownership of the parts: a single part is returned as it is.
+func Concat[T any](parts ...[]T) []T {
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	n := 0
+	for _, p := range parts {
+		n += len(p)
+	}
+	out := make([]T, 0, n)
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
 }
 
 // Values returns an iterator over the elements, the lowering of for…of.

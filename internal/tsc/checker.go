@@ -214,6 +214,19 @@ func (sig Signature) Parameters() []Symbol {
 	return out
 }
 
+// TypeOfParameter returns the type of the i-th parameter of sig as a caller
+// sees it: for an optional parameter or one with a default value, the
+// parameter's type with undefined added (b in (a: number, b = 2) => … has the
+// type number | undefined here, but number inside the function). For a rest
+// parameter it returns the type of one element, not the array type; use
+// TypeOfSymbol of the parameter for that.
+func (c *Checker) TypeOfParameter(sig Signature, i int) Type {
+	if sig.IsZero() {
+		return Type{}
+	}
+	return Type{c.c.GetTypeAtPosition(sig.s, i)}
+}
+
 // HasRestParameter reports whether the last parameter is a rest parameter.
 func (sig Signature) HasRestParameter() bool {
 	return !sig.IsZero() && sig.s.HasRestParameter()

@@ -31,7 +31,8 @@
 // tasks of WSL-I-0004 have added (so far ?:, ??, ??=, do…while, labels and
 // the bitwise operators, WSL-T-0018; truthiness, and '&&' and '||' that
 // return an operand, WSL-T-0019; switch, WSL-T-0020; null, the types
-// T | null and T | null | undefined, and printing arrays, WSL-T-0021).
+// T | null and T | null | undefined, and printing arrays, WSL-T-0021;
+// optional, default and rest parameters and spread, WSL-T-0022).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -79,6 +80,16 @@
 //     weasel-ts checks it. '??=' assigns variables only;
 //   - labels go on loops, blocks and switch statements (or on another
 //     label) only;
+//   - parameters have plain names; they may be optional (x?: T), have a
+//     default value (an expression, validated as any other) or be a rest
+//     parameter (...xs: T[]);
+//   - a spread element ...xs spreads an array (not a string or another
+//     iterable), in an array literal, in the arguments of console.log and
+//     console.error, or in arguments that the checker matches to a rest
+//     parameter: tsc accepts f(...xs) where f's parameters are all
+//     optional, which weasel-ts rejects (WSL2002). An array literal spread
+//     into a call (f(...[1, 2])) has a tuple type, which is not supported
+//     yet (WSL2001);
 //   - a switch's value must be a number, a string or a boolean (or a
 //     literal type or union of literals of one), and each case must have
 //     the same representation, so that Go's == is JavaScript's ===: tsc
@@ -95,8 +106,8 @@
 // affects:
 //
 //   - A node rejected as a whole (an unsupported kind, or a check that rejects
-//     the construct, such as a 'var' declaration, an optional parameter or
-//     Math.floor) is reported once, and its subtree is skipped: a class is one
+//     the construct, such as a 'var' declaration, a destructuring parameter
+//     or Math.floor) is reported once, and its subtree is skipped: a class is one
 //     diagnostic, whatever its body holds. Fix it and validate again.
 //   - A denied node is reported, and the operands it wraps (the x of x!, the
 //     arguments of eval) are still validated, since they can hold violations

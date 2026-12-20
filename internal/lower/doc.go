@@ -130,6 +130,22 @@
 // immediately invoked function literal that assigns and returns the value
 // (see assign.go).
 //
+// # Parameters and spread
+//
+// An optional parameter, or one with a default value, is an rt.Opt[T] (or a
+// reference that may be nil) in the Go signature; a call that leaves the
+// argument out passes undefined (rt.None[T](), nil). A default is applied at
+// the top of the callee, in parameter order, only where the argument is
+// undefined (b := b_.ValueOr(2), or b, ok := b_.Get(); if !ok { b = … }),
+// so the parameter has the checker's type T inside. A rest parameter is a
+// trailing *rt.Array[T] that the caller builds from the remaining
+// arguments. A spread element copies its array's elements when it is
+// evaluated (xs.Spread()), and rt.Concat joins the parts of an array literal
+// or argument list in order. A function value whose Go type differs from the
+// function type it flows into (fewer or optional parameters, a result where
+// none is expected, a rest parameter) is wrapped in an adapter, a function
+// literal of the expected type (see params.go).
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

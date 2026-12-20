@@ -16,6 +16,11 @@
 // two absent values apart. The values undefined and null passed on their own
 // are Undefined and Null.
 //
+// A spread element ...xs copies the elements when it is evaluated (Spread,
+// SpreadMap, SpreadAny), and Concat joins the copies with the other elements
+// into the new array of an array literal or a rest parameter, or into the
+// arguments of console.log.
+//
 // # Console output
 //
 // ConsoleLog and ConsoleError format their arguments as Node.js's

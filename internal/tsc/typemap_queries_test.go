@@ -96,6 +96,12 @@ func TestSignatureQueries(t *testing.T) {
 			if got := c.SignatureToString(sig); got != tt.str {
 				t.Errorf("SignatureToString: got %q, want %q", got, tt.str)
 			}
+			if tt.params > 0 {
+				want := map[string]string{"plain": "number", "optional": "number | undefined", "rest": "number", "generic": "T", "overloaded": "number"}[tt.name]
+				if got := c.TypeToString(c.TypeOfParameter(sig, 0)); got != want {
+					t.Errorf("TypeOfParameter(0): got %q, want %q", got, want)
+				}
+			}
 		})
 	}
 
@@ -104,7 +110,7 @@ func TestSignatureQueries(t *testing.T) {
 		t.Error("queries on the zero Type must be empty")
 	}
 	var zs tsc.Signature
-	if zs.HasTypeParameters() || zs.HasThisParameter() || zs.MinArgumentCount() != 0 || c.SignatureToString(zs) != "<no signature>" {
+	if zs.HasTypeParameters() || zs.HasThisParameter() || zs.MinArgumentCount() != 0 || c.SignatureToString(zs) != "<no signature>" || !c.TypeOfParameter(zs, 0).IsZero() {
 		t.Error("queries on the zero Signature must be empty")
 	}
 }

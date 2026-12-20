@@ -72,7 +72,6 @@ const prelude = `enum Color { Red, Green }
 type Rec = Rec[];
 type SelfFn = (f: SelfFn) => void;
 interface Point { x: number; y: number }
-function withDefault(x = 1): number { return x; }
 function generic<T>(value: T): T { return value; }
 `
 
@@ -171,9 +170,13 @@ var mapCases = []struct {
 	{ts: "Uppercase<string>", err: "Type 'Uppercase<string>' is not supported yet."},
 	{ts: "Rec", err: "Type 'Rec' is not supported yet: recursive types are not supported yet."},
 	{ts: "SelfFn", err: "Type 'SelfFn' is not supported yet: recursive types are not supported yet."},
-	{ts: "(x?: number) => void", err: "Type '(x?: number | undefined) => void' is not supported yet: optional and default parameters are not supported yet."},
-	{ts: "typeof withDefault", err: "Type '(x?: number) => number' is not supported yet: optional and default parameters are not supported yet."},
-	{ts: "(...xs: number[]) => void", err: "Type '(...xs: number[]) => void' is not supported yet: rest parameters are not supported yet."},
+	{ts: "(x?: number) => void", want: "func(rt.Opt[float64])", desc: "func(rt.Opt[float64](undefined))"},
+	{ts: "(x?: number | null) => void", want: "func(rt.Nullish[float64])"},
+	{ts: "(f?: (x: number) => void) => void", want: "func(func(float64))", desc: "func(func(float64)(undefined))"},
+	{ts: "(a: number | undefined, b: number) => number", want: "func(rt.Opt[float64], float64) float64"},
+	{ts: "(...xs: number[]) => void", want: "func(*rt.Array[float64])", desc: "func(...*rt.Array[float64])"},
+	{ts: "(a: string, ...xs: (number | undefined)[]) => void", want: "func(string, *rt.Array[rt.Opt[float64]])", desc: "func(string, ...*rt.Array[rt.Opt[float64](undefined)])"},
+	{ts: "(...xs: [number, string]) => void", err: "Type '(xs_0: number, xs_1: string) => void' is not supported yet because of '[number, string]'."},
 	{ts: "typeof generic", err: "Type '<T>(value: T) => T' is not supported yet: generic functions are not supported yet."},
 	{ts: "(this: string) => void", err: "Type '(this: string) => void' is not supported yet: 'this' parameters are not supported yet."},
 	{ts: "{ (x: number): void; (x: string): void }", err: "Type '{ (x: number): void; (x: string): void; }' is not supported yet: overloaded function types are not supported yet."},
@@ -362,17 +365,22 @@ function maybe(xs: number[]) { return xs.length > 0 ? xs : undefined; }
 function optional(x?: number) { return x; }
 function withDefault(x = 1) { return x; }
 function rest(...xs: number[]) { return xs; }
+function mixed(a: string, b?: number | null, c = [1], ...ds: boolean[]): void {}
+function middle(a = 1, b: number, c?: () => void): void {}
 function generic<T>(x: T) { return x; }
 function obj(p: { a: number }) { return p.a; }
 function makeAdder(n: number) { return (x: number) => x + n; }
 const add = (a: number, b: number) => a + b;
 const greet = function (name: string): void { console.log(name); };
+const optionalType: (a: number, b?: string) => void = (a, b) => {};
+const restType: (a: number, ...bs: string[][]) => number = (a, ...bs) => a;
 `)
 	c := p.Checker()
 	m := typemap.New(c)
 	tests := []struct {
 		name, want, err string
 		variable        bool
+		describe        string // Describe, if it differs from want
 	}{
 		{name: "log", want: "func(string)"},
 		{name: "pick", want: "func(bool, *rt.Array[string]) rt.Opt[string]"},
@@ -381,9 +389,15 @@ const greet = function (name: string): void { console.log(name); };
 		{name: "makeAdder", want: "func(float64) func(float64) float64"},
 		{name: "add", want: "func(float64, float64) float64", variable: true},
 		{name: "greet", want: "func(string)", variable: true},
-		{name: "optional", err: "Function signature '(x?: number | undefined) => number | undefined' is not supported yet: optional and default parameters are not supported yet."},
-		{name: "withDefault", err: "Function signature '(x?: number) => number' is not supported yet: optional and default parameters are not supported yet."},
-		{name: "rest", err: "Function signature '(...xs: number[]) => number[]' is not supported yet: rest parameters are not supported yet."},
+		{name: "optional", want: "func(rt.Opt[float64]) rt.Opt[float64]", describe: "func(rt.Opt[float64](undefined)) rt.Opt[float64](undefined)"},
+		{name: "withDefault", want: "func(rt.Opt[float64]) float64", describe: "func(rt.Opt[float64](undefined)) float64"},
+		{name: "rest", want: "func(*rt.Array[float64]) *rt.Array[float64]", describe: "func(...*rt.Array[float64]) *rt.Array[float64]"},
+		{name: "mixed", want: "func(string, rt.Nullish[float64], *rt.Array[float64], *rt.Array[bool])", describe: "func(string, rt.Nullish[float64], *rt.Array[float64](undefined), ...*rt.Array[bool])"},
+		// A default parameter before a required one is not optional, but
+		// it may be passed undefined.
+		{name: "middle", want: "func(rt.Opt[float64], float64, func())", describe: "func(rt.Opt[float64](undefined), float64, func()(undefined))"},
+		{name: "optionalType", want: "func(float64, rt.Opt[string])", variable: true, describe: "func(float64, rt.Opt[string](undefined))"},
+		{name: "restType", want: "func(float64, *rt.Array[*rt.Array[string]]) float64", variable: true, describe: "func(float64, ...*rt.Array[*rt.Array[string]]) float64"},
 		{name: "generic", err: "Function signature '<T>(x: T) => T' is not supported yet: generic functions are not supported yet."},
 		{name: "obj", err: "Function signature '(p: { a: number; }) => number' is not supported yet because of '{ a: number; }'."},
 	}
@@ -408,6 +422,9 @@ const greet = function (name: string): void { console.log(name); };
 			}
 			if err != nil || rep.String() != tt.want || printed(t, rep.GoType()) != tt.want {
 				t.Errorf("got %s, %v; want %s", rep, err, tt.want)
+			}
+			if tt.describe != "" && rep.Describe() != tt.describe {
+				t.Errorf("Describe: got %s, want %s", rep.Describe(), tt.describe)
 			}
 		})
 	}
@@ -731,6 +748,25 @@ func TestRep(t *testing.T) {
 	}
 	if fn.Equal(typemap.FuncOf([]typemap.Rep{f, f}, f)) || fn.Equal(typemap.FuncOf([]typemap.Rep{typemap.Bool}, f)) || !fn.Equal(typemap.FuncOf([]typemap.Rep{f}, f)) {
 		t.Error("Func equality must compare parameters and result")
+	}
+	arr := typemap.ArrayOf(f)
+	rest := typemap.RestFuncOf([]typemap.Rep{arr}, typemap.Void)
+	if !rest.HasRest() || typemap.FuncOf([]typemap.Rep{arr}, typemap.Void).HasRest() || rest.Equal(typemap.FuncOf([]typemap.Rep{arr}, typemap.Void)) ||
+		!rest.Equal(typemap.RestFuncOf([]typemap.Rep{arr}, typemap.Void)) || rest.String() != "func(*rt.Array[float64])" {
+		t.Error("a rest parameter is part of a Func's equality, not of its Go type")
+	}
+	fnRef := typemap.FuncOf(nil, typemap.Void)
+	for _, tc := range []struct{ r, want typemap.Rep }{
+		{f, typemap.OptOf(f)},
+		{typemap.OptOf(f), typemap.OptOf(f)},
+		{typemap.NullOptOf(f), typemap.NullishOf(f)},
+		{typemap.NullishOf(f), typemap.NullishOf(f)},
+		{arr, arr.OrAbsent(typemap.Undefined)},
+		{fnRef.OrAbsent(typemap.Null), typemap.NullishOf(fnRef)},
+	} {
+		if got := tc.r.WithUndefined(); !got.Equal(tc.want) || got.Describe() != tc.want.Describe() {
+			t.Errorf("%s.WithUndefined() = %s, want %s", tc.r.Describe(), got.Describe(), tc.want.Describe())
+		}
 	}
 	if typemap.KindOpt.String() != "opt" || typemap.Kind(42).String() != "Kind(?)" {
 		t.Error("Kind.String")

@@ -2,6 +2,7 @@ package subset
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/scanner"
@@ -141,29 +142,34 @@ func (v *validator) function(n *ast.Node) bool {
 	return false
 }
 
-// parameter allows a plain, required parameter, and checks that its type
-// has a Go representation.
+// parameter allows a parameter with a plain name: required, optional
+// (x?: T), with a default value (x = e, an expression checked as any other),
+// or a rest parameter (...xs: T[]); tsc has checked their order. It checks
+// that the parameter's type (inside the function: T for x?: T is
+// T | undefined, for x = e it is T) has a Go representation.
 func (v *validator) parameter(n *ast.Node) bool {
 	p := n.AsParameterDeclaration()
 	name := n.Name()
 	switch {
-	case p.DotDotDotToken != nil:
-		return v.reject(n, "Rest parameters are not supported yet.")
 	case !ast.IsIdentifier(name):
 		return v.reject(n, "Destructuring parameters are not supported yet.")
 	case name.Text() == "this":
 		return v.reject(n, "'this' parameters are not supported yet.")
-	case p.QuestionToken != nil:
-		return v.reject(n, "Optional parameters are not supported yet: give the parameter a type such as 'number | undefined' and pass undefined explicitly.")
-	case p.Initializer != nil:
-		return v.reject(n, "Default parameter values are not supported yet.")
 	}
 	if mods := n.Modifiers(); mods != nil {
 		v.walkAll(mods.Nodes)
 	}
 	m := v.mark()
 	v.walk(p.Type)
-	if !v.since(m) {
+	typeFailed := v.since(m)
+	m, denials := v.mark(), v.denials
+	v.walk(p.Initializer)
+	if v.since(m) && (p.Type == nil || v.denials > denials) {
+		// The type is inferred from the rejected default value, or a deny
+		// rule names the cause (as for variables).
+		return false
+	}
+	if !typeFailed {
 		v.checkType(name, p.Type, describe("parameter", name), v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)), false, false)
 	}
 	return false
@@ -798,8 +804,14 @@ func (v *validator) call(n *ast.Node) bool {
 		if v.since(m) {
 			continue
 		}
-		if t := v.typeOf(a); !v.isPrintable(t) && !v.anyIn(t) {
-			v.report(diag.UnsupportedLibrary, a, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays of these.", v.str(t))
+		e := a
+		if a.Kind == ast.KindSpreadElement {
+			// Each element is an argument: an array of printable elements
+			// is as printable as they are.
+			e = a.Expression()
+		}
+		if t := v.typeOf(e); !v.isPrintable(t) && !v.anyIn(t) {
+			v.report(diag.UnsupportedLibrary, e, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays of these.", v.str(t))
 		}
 	}
 	return false
@@ -908,6 +920,39 @@ func (v *validator) elementAccess(n *ast.Node) bool {
 		return v.reject(e.ArgumentExpression, "An index of type '%s' is not supported yet: arrays are indexed by numbers.", v.str(it))
 	}
 	return true
+}
+
+// spread allows a spread element ...xs of an array: in an array literal, as
+// an argument of console.log or console.error, and as an argument that the
+// checker matches to a rest parameter (tsc rejects most other spread
+// arguments, but not all: f(...xs) for a function whose parameters are all
+// optional is accepted).
+func (v *validator) spread(n *ast.Node) bool {
+	e := n.Expression()
+	m := v.mark()
+	v.walk(e)
+	if v.since(m) {
+		return false
+	}
+	if t := v.typeOf(e); !v.isArray(t) && !v.anyIn(t) {
+		return v.reject(n, "Spreading a value of type '%s' is not supported yet: only arrays can be spread.", v.str(v.c.BaseTypeOfLiteralType(t)))
+	}
+	p, _ := parentSkippingParens(n)
+	switch {
+	case p == nil:
+	case p.Kind == ast.KindArrayLiteralExpression:
+		return false
+	case p.Kind == ast.KindCallExpression && v.isConsoleCall(p.Expression()):
+		return false
+	case p.Kind == ast.KindCallExpression:
+		sig := v.c.ResolvedSignature(p)
+		i := slices.Index(p.Arguments(), n)
+		if params := sig.Parameters(); sig.HasRestParameter() && i >= len(params)-1 {
+			return false
+		}
+		return v.reject(n, "A spread argument is supported only where it fills a rest parameter (...xs: T[]): weasel-ts passes each other parameter one value.")
+	}
+	return v.reject(n, "A spread element is supported only in an array literal or in the arguments of a call.")
 }
 
 // arrayLiteral checks that an array literal's type has a Go representation,

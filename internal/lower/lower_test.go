@@ -394,14 +394,43 @@ func TestTrapPosition(t *testing.T) {
 	}
 }
 
-// TestFunctionAdapter checks that a function value that would need an
-// adapter to fit its slot is reported as not supported yet, and that an
-// arrow function written in such a slot gets the slot's signature.
+// TestFunctionAdapter checks that a function value whose Go type differs from
+// its slot's is wrapped in an adapter where it can be (by its name for a
+// function declaration or const, else evaluated once, with nil kept nil),
+// that one that cannot be adapted is reported as not supported yet, and
+// that an arrow function written in such a slot gets the slot's signature.
 func TestFunctionAdapter(t *testing.T) {
-	_, ds, _ := lowerSource(t, "function inc(x: number): number { return x + 1; }\nconst f: (x: number) => void = inc;\nf(1);\n")
-	if len(ds) != 1 || ds[0].Code != diag.UnsupportedSyntax.ID || ds[0].Line != 2 || !strings.Contains(ds[0].Message, "needs an adapter") {
+	_, ds, _ := lowerSource(t, "function total(xs: (number | undefined)[]): number { return xs.length; }\nconst f: (xs: number[]) => number = total;\nf([1]);\n")
+	if len(ds) != 1 || ds[0].Code != diag.UnsupportedSyntax.ID || ds[0].Line != 2 || !strings.Contains(ds[0].Message, "cannot adapt it") {
 		t.Errorf("diagnostics:\n%s", diag.FormatAll(ds))
 	}
+	adapters := `function inc(x: number, by: number = 1): number { return x + by; }
+const f: (x: number) => void = inc;
+f(1);
+let g: (x: number, y?: number) => number = inc;
+const h: (x: number) => number = g;
+g = (x) => x * 100;
+let m: ((x: number, y?: number) => number) | undefined;
+const n: ((x: number) => number) | undefined = m;
+function sum(...xs: number[]): number { let t = 0; for (const x of xs) t += x; return t; }
+const two: (a: number, b: number) => number = sum;
+const more: (a: number, ...bs: number[]) => number = sum;
+function nested(use: (f: (n: number) => void) => void): void { use((k) => console.log(k)); }
+function wants(f: (n: number, m?: number) => void): void { f(4); }
+nested(wants);
+console.log(h(2), g(2), n === undefined, two(1, 2), more(1), more(1, 2, 3));
+`
+	contains(t, generate(t, adapters),
+		"f := func(p0 float64) {\n\t\t\tinc(p0, rt.None[float64]())\n\t\t}",
+		// The program's own f is not captured: the adapter's is f_2.
+		"h := func(f_2 func(float64, rt.Opt[float64]) float64) func(float64) float64 {\n\t\t\treturn func(p0 float64) float64 {\n\t\t\t\treturn f_2(p0, rt.None[float64]())",
+		"if f_2 == nil {\n\t\t\t\treturn nil\n\t\t\t}",
+		"return sum(rt.NewArray[float64](p0, p1))",
+		"return sum(rt.NewArray[float64](rt.Concat([]float64{p0}, p1.Spread())...))",
+		"return func(p0_2 float64, _ rt.Opt[float64]) {\n\t\t\t\t\tf_2(p0_2)",
+	)
+	wantOutput(t, adapters, "4\n3 200 true 3 1 6\n")
+
 	source := `let total = 0;
 function each(xs: number[], f: (x: number, i: number) => void): void {
     let i = 0;
@@ -818,4 +847,69 @@ console.log(same);
 		"same := n == find(rt.NewArray[float64](3), 3)",
 	)
 	wantOutput(t, source, "null null null [ 1, null ] null undefined null\ntrue false true false true true\n0 d 7 2 2\nfalse\n")
+}
+
+// TestParameters checks the lowering of optional and default parameters:
+// the absent value for a left-out argument, and the shapes of the prologue
+// that applies a default (ValueOr for a literal, Get and a test otherwise,
+// in place for a reference, a test of the absent value for an rt.Nullish),
+// with fresh names for the Go parameters.
+func TestParameters(t *testing.T) {
+	source := `let calls = 0;
+function next(): number { calls++; return calls; }
+function f(a: number, b = 2, c: number = a * b, d = next(), b_ = "x"): string {
+    return a + " " + b + " " + c + " " + d + " " + b_;
+}
+function g(xs: number[] = [], cb?: (x: number) => void, n: number | null = 5): number {
+    if (cb) cb(xs.length);
+    return n ?? -1;
+}
+function unread(ok: boolean, x: number = next()): boolean { return ok; }
+console.log(f(1), f(1, undefined, 3), f(2, 3, undefined, 4, "y"));
+console.log(g(), g([1], (x) => console.log("cb", x), null), unread(true), calls);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"func f(a float64, b_, c_, d_ rt.Opt[float64], b_2_ rt.Opt[string]) string {",
+		"b := b_.ValueOr(2)",
+		"c, ok := c_.Get()\n\tif !ok {\n\t\tc = float64(a * b)\n\t}",
+		"d, ok := d_.Get()\n\tif !ok {\n\t\td = next()\n\t}",
+		"b_2 := b_2_.ValueOr(\"x\")",
+		"func g(xs *rt.Array[float64], cb func(float64), n_ rt.Nullish[float64]) float64 {",
+		"if xs == nil {\n\t\txs = rt.NewArray[float64]()\n\t}",
+		"var n rt.Opt[float64]\n\tif n_.IsUndefined() {\n\t\tn = rt.Some[float64](5)\n\t} else {\n\t\tn = n_.Opt()\n\t}",
+		"func unread(ok bool, x_ rt.Opt[float64]) bool {\n\tx, ok_2 := x_.Get()",
+		"_ = x",
+		"f(1, rt.None[float64](), rt.None[float64](), rt.None[float64](), rt.None[string]())",
+		"g(nil, nil, rt.NullishUndefined[float64]())",
+	)
+	wantOutput(t, source, "1 2 2 1 x 1 2 3 2 x 2 3 6 4 y\ncb 1\n5 -1 true 3\n")
+}
+
+// TestSpread checks rest parameters and spread elements: a new array of the
+// remaining arguments, copies of spread arrays (converted where the element
+// representations differ), and spreads into push and console.log.
+func TestSpread(t *testing.T) {
+	source := `function sum(...xs: number[]): number { let t = 0; for (const x of xs) t += x; return t; }
+function opts(...xs: (number | undefined)[]): number { return xs.length; }
+const a = [1, 2];
+const b = [...a, 0, ...a];
+const c = [...a];
+c.push(...a, 3);
+const nulls: (number | null)[] = [null];
+console.log(sum(), sum(1), sum(...a), sum(0, ...a), opts(...a), b, c);
+console.log(...a, "x", ...nulls);
+`
+	contains(t, generate(t, source),
+		"sum(rt.NewArray[float64]())",
+		"sum(rt.NewArray[float64](1))",
+		"sum(rt.NewArray[float64](a.Spread()...))",
+		"sum(rt.NewArray[float64](rt.Concat([]float64{0}, a.Spread())...))",
+		"opts(rt.NewArray[rt.Opt[float64]](rt.SpreadMap(a, func(v float64) rt.Opt[float64] {",
+		"b := rt.NewArray[float64](rt.Concat(a.Spread(), []float64{0}, a.Spread())...)",
+		"c := rt.NewArray[float64](a.Spread()...)",
+		"c.Push(rt.Concat(a.Spread(), []float64{3})...)",
+		"rt.ConsoleLog(rt.Concat(rt.SpreadAny(a), []any{\"x\"}, rt.SpreadMap(nulls, func(v rt.Opt[float64]) any {\n\t\t\treturn rt.WithNulls(v, 0)\n\t\t}))...)",
+	)
+	wantOutput(t, source, "0 1 3 3 2 [ 1, 2, 0, 1, 2 ] [ 1, 2, 1, 2, 3 ]\n1 2 x null\n")
 }

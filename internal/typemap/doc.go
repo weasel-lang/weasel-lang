@@ -1,6 +1,7 @@
 // Package typemap maps TypeScript types to their Go representations, as
-// decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001 and
-// null (WSL-T-0021).
+// decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
+// null (WSL-T-0021), and optional, default and rest parameters
+// (WSL-T-0022).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -17,6 +18,7 @@
 //	T | null | undefined                     rt.Nullish[T'] (value or reference T')
 //	literal unions of one primitive          that primitive (1 | 2 → float64)
 //	(a: A, b: B) => R                        func(A', B') R'
+//	(a?: A, ...bs: B[]) => R                 func((A | undefined)', *rt.Array[B']) R'
 //	void, as a function's return type        no result
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
@@ -35,12 +37,19 @@
 //
 // A function type must have exactly one call signature and nothing else (no
 // construct signatures, properties or index signatures). Its signature must
-// not be generic and must not have a this parameter, optional or default
-// parameters, or a rest parameter. Parameter types are mapped from the
-// parameter symbols (Checker.TypeOfSymbol) and the result from
-// Checker.ReturnTypeOfSignature, so an inferred return type is used where the
-// source states none. Mapper.SignatureOf maps the signature of a function
-// declaration the same way.
+// not be generic and must not have a this parameter. Parameter types are
+// mapped as a caller sees them (Checker.TypeOfParameter): an optional
+// parameter or one with a default value has its type with undefined added
+// (Rep.WithUndefined), so (a: number, b?: number) => void and
+// (a: number, b = 1) => void are both func(float64, rt.Opt[float64]); a call
+// that leaves the argument out passes undefined. A rest parameter
+// (...xs: T[]) is a trailing *rt.Array[T'] of a Func that HasRest: callers
+// build the array. The rest parameter is part of Rep.Equal but not of the Go
+// type, since (xs: number[]) => void and (...xs: number[]) => void are called
+// differently. The result is mapped from Checker.ReturnTypeOfSignature, so an
+// inferred return type is used where the source states none.
+// Mapper.SignatureOf maps the signature of a function declaration the same
+// way.
 //
 // Every other type (unknown, any, never, bigint, symbol, object types,
 // tuples, enums, intersections, type parameters, other unions, recursive

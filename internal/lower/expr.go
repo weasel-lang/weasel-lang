@@ -88,10 +88,15 @@ func present(r typemap.Rep) typemap.Rep {
 
 // fitsAs reports whether a function literal with the signature own can be
 // lowered with the signature want instead: want has own's parameters and
-// maybe more, and own's result or none.
+// maybe more, and own's result or none. A rest parameter must be one in
+// both, at the same position; one that only want has must come after own's
+// parameters.
 func fitsAs(own, want typemap.Rep) bool {
 	op, wp := own.Params(), want.Params()
-	if len(wp) < len(op) {
+	switch {
+	case len(wp) < len(op),
+		own.HasRest() && (!want.HasRest() || len(wp) != len(op)),
+		want.HasRest() && !own.HasRest() && len(wp) == len(op):
 		return false
 	}
 	for i := range op {
@@ -146,10 +151,9 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	conv, ok := typemap.Convert(v.rep, to)
 	if !ok {
 		if v.rep.Kind() == typemap.KindFunc && to.Kind() == typemap.KindFunc {
-			l.unsupported(node, "A function of Go type %s where one of type %s is expected is not supported yet: the function needs an adapter. Give the function exactly the parameters and result type of the expected function type.", v.rep, to)
-		} else {
-			l.internal(node, "no conversion from %s to %s", v.rep, to)
+			return l.adapt(v, to, node)
 		}
+		l.internal(node, "no conversion from %s to %s", v.rep, to)
 		return bad(to)
 	}
 	if (conv == typemap.NoneOf || conv == typemap.Nil || conv == typemap.NullishNull || conv == typemap.NullishUndefined) && !v.pure {
@@ -704,26 +708,37 @@ func (l *lowerer) call(n *tsast.Node) value {
 				l.internal(callee, "unexpected console member '%s'", member)
 				return bad(typemap.Void)
 			}
-			vals := l.operands(args, func(_ int, e *tsast.Node) value { return l.expr(e) })
-			xs := make([]ast.Expr, len(vals))
-			for i, v := range vals {
+			spread := make([]bool, len(args))
+			vals := l.operands(args, func(i int, e *tsast.Node) value {
+				if e.Kind == tsast.KindSpreadElement {
+					spread[i] = true
+					return l.spreadAny(e)
+				}
+				return l.expr(e)
+			})
+			xs, ellipsis := l.elements(vals, spread, ident("any"), func(i int, v value) ast.Expr {
 				switch {
 				case v.x == nil && v.rep.Kind() == typemap.KindNull:
-					xs[i] = rtSel("Null")
+					return rtSel("Null")
 				case v.x == nil:
-					xs[i] = rtSel("Undefined")
-				default:
-					xs[i] = l.typed(v, v.rep, args[i])
-					if depths := nullDepths(v.rep, 0, nil); len(depths) > 0 {
-						xs[i] = rtCall("WithNulls", append([]ast.Expr{xs[i]}, depths...)...)
-					}
+					return rtSel("Undefined")
 				}
+				x := l.typed(v, v.rep, args[i])
+				if depths := nullDepths(v.rep, 0, nil); len(depths) > 0 {
+					x = rtCall("WithNulls", append([]ast.Expr{x}, depths...)...)
+				}
+				return x
+			})
+			call := rtCall(fn, xs...)
+			if ellipsis {
+				call.Ellipsis = 1
 			}
-			return value{x: rtCall(fn, xs...), rep: typemap.Void}
+			return value{x: call, rep: typemap.Void}
 		}
 		if member == "push" {
 			var elem typemap.Rep
 			nodes := append([]*tsast.Node{recv}, args...)
+			spread := make([]bool, len(nodes))
 			vals := l.operands(nodes, func(i int, e *tsast.Node) value {
 				if i == 0 {
 					v := l.expr(e)
@@ -734,38 +749,50 @@ func (l *lowerer) call(n *tsast.Node) value {
 					elem = v.rep.Elem()
 					return v
 				}
+				if e.Kind == tsast.KindSpreadElement {
+					spread[i] = true
+					return l.spreadElems(e, elem)
+				}
 				return l.convert(l.expr(e), elem, e)
 			})
-			xs := make([]ast.Expr, 0, len(args))
-			for _, v := range vals[1:] {
-				xs = append(xs, v.x)
+			xs, ellipsis := l.elements(vals[1:], spread[1:], l.goType(elem, n), nil)
+			call := methodCall(vals[0].x, "Push", xs...)
+			if ellipsis {
+				call.Ellipsis = 1
 			}
-			return value{x: methodCall(vals[0].x, "Push", xs...), rep: typemap.Float64}
+			return value{x: call, rep: typemap.Float64}
 		}
 		l.internal(callee, "unexpected method '%s'", member)
 		return bad(typemap.Float64)
 	}
 
-	var params []typemap.Rep
-	nodes := append([]*tsast.Node{callee}, args...)
-	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
-		if i == 0 {
-			v := l.expr(e)
-			if v.rep.Kind() != typemap.KindFunc || len(v.rep.Params()) != len(args) {
-				l.internal(e, "calling a value of representation %s with %d arguments", v.rep, len(args))
-				params = make([]typemap.Rep, len(args))
-				return v
-			}
-			params = v.rep.Params()
-			return v
-		}
-		return l.convert(l.expr(e), params[i-1], e)
-	})
-	call := &ast.CallExpr{Fun: operand(vals[0].x, precPrimary)}
-	for _, v := range vals[1:] {
-		call.Args = append(call.Args, v.x)
+	return l.callFunc(n, callee, args)
+}
+
+// spreadAny lowers the spread element e (...xs), an argument of console.log
+// or console.error, to a Go []any of the elements: rt.SpreadAny(xs), or with
+// the depths at which their absent values are null (see nullDepths)
+// rt.SpreadMap(xs, func(v T) any { return rt.WithNulls(v, …) }).
+func (l *lowerer) spreadAny(e *tsast.Node) value {
+	src := l.expr(e.Expression())
+	if src.rep.Kind() != typemap.KindArray {
+		l.internal(e, "spreading a value of representation %s", src.rep.Describe())
+		return bad(src.rep)
 	}
-	return value{x: call, rep: vals[0].rep.Result()}
+	depths := nullDepths(src.rep.Elem(), 0, nil)
+	if len(depths) == 0 {
+		return value{x: rtCall("SpreadAny", src.x), rep: src.rep}
+	}
+	defer l.enter()()
+	v := l.scope.Fresh("v")
+	f := &ast.FuncLit{
+		Type: &ast.FuncType{
+			Params:  &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(v)}, Type: l.goType(src.rep.Elem(), e)}}},
+			Results: &ast.FieldList{List: []*ast.Field{{Type: ident("any")}}},
+		},
+		Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{rtCall("WithNulls", append([]ast.Expr{ident(v)}, depths...)...)}}}},
+	}
+	return value{x: rtCall("SpreadMap", src.x, f), rep: src.rep}
 }
 
 // isConsole reports whether n refers to the global console.
@@ -901,10 +928,11 @@ func nullDepths(r typemap.Rep, d int, depths []ast.Expr) []ast.Expr {
 	return depths
 }
 
-// arrayLiteral lowers an array literal to rt.NewArray[T](…). The element
-// type comes from the contextual type, if there is one (the declared type of
-// the variable it initializes, the parameter it is passed to), so that
-// [] and [1] fit a (number | undefined)[]; else from the literal's own type.
+// arrayLiteral lowers an array literal to rt.NewArray[T](…), with spread
+// elements as params.go describes. The element type comes from the
+// contextual type, if there is one (the declared type of the variable it
+// initializes, the parameter it is passed to), so that [] and [1] fit a
+// (number | undefined)[]; else from the literal's own type.
 func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 	rep := typemap.Rep{}
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
@@ -921,12 +949,16 @@ func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 	}
 	elem := rep.Elem()
 	elems := n.Elements()
-	vals := l.operands(elems, func(_ int, e *tsast.Node) value { return l.convert(l.expr(e), elem, e) })
-	args := make([]ast.Expr, len(vals))
-	for i, v := range vals {
-		args[i] = v.x
-	}
-	return value{x: rtGenericCall("NewArray", l.goType(elem, n), args...), rep: rep}
+	spread := make([]bool, len(elems))
+	vals := l.operands(elems, func(i int, e *tsast.Node) value {
+		if e.Kind == tsast.KindSpreadElement {
+			spread[i] = true
+			return l.spreadElems(e, elem)
+		}
+		return l.convert(l.expr(e), elem, e)
+	})
+	args, ellipsis := l.elements(vals, spread, l.goType(elem, n), nil)
+	return value{x: newArray(l.goType(elem, n), args, ellipsis), rep: rep}
 }
 
 // undefinedOf returns the value undefined in rep, an rt.Opt for undefined,

@@ -123,8 +123,11 @@ func (m *Mapper) At(t tsc.Type, at tsc.Position) (Rep, *diag.Diagnostic) {
 // SignatureOf returns the Func representation of a call signature, such as
 // the signature of a function declaration (Checker.SignatureFromDeclaration),
 // whose return type the checker infers if the source does not state it.
-// Generic signatures, this parameters, and optional, default and rest
-// parameters are not supported yet.
+// An optional parameter, or one with a default value, has the
+// representation of its type with undefined added, as a caller sees it
+// (b?: number and b = 2 are both rt.Opt[float64]); a rest parameter
+// (...xs: T[]) is the trailing *rt.Array[T] of a Func that HasRest. Generic
+// signatures and this parameters are not supported yet.
 func (m *Mapper) SignatureOf(sig tsc.Signature) (Rep, error) {
 	return unwrap(m.signature(sig))
 }
@@ -316,14 +319,25 @@ func (m *Mapper) signature(sig tsc.Signature) result {
 		return reject("generic functions are not supported yet")
 	case sig.HasThisParameter():
 		return reject("'this' parameters are not supported yet")
-	case sig.HasRestParameter():
-		return reject("rest parameters are not supported yet")
-	case sig.MinArgumentCount() < len(params):
-		return reject("optional and default parameters are not supported yet")
 	}
+	rest := sig.HasRestParameter()
 	reps := make([]Rep, len(params))
 	for i, p := range params {
-		r := m.of(m.c.TypeOfSymbol(p))
+		var r result
+		if rest && i == len(params)-1 {
+			// The array type, which TypeOfParameter does not give.
+			r = m.of(m.c.TypeOfSymbol(p))
+			if r.err == nil && r.rep.Kind() != KindArray {
+				return reject("a rest parameter must have an array type")
+			}
+		} else {
+			// The type with undefined added for an optional or default
+			// parameter.
+			r = m.of(m.c.TypeOfParameter(sig, i))
+			if r.err == nil && i >= sig.MinArgumentCount() {
+				r.rep = r.rep.WithUndefined()
+			}
+		}
 		if r.err != nil {
 			return m.signatureBecause(sig, r.err)
 		}
@@ -338,6 +352,9 @@ func (m *Mapper) signature(sig tsc.Signature) result {
 	}
 	if res.err != nil {
 		return m.signatureBecause(sig, res.err)
+	}
+	if rest {
+		return result{rep: RestFuncOf(reps, res.rep)}
 	}
 	return result{rep: FuncOf(reps, res.rep)}
 }

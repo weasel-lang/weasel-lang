@@ -1,10 +1,20 @@
 // WSL2002: a function whose Go type differs from the function type it is
-// assigned to (here: it returns a number where a void result is expected)
-// would need an adapter, which lowering does not generate yet. (An arrow
-// function written in place gets the expected type directly.)
-// @expect WSL2002 @line 9
-function increment(x: number): number {
-    return x + 1;
+// assigned to gets an adapter where that is possible (fewer or optional
+// parameters, a result where none is expected, a rest parameter). These
+// cannot be adapted: an array of numbers cannot become an array of
+// number | undefined without copying it, which would lose its identity, and
+// an expected rest parameter cannot fill required parameters.
+// @expect WSL2002 @line 15
+// @expect WSL2002 @line 19
+function total(xs: (number | undefined)[]): number {
+    return xs.length;
 }
-const f: (x: number) => void = increment;
-f(1);
+function first(a: number, b?: number): number {
+    return a;
+}
+const f: (xs: number[]) => number = total;
+f([1]);
+// TypeScript allows this, but a call with no argument would leave 'a'
+// undefined.
+const g: (...xs: number[]) => number = first;
+g(1);

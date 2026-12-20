@@ -255,7 +255,8 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	walkExpr(n, func(e *tsast.Node) bool {
 		switch e.Kind {
 		case tsast.KindCallExpression, tsast.KindElementAccessExpression, tsast.KindPropertyAccessExpression,
-			tsast.KindArrowFunction, tsast.KindTemplateExpression, tsast.KindPostfixUnaryExpression:
+			tsast.KindArrowFunction, tsast.KindTemplateExpression, tsast.KindPostfixUnaryExpression,
+			tsast.KindSpreadElement: // xs.Spread(), rt.SpreadMap(xs, …)
 			return false
 		case tsast.KindPrefixUnaryExpression:
 			switch e.AsPrefixUnaryExpression().Operator {
