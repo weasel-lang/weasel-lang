@@ -102,14 +102,21 @@ func relativePath(path string) string {
 	return path
 }
 
+// UncaughtExitCode is the exit code of a program stopped by an uncaught
+// exception, as on Node.js.
+const UncaughtExitCode = 1
+
 // Main runs the program body, the top-level statements of the TypeScript
 // program, and exits. When the body returns, Main flushes the output and exits
 // with code 0. When the body traps, Main flushes standard output, writes
 // "weasel: runtime error: <message>" to standard error, followed by a line
 // "    at <file>:<line>" if the trap's position is known, and exits with
-// TrapExitCode. Any other panic is a bug in the compiler or the runtime: Main
-// flushes the output and lets the panic go on, so Go prints it with its stack
-// and exits with code 2.
+// TrapExitCode. When the body throws an error that nothing catches, Main
+// reports it the same way, with the first line "Uncaught <name>: <message>"
+// (only "Uncaught <name>" when the message is empty, as Node.js prints
+// "<name>" then), and exits with UncaughtExitCode. Any other panic is a bug in
+// the compiler or the runtime: Main flushes the output and lets the panic go
+// on, so Go prints it with its stack and exits with code 2.
 func Main(body func()) {
 	os.Exit(run(body))
 }
@@ -121,16 +128,17 @@ func run(body func()) (code int) {
 		if r == nil {
 			return
 		}
-		if t, ok := r.(*Trap); ok {
-			stdio.flush()
-			msg := "weasel: runtime error: " + t.Msg
-			if t.Pos != "" {
-				msg += "\n    at " + t.Pos
-			}
-			stdio.writeLine(stdio.err, msg)
-			stdio.flush()
+		switch r := r.(type) {
+		case *Trap:
+			report("weasel: runtime error: "+r.Msg, r.Pos)
 			code = TrapExitCode
 			return
+		case *Thrown:
+			if e := asError(r.Value); e != nil {
+				report("Uncaught "+e.String(), r.Pos)
+				code = UncaughtExitCode
+				return
+			}
 		}
 		stdio.flush()
 		panic(r)
@@ -138,6 +146,17 @@ func run(body func()) (code int) {
 	body()
 	stdio.flush()
 	return 0
+}
+
+// report flushes standard output, then writes msg to standard error,
+// followed by a line "    at <pos>" if pos is not "", and flushes it.
+func report(msg, pos string) {
+	stdio.flush()
+	if pos != "" {
+		msg += "\n    at " + pos
+	}
+	stdio.writeLine(stdio.err, msg)
+	stdio.flush()
 }
 
 // output holds the buffered standard output and standard error.

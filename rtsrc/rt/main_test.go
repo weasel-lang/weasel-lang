@@ -51,6 +51,53 @@ func TestRunTrapPosition(t *testing.T) {
 	}
 }
 
+func TestRunUncaught(t *testing.T) {
+	for _, c := range []struct {
+		desc   string
+		body   func()
+		stderr string
+	}{
+		{"with a message", func() { panic(&Thrown{Value: NewTypeError("boom"), Pos: "main.ts:3"}) }, "Uncaught TypeError: boom\n    at main.ts:3\n"},
+		{"empty message", func() { panic(&Thrown{Value: NewError(), Pos: "main.ts:1"}) }, "Uncaught Error\n    at main.ts:1\n"},
+		{"empty message given", func() { panic(&Thrown{Value: NewRangeError("")}) }, "Uncaught RangeError\n"},
+		{"multi-line message", func() { panic(&Thrown{Value: NewError("a\nb")}) }, "Uncaught Error: a\nb\n"},
+		{"through try and finally", func() {
+			Try(func() { panic(&Thrown{Value: NewRangeError("x"), Pos: "main.ts:9"}) }, nil, func() { ConsoleLog("finally") })
+		}, "Uncaught RangeError: x\n    at main.ts:9\n"},
+	} {
+		stdout, stderr := captureOutput(t)
+		code := run(func() {
+			ConsoleLog("before")
+			c.body()
+			ConsoleLog("after")
+		})
+		if code != UncaughtExitCode {
+			t.Errorf("%s: exit code = %d, want %d", c.desc, code, UncaughtExitCode)
+		}
+		wantOut := "before\n"
+		if strings.Contains(c.desc, "finally") {
+			wantOut += "finally\n"
+		}
+		if stdout.String() != wantOut || stderr.String() != c.stderr {
+			t.Errorf("%s: stdout %q, stderr %q; want %q, %q", c.desc, stdout, stderr, wantOut, c.stderr)
+		}
+	}
+}
+
+// TestRunTrapThroughTry checks that a trap inside a try statement reaches
+// Main as a trap, after finally has run.
+func TestRunTrapThroughTry(t *testing.T) {
+	stdout, stderr := captureOutput(t)
+	code := run(func() {
+		Try(func() { panic(&Trap{Msg: "boom", Pos: "main.ts:2"}) },
+			func(any) { ConsoleLog("caught") },
+			func() { ConsoleLog("finally"); Throw(NewError("lost")) })
+	})
+	if want := "weasel: runtime error: boom\n    at main.ts:2\n"; code != TrapExitCode || stdout.String() != "finally\n" || stderr.String() != want {
+		t.Errorf("exit code %d, stdout %q, stderr %q; want %d, %q, %q", code, stdout, stderr, TrapExitCode, "finally\n", want)
+	}
+}
+
 func TestRunOtherPanic(t *testing.T) {
 	stdout, _ := captureOutput(t)
 	boom := errors.New("boom")
@@ -92,6 +139,22 @@ func TestMain(m *testing.M) {
 			ConsoleLog("partial")
 			panic("compiler bug")
 		})
+	case "throw":
+		Main(func() {
+			ConsoleLog("partial")
+			Try(func() { Throw(NewTypeError("boom")) }, nil, func() { ConsoleError("finally") })
+		})
+	case "trap in try":
+		Main(func() {
+			ConsoleLog("partial")
+			Try(func() { None[float64]().Value() }, func(any) { ConsoleLog("caught") }, nil)
+		})
+	case "runtime error in try":
+		Main(func() {
+			ConsoleLog("partial")
+			var xs []float64
+			Try(func() { ConsoleLog(xs[len(xs)+1]) }, func(any) { ConsoleLog("caught") }, nil)
+		})
 	}
 	os.Exit(99) // Main must not return
 }
@@ -111,6 +174,11 @@ func TestMainExit(t *testing.T) {
 		{"ok", 0, "out 1\n", "err true\n"},
 		{"trap", TrapExitCode, "partial\n", "weasel: runtime error: read of an absent value (null or undefined)\n"},
 		{"panic", 2, "partial\n", "panic: compiler bug"},
+		// No position: every Go function on the stack is in package rt
+		// here. TestThrowPosition checks the position.
+		{"throw", UncaughtExitCode, "partial\n", "finally\nUncaught TypeError: boom\n"},
+		{"trap in try", TrapExitCode, "partial\n", "weasel: runtime error: read of an absent value (null or undefined)\n"},
+		{"runtime error in try", 2, "partial\n", "panic: runtime error: index out of range [1] with length 0"},
 	} {
 		cmd := exec.Command(exe, "-test.run=^$")
 		cmd.Env = append(os.Environ(), mainHelperEnv+"="+c.body)

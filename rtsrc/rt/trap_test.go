@@ -27,3 +27,27 @@ func TestTrapPosition(t *testing.T) {
 	}()
 	rt.NewArray(1.0).Set(5, 2) // the trap: line+11
 }
+
+// TestThrowPosition checks that an exception records the position of the
+// innermost caller of Throw outside rt, as a trap does, also when it is
+// thrown inside a try statement and caught by another.
+func TestThrowPosition(t *testing.T) {
+	_, file, line, _ := runtime.Caller(0)
+	var pos string
+	func() {
+		defer func() {
+			thrown, ok := recover().(*rt.Thrown)
+			if !ok {
+				t.Fatal("no exception")
+			}
+			pos = thrown.Pos
+		}()
+		rt.Try(func() {
+			rt.Throw(rt.NewError("boom")) // line+11
+		}, nil, func() {})
+	}()
+	want := fmt.Sprintf("%s:%d", filepath.Base(file), line+11)
+	if filepath.Base(pos) != want {
+		t.Errorf("exception position %q, want …/%s", pos, want)
+	}
+}
