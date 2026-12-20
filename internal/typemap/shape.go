@@ -30,6 +30,13 @@ type Shape struct {
 	name   string
 	fields []Field
 	used   bool
+	// recursive reports a shape that refers to itself (see
+	// Mapper.recursive): it is a struct of its own, not shared with
+	// other types of the same structure.
+	recursive bool
+	// ordered reports that each object of the shape carries its property
+	// order (see SetOrdered).
+	ordered bool
 	// Decl is the declaration that names the shape (the syntax node of an
 	// interface or type alias declaration, as DeclareShape was given it),
 	// or nil. It is opaque here: this package does not depend on tsc's
@@ -51,7 +58,19 @@ type Field struct {
 	Rep Rep
 	// Optional reports an optional property (p?: T).
 	Optional bool
+	// Index is the field's index in the shape's fields.
+	Index int
 }
+
+// Names that generated code gives the methods and the order field of a
+// struct (see package rt's Object and OrderedObject). No property's Go
+// field name is one of them.
+const (
+	ObjectMethod = "JSObject"
+	PropMethod   = "JSProp"
+	OrderMethod  = "JSOrder"
+	OrderField   = "jsOrder"
+)
 
 // Fields returns the fields of s, in declaration order (a copy).
 func (s *Shape) Fields() []Field { return slices.Clone(s.fields) }
@@ -91,13 +110,34 @@ func (s *Shape) TypeName() ast.Expr {
 // TypeName, or Rep.GoType of a Struct of s.
 func (s *Shape) Used() bool { return s.used }
 
+// Recursive reports whether s refers to itself, directly or through other
+// types (interface L { next: L | null }). Such a shape is a struct of its
+// own, keyed by the type that declares it rather than by its structure (an
+// exception to WSL-I-0005 decision A: telling two recursive structures
+// apart needs a comparison of the cyclic graphs, which is not done yet), so
+// two such declarations of the same structure are different structs.
+func (s *Shape) Recursive() bool { return s != nil && s.recursive }
+
+// Ordered reports whether each object of s carries its own property order
+// (WSL-I-0005 decision B): the struct then has the field OrderField, an
+// rt.Order.
+func (s *Shape) Ordered() bool { return s.ordered }
+
+// SetOrdered records that the objects of s carry their own property order.
+// The lowering decides it for every shape before it lowers any code.
+func (s *Shape) SetOrdered() { s.ordered = true }
+
 // GoDecl returns the Go declaration of s's struct type,
 // type S struct { X float64; Y rt.Opt[float64] }, with each field's type
-// from Rep.GoType (which marks nested shapes used).
+// from Rep.GoType (which marks nested shapes used), and the order field
+// (jsOrder rt.Order) last if s is Ordered.
 func (s *Shape) GoDecl() *ast.GenDecl {
 	st := &ast.StructType{Fields: &ast.FieldList{}}
 	for _, f := range s.fields {
 		st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(f.GoName)}, Type: f.Rep.GoType()})
+	}
+	if s.ordered {
+		st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(OrderField)}, Type: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Order")}})
 	}
 	return &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(s.GoName()), Type: st}}}
 }
@@ -191,8 +231,15 @@ func (m *Mapper) shape(t tsc.Type) result {
 	if len(props) == 0 {
 		return m.unsupported(t, "an object type without properties is not supported: '{}' also admits numbers, strings and booleans")
 	}
+	// A property's type may refer to t itself (see Mapper.recursive).
+	building := &Shape{id: -1}
+	m.building[t] = building
+	defer delete(m.building, t)
 	fields := make([]Field, 0, len(props))
 	scope := names.NewScope(nil)
+	for _, n := range []string{ObjectMethod, PropMethod, OrderMethod, OrderField} {
+		scope.Reserve(n)
+	}
 	for _, p := range props {
 		name := p.Name()
 		switch {
@@ -217,7 +264,14 @@ func (m *Mapper) shape(t tsc.Type) result {
 		if optional {
 			rep = rep.WithUndefined()
 		}
-		fields = append(fields, Field{Name: name, GoName: scope.Declare(name, false), Rep: rep, Optional: optional})
+		fields = append(fields, Field{Name: name, GoName: scope.Declare(name, false), Rep: rep, Optional: optional, Index: len(fields)})
+	}
+	if building.recursive {
+		building.fields, building.hint = fields, synthesizedName(fields)
+		if m.namer != nil {
+			building.name = m.namer(building.hint)
+		}
+		return result{rep: Rep{kind: KindStruct, shape: building}}
 	}
 	key := shapeKey(fields)
 	if s, ok := m.shapes[key]; ok {
@@ -230,6 +284,21 @@ func (m *Mapper) shape(t tsc.Type) result {
 	m.shapes[key] = s
 	m.order = append(m.order, s)
 	return result{rep: Rep{kind: KindStruct, shape: s}}
+}
+
+// recursive returns s, the shape of a data shape type that is being mapped,
+// for a reference to it from inside it, and makes s a recursive shape: it
+// takes its place in the order of the shapes now, so that the shapes that
+// refer to it can be keyed by its id, and it is never merged with another
+// shape of the same structure (see Shape.Recursive).
+func (m *Mapper) recursive(s *Shape) *Shape {
+	if !s.recursive {
+		s.recursive = true
+		s.id = len(m.order)
+		s.hint = "Obj"
+		m.order = append(m.order, s)
+	}
+	return s
 }
 
 // hasUndefinedMember reports whether t is undefined or a union with

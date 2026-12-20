@@ -58,6 +58,9 @@ type Mapper struct {
 	// order lists them in the order they were mapped.
 	shapes map[string]*Shape
 	order  []*Shape
+	// building holds the shape of each data shape type being mapped, for
+	// the references to it from its own properties (a recursive shape).
+	building map[tsc.Type]*Shape
 	// namer names the shapes, once NameShapes has been called.
 	namer func(string) string
 }
@@ -69,7 +72,7 @@ type result struct {
 
 // New returns a Mapper for the types of c.
 func New(c *tsc.Checker) *Mapper {
-	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}}
+	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}}
 }
 
 // Of returns the representation of a stored value of type t: a variable,
@@ -154,6 +157,11 @@ func unwrap(r result) (Rep, error) {
 func (m *Mapper) of(t tsc.Type) result {
 	if r, ok := m.cache[t]; ok {
 		return r
+	}
+	if s := m.building[t]; s != nil {
+		// A data shape that refers to itself, as interface L { next: L |
+		// null } does, directly or through other types.
+		return result{rep: Rep{kind: KindStruct, shape: m.recursive(s)}}
 	}
 	if m.pending[t] {
 		// A recursive type such as type A = A[] or type F = (f: F) => void.

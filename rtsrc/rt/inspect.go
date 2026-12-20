@@ -7,11 +7,11 @@ import (
 	"unicode"
 )
 
-// Printing arrays, null and undefined: the console functions turn each
-// argument into the JavaScript value it stands for (toJS), and format arrays
-// as Node.js's util.inspect does (inspector, after formatList,
-// reduceToSingleString and groupArrayElements in Node.js 26's
-// lib/internal/util/inspect.js).
+// Printing arrays, objects, null and undefined: the console functions turn
+// each argument into the JavaScript value it stands for (toJS), and format
+// arrays and objects as Node.js's util.inspect does (inspector, after
+// formatValue, formatRaw, formatProperty, reduceToSingleString and
+// groupArrayElements in Node.js 26's lib/internal/util/inspect.js).
 
 // WithNulls marks the absent values at the given depths of v as null, for
 // printing: depth 0 is v itself, 1 its elements, 2 their elements, and so
@@ -53,7 +53,7 @@ func (a jsArray) len() int { return a.a.jsLen() }
 func (a jsArray) elem(i int) any { return toJS(a.a.jsElem(i), a.nulls, a.depth+1) }
 
 // jsValue returns the JavaScript value that a console argument stands for:
-// a float64, string or bool, Undefined, Null, or a jsArray.
+// a float64, string or bool, Undefined, Null, a jsArray or a jsObject.
 func jsValue(v any) any {
 	if w, ok := v.(withNulls); ok {
 		return toJS(w.v, w.mask, 0)
@@ -85,6 +85,12 @@ func toJS(v any, nulls uint64, depth int) any {
 			return absent()
 		}
 		return jsArray{a: x, nulls: nulls, depth: depth}
+	case Object:
+		t := x.JSObject()
+		if t == nil {
+			return absent()
+		}
+		return jsObject{o: x, t: t}
 	}
 	badArg(v)
 	return nil
@@ -95,25 +101,6 @@ func toJS(v any, nulls uint64, depth int) any {
 // strings.
 func arrayToString(a jsArray) string { return joinArray(a, ",") }
 
-// arrayToJSON formats an array as JSON.stringify does: undefined, NaN and
-// the infinities are null.
-func arrayToJSON(a jsArray) string {
-	var b strings.Builder
-	b.WriteByte('[')
-	for i := range a.len() {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		if _, ok := a.elem(i).(UndefinedType); ok {
-			b.WriteString("null")
-			continue
-		}
-		b.WriteString(jsonStringify(a.elem(i)))
-	}
-	b.WriteByte(']')
-	return b.String()
-}
-
 // Options of util.inspect that the console functions use.
 const (
 	inspectDepth          = 2   // depth
@@ -123,10 +110,15 @@ const (
 
 // inspector holds the state of one util.inspect call (its ctx).
 type inspector struct {
-	depth        int  // how deep arrays are shown: depth
+	depth        int  // how deep arrays and objects are shown: depth
 	showHidden   bool // showHidden, which lists an array's length
 	indentation  int  // indentationLvl
 	currentDepth int  // currentDepth
+	// seen holds the arrays and objects being formatted, outermost first
+	// (their identities, see identity); circular numbers those that were
+	// met again inside themselves, in the order they were met (circular).
+	seen     []any
+	circular map[any]int
 }
 
 // inspect formats a JavaScript value (see jsValue) as util.inspect does with
@@ -150,11 +142,21 @@ func inspectHidden(v any) string {
 	return c.value(v, 0)
 }
 
-// value formats v (formatValue), recurseTimes being the depth it is at.
+// value formats v (formatValue), recurseTimes being the depth it is at. An
+// array or object that is being formatted already, further out, is a
+// circular reference: [Circular *n].
 func (c *inspector) value(v any, recurseTimes int) string {
 	switch v := v.(type) {
 	case jsArray:
+		if s, ok := c.circularRef(v.a); ok {
+			return s
+		}
 		return c.array(v, recurseTimes)
+	case jsObject:
+		if s, ok := c.circularRef(v.o); ok {
+			return s
+		}
+		return c.object(v, recurseTimes)
 	case float64:
 		return inspectNumber(v)
 	case string:
@@ -163,6 +165,40 @@ func (c *inspector) value(v any, recurseTimes int) string {
 		return toJSString(v)
 	}
 	badArg(v)
+	return ""
+}
+
+// circularRef returns [Circular *n] if the array or object id (a pointer
+// in an interface) is being formatted already, numbering it if it is the
+// first time it is met so.
+func (c *inspector) circularRef(id any) (string, bool) {
+	found := false
+	for _, s := range c.seen {
+		if s == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", false
+	}
+	if c.circular == nil {
+		c.circular = map[any]int{}
+	}
+	index, ok := c.circular[id]
+	if !ok {
+		index = len(c.circular) + 1
+		c.circular[id] = index
+	}
+	return "[Circular *" + strconv.Itoa(index) + "]", true
+}
+
+// ref returns the <ref *n> that is written before the array or object id
+// if it was met as a circular reference inside itself, else "".
+func (c *inspector) ref(id any) string {
+	if index, ok := c.circular[id]; ok {
+		return "<ref *" + strconv.Itoa(index) + ">"
+	}
 	return ""
 }
 
@@ -176,6 +212,7 @@ func (c *inspector) array(a jsArray, recurseTimes int) string {
 		return "[Array]"
 	}
 	recurseTimes++
+	c.seen = append(c.seen, a.a)
 	c.currentDepth = recurseTimes
 	shown := min(n, inspectMaxArrayLength)
 	output := make([]string, 0, shown+2)
@@ -199,28 +236,103 @@ func (c *inspector) array(a jsArray, recurseTimes int) string {
 	if c.showHidden {
 		output = append(output, "[length]: "+inspectNumber(float64(n)))
 	}
-	return c.reduceToSingleString(output, recurseTimes, a)
+	base := c.ref(a.a)
+	c.seen = c.seen[:len(c.seen)-1]
+	return c.reduceToSingleString(output, base, "[", "]", &a, recurseTimes)
 }
 
-// reduceToSingleString lays out the entries of an array on one line, if
-// they fit and are not nested too deep, else one entry (or one group of
-// entries) per line.
-func (c *inspector) reduceToSingleString(output []string, recurseTimes int, a jsArray) string {
+// object formats an object (formatRaw, formatProperty): its properties in
+// property order, after its class name if it has one.
+func (c *inspector) object(o jsObject, recurseTimes int) string {
+	props := o.props()
+	brace := "{"
+	if o.t.Name != "" {
+		brace = o.t.Name + " {"
+	}
+	if len(props) == 0 {
+		return brace + "}"
+	}
+	if recurseTimes > c.depth {
+		if o.t.Name == "" {
+			return "[Object]"
+		}
+		return "[" + o.t.Name + "]"
+	}
+	recurseTimes++
+	c.seen = append(c.seen, o.o)
+	c.currentDepth = recurseTimes
+	output := make([]string, len(props))
+	for i, p := range props {
+		var s string
+		if _, ok := p.value.(UndefinedType); ok {
+			s = "undefined"
+		} else {
+			c.indentation += 2
+			s = c.value(p.value, recurseTimes)
+			c.indentation -= 2
+		}
+		output[i] = inspectKey(p.name) + ": " + s
+	}
+	base := c.ref(o.o)
+	c.seen = c.seen[:len(c.seen)-1]
+	return c.reduceToSingleString(output, base, brace, "}", nil, recurseTimes)
+}
+
+// inspectKey writes a property name as util.inspect does: as it is if it
+// is an ASCII identifier, else quoted as a string.
+func inspectKey(name string) string {
+	if name == "__proto__" {
+		return "['__proto__']"
+	}
+	if isKeyIdentifier(name) {
+		return name
+	}
+	return quoteString(name, "")
+}
+
+// isKeyIdentifier reports whether name matches util.inspect's
+// /^[a-zA-Z_][a-zA-Z_0-9]*$/.
+func isKeyIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		switch {
+		case b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z':
+		case b >= '0' && b <= '9' && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// reduceToSingleString lays out the entries of an array (a is the array)
+// or of an object (a is nil) between the braces open and close, after base
+// (a <ref *n>) if it is not "": on one line, if they fit and are not
+// nested too deep, else one entry (or one group of an array's entries) per
+// line.
+func (c *inspector) reduceToSingleString(output []string, base, open, close string, a *jsArray, recurseTimes int) string {
 	entries := len(output)
-	if entries > 6 {
-		output = c.groupArrayElements(output, a)
+	if a != nil && entries > 6 {
+		output = c.groupArrayElements(output, *a)
+	}
+	prefix := ""
+	if base != "" {
+		prefix = base + " "
 	}
 	if c.currentDepth-recurseTimes < inspectCompact && entries == len(output) {
-		start := len(output) + c.indentation + len("[") + 10
+		start := len(output) + c.indentation + utf16Len(open) + len(base) + 10
 		if isBelowBreakLength(output, start) {
 			joined := strings.Join(output, ", ")
 			if !strings.Contains(joined, "\n") {
-				return "[ " + joined + " ]"
+				return prefix + open + " " + joined + " " + close
 			}
 		}
 	}
 	indentation := "\n" + strings.Repeat(" ", c.indentation)
-	return "[" + indentation + "  " + strings.Join(output, ","+indentation+"  ") + indentation + "]"
+	return prefix + open + indentation + "  " + strings.Join(output, ","+indentation+"  ") + indentation + close
 }
 
 // isBelowBreakLength reports whether the entries fit on one line of

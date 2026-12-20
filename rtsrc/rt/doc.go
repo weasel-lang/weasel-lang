@@ -36,10 +36,14 @@
 // # Console output
 //
 // ConsoleLog and ConsoleError format their arguments as Node.js's
-// util.format does, arrays included, laid out as util.inspect lays them out
-// (inspect.go). Whether an empty Opt or a nil array prints as undefined or
-// null depends on the type it represents: generated code marks the null ones
-// with WithNulls. Arrays of more than six entries are laid out in columns by
+// util.format does, arrays and objects included, laid out as util.inspect
+// lays them out (inspect.go), circular references too. Whether an empty Opt
+// or a nil array prints as undefined or null depends on the type it
+// represents: generated code marks the null ones with WithNulls. An object
+// (the struct of a data shape) describes itself through methods that
+// generated code declares (Object, object.go): a table of its properties
+// (ObjectType) and their values by index, and, where its objects do not all
+// have one property order, the object's own Order. Arrays of more than six entries are laid out in columns by
 // the display width of the entries, which the runtime knows only for ASCII
 // and the characters from U+00A0 to U+052F; another character traps there.
 //

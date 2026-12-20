@@ -296,6 +296,34 @@
 // non-object into a shape, has no conversion: convert reports it (rule5,
 // WSL2002) with a suggestion to build the object explicitly.
 //
+// # Printing objects and property order
+//
+// console.log prints an object's properties in the order JavaScript gives
+// them (WSL-I-0005 decision B, print.go). The shapes that the program may
+// print (those of the console arguments and of their properties) get a
+// table and methods that describe their objects to the runtime, without
+// reflection (rt.Object):
+//
+//	var Point_js = rt.ObjectType{Props: []rt.Prop{{Name: "x"}, {Name: "y"}}}
+//	func (o *Point) JSObject() *rt.ObjectType   &Point_js, nil for a nil o
+//	func (o *Point) JSProp(i int) any           the field i
+//
+// Before anything is lowered, analyzeObjects looks at every object literal
+// of each printed shape and every assignment of one of its optional
+// properties. If the literals write orders that one order of all the
+// properties follows, and no optional property is assigned later, the
+// table holds that order (Order, when it is not the fields') and the struct
+// is unchanged. Otherwise the shape is Ordered: the struct gets a field
+// jsOrder rt.Order, which each literal sets to the indices of its
+// properties in the order written, and each assignment of an optional
+// property extends after the store (o.jsOrder.Add(i), which keeps a
+// property that is already there in its place):
+//
+//	{ n: 3, m: 4 }            &Mixed{n: 3, m: 4, jsOrder: "\x01\x00"}
+//	o.opt = v                 o.opt = v; o.jsOrder.Add(1)
+//
+// A shape that is never printed gets neither.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

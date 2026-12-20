@@ -39,7 +39,7 @@
 // RangeError, WSL-T-0015, and try, catch, finally and instanceof,
 // WSL-T-0016, with return, break and continue out of try and catch
 // blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
-// property access, WSL-T-0031).
+// property access, WSL-T-0031, and printing objects, WSL-T-0032).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -85,10 +85,11 @@
 //     methods, getters and setters are not supported yet, WSL2002); readonly
 //     on property signatures. Whether a type is a data shape is the type
 //     mapping's decision: it must have at least one property ('{}' admits
-//     primitives), no recursion yet, and an optional property must not
+//     primitives), may refer to itself (WSL-T-0032), and an optional property must not
 //     include undefined in its type (p?: T | undefined), WSL2001, which is
 //     reported at the property signature, or at the interface, alias or
-//     type literal. A shorthand property must read a variable, parameter or
+//     type literal. A property named __proto__ is not supported (WSL2002):
+//     in a literal it sets the prototype. A shorthand property must read a variable, parameter or
 //     function of the program. A property of a data shape may be read and
 //     written (tsc rejects writes to readonly ones), and a property of a
 //     function type called. An object literal's type is checked unless a
@@ -166,7 +167,9 @@
 //   - operand types: arithmetic and the bitwise and shift operators take
 //     numbers; comparison ('<', '<=', '>', '>=') two numbers or two strings;
 //     '+' adds numbers or concatenates a string with a primitive; console.log prints primitives, null, undefined, and
-//     arrays of these (or of arrays); '===' and '!==' compare values whose
+//     arrays and objects (data shapes) of these, nested in any way and
+//     possibly null or undefined, but not an object that holds a function
+//     or an error (WSL2003, isPrintable); '===' and '!==' compare values whose
 //     types agree apart from null and undefined (tsc also allows a
 //     'number | null' with a 'string | null', equal only as null, which is
 //     rejected), and functions only with null or undefined;

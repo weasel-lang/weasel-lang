@@ -85,7 +85,7 @@ func format(args []any) string {
 				switch v := args[a].(type) {
 				case float64:
 					s = inspectNumber(v)
-				case jsArray:
+				case jsArray, jsObject:
 					s = inspectDepthZero(v)
 				default:
 					s = toJSString(v)
@@ -153,6 +153,8 @@ func toJSString(v any) string {
 		return "null"
 	case jsArray:
 		return arrayToString(v)
+	case jsObject:
+		return "[object Object]"
 	case string:
 		return v
 	case float64:
@@ -174,6 +176,8 @@ func toNumber(v any) float64 {
 		return 0
 	case jsArray:
 		return StringToNumber(arrayToString(v))
+	case jsObject:
+		return math.NaN()
 	case float64:
 		return v
 	case string:
@@ -366,27 +370,101 @@ func quoteString(s, tail string) string {
 	return string(append(b, quote))
 }
 
-// jsonStringify formats a JavaScript value (see jsValue) as JSON.stringify
-// does; undefined, for which JSON.stringify returns undefined, gives
-// "undefined".
+// jsonStringify formats a JavaScript value (see jsValue) as util.format's
+// %j does: JSON.stringify, or "[Circular]" where that throws because an
+// array or object holds itself. undefined, for which JSON.stringify returns
+// undefined, gives "undefined".
 func jsonStringify(v any) string {
+	if _, ok := v.(UndefinedType); ok {
+		return "undefined"
+	}
+	var w jsonWriter
+	if !w.value(v) {
+		return "[Circular]"
+	}
+	return w.b.String()
+}
+
+// jsonWriter writes a value as JSON.stringify does (SerializeJSONProperty),
+// keeping the arrays and objects it is inside (stack) to detect circular
+// structures.
+type jsonWriter struct {
+	b     strings.Builder
+	stack []any
+}
+
+// value writes v, which is not undefined. It returns false if v holds an
+// array or object inside itself.
+func (w *jsonWriter) value(v any) bool {
 	switch v := v.(type) {
 	case NullType:
-		return "null"
-	case jsArray:
-		return arrayToJSON(v)
+		w.b.WriteString("null")
 	case float64:
 		if v != v || v-v != 0 { // NaN or an infinity
-			return "null"
+			w.b.WriteString("null")
+		} else {
+			w.b.WriteString(NumberToString(v))
 		}
-		return NumberToString(v)
 	case string:
-		return quoteJSON(v)
-	case bool, UndefinedType:
-		return toJSString(v)
+		w.b.WriteString(quoteJSON(v))
+	case bool:
+		w.b.WriteString(strconv.FormatBool(v))
+	case jsArray:
+		if !w.push(v.a) {
+			return false
+		}
+		w.b.WriteByte('[')
+		for i := range v.len() {
+			if i > 0 {
+				w.b.WriteByte(',')
+			}
+			// An undefined element is null.
+			if e := v.elem(i); e == Undefined {
+				w.b.WriteString("null")
+			} else if !w.value(e) {
+				return false
+			}
+		}
+		w.b.WriteByte(']')
+		w.stack = w.stack[:len(w.stack)-1]
+	case jsObject:
+		if !w.push(v.o) {
+			return false
+		}
+		w.b.WriteByte('{')
+		first := true
+		for _, p := range v.props() {
+			// A property holding undefined is left out.
+			if p.value == Undefined {
+				continue
+			}
+			if !first {
+				w.b.WriteByte(',')
+			}
+			first = false
+			w.b.WriteString(quoteJSON(p.name))
+			w.b.WriteByte(':')
+			if !w.value(p.value) {
+				return false
+			}
+		}
+		w.b.WriteByte('}')
+		w.stack = w.stack[:len(w.stack)-1]
+	default:
+		badArg(v)
 	}
-	badArg(v)
-	return ""
+	return true
+}
+
+// push enters the array or object id, unless it is already being written.
+func (w *jsonWriter) push(id any) bool {
+	for _, s := range w.stack {
+		if s == id {
+			return false
+		}
+	}
+	w.stack = append(w.stack, id)
+	return true
 }
 
 // quoteJSON quotes a string as JSON.stringify does (QuoteJSONString). A byte

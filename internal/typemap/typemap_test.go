@@ -922,3 +922,67 @@ declare const nested: { a: { x: number; y: number }; b?: Point; c: Point[] | nul
 		t.Errorf("the synthesized name is %s", nested)
 	}
 }
+
+// TestRecursiveShapes checks that a data shape may refer to itself, directly
+// or through arrays, optional properties and other shapes, and that such a
+// shape is a struct of its own (Shape.Recursive), while a shape that only
+// refers to a recursive one is shared by structure as usual.
+func TestRecursiveShapes(t *testing.T) {
+	p := load(t, `
+interface L { v: number; next: L | null }
+interface M { v: number; next: M | null }
+type Tree = { kids: Tree[]; up?: Tree };
+interface A { b: B | null }
+interface B { a: A; JSObject: number; jsOrder: string }
+declare const holder: { l: L };
+declare const holder2: { l: L };
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	for _, name := range []string{"L", "M", "Tree", "A", "B"} {
+		if err := m.DeclareShape(typeOf(name), name, nil); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	m.NameShapes(names.NewScope(nil).Fresh)
+	describe := func(r typemap.Rep) string {
+		var got []string
+		for _, f := range r.Shape().Fields() {
+			got = append(got, f.GoName+" "+f.Rep.Describe())
+		}
+		return strings.Join(got, "; ")
+	}
+	l, _ := m.Of(typeOf("L"))
+	mm, _ := m.Of(typeOf("M"))
+	tree, _ := m.Of(typeOf("Tree"))
+	a, _ := m.Of(typeOf("A"))
+	b, _ := m.Of(typeOf("B"))
+	for _, c := range []struct {
+		r          typemap.Rep
+		recursive  bool
+		name, want string
+	}{
+		{l, true, "*L", "v float64; next *L(null)"},
+		{mm, true, "*M", "v float64; next *M(null)"},
+		{tree, true, "*Tree", "kids *rt.Array[*Tree]; up *Tree(undefined)"},
+		{a, true, "*A", "b *B(null)"},
+		// B is mapped inside A: it refers to A, which is recursive, and
+		// its fields avoid the names of the generated methods.
+		{b, false, "*B", "a *A; JSObject_2 float64; jsOrder_2 string"},
+	} {
+		if c.r.String() != c.name || c.r.Shape().Recursive() != c.recursive || describe(c.r) != c.want {
+			t.Errorf("%s (recursive %v): %s, want %s (recursive %v): %s", c.r, c.r.Shape().Recursive(), describe(c.r), c.name, c.recursive, c.want)
+		}
+	}
+	if l.Equal(mm) {
+		t.Errorf("L and M are one struct")
+	}
+	h1, _ := m.Of(declaredType(t, p, "holder"))
+	h2, _ := m.Of(declaredType(t, p, "holder2"))
+	if !h1.Equal(h2) {
+		t.Errorf("two inline types holding L are different structs: %s and %s", h1, h2)
+	}
+}

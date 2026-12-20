@@ -318,8 +318,15 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 // (pinned if v may write any property: Go orders memory reads only against
 // calls), unless o.P op= v is the same (a number or string field, and v
 // writes no property).
+//
+// Assigning an optional property of an Ordered shape (see print.go) also
+// adds the property to the object's order, after the store.
 func (l *lowerer) assignProperty(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, asValue bool) ([]ast.Stmt, value) {
-	if op == tsast.KindEqualsToken && !asValue {
+	added, adds := typemap.Field{}, false
+	if op == tsast.KindEqualsToken {
+		added, adds = l.addsProperty(lhs)
+	}
+	if op == tsast.KindEqualsToken && !asValue && !adds {
 		var f typemap.Field
 		vals := l.operands([]*tsast.Node{lhs.Expression(), rhs}, func(i int, x *tsast.Node) value {
 			if i == 0 {
@@ -365,7 +372,15 @@ func (l *lowerer) assignProperty(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 		pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, t.rep, n)), n))
 		v = value{x: ident(tmp), rep: t.rep, pure: true}
 	}
-	return l.propertyResult(n, t, append(pre, at(l, t.store(l.typed(v, t.rep, n)), n)), asValue)
+	stmts := append(pre, at(l, t.store(l.typed(v, t.rep, n)), n))
+	if adds {
+		stmts = append(stmts, at(l, orderAdd(t.object, added), n))
+		if len(pre) == 0 {
+			// No temporary to keep in a block of its own.
+			return stmts, value{x: t.lhs(), rep: t.rep}
+		}
+	}
+	return l.propertyResult(n, t, stmts, asValue)
 }
 
 // propertyResult returns the statements of an assignment to the property

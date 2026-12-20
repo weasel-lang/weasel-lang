@@ -58,11 +58,14 @@ func (l *lowerer) registerShapes() {
 		}
 	})
 	l.m.NameShapes(l.pkg.Fresh)
+	l.analyzeObjects()
 }
 
 // shapeDecls returns the struct declarations of the shapes that the
-// generated code uses, in the order the shapes were mapped. Declaring one
-// struct can use another (a field's type), hence the fixed point.
+// generated code uses, in the order the shapes were mapped, followed by the
+// declarations that let the runtime print the objects of those that the
+// program may print (printDecls). Declaring one struct can use another (a
+// field's type), hence the fixed point.
 func (l *lowerer) shapeDecls() []ast.Decl {
 	shapes := l.m.Shapes()
 	done := make([]*ast.GenDecl, len(shapes))
@@ -80,12 +83,14 @@ func (l *lowerer) shapeDecls() []ast.Decl {
 		}
 	}
 	var out []ast.Decl
-	for _, d := range done {
+	var declared []*typemap.Shape
+	for i, d := range done {
 		if d != nil {
 			out = append(out, d)
+			declared = append(declared, shapes[i])
 		}
 	}
-	return out
+	return append(out, l.printDecls(declared)...)
 }
 
 // objectLiteral lowers an object literal to &S{…}. S is the struct of its
@@ -99,16 +104,11 @@ func (l *lowerer) shapeDecls() []ast.Decl {
 // evaluated in the order written, as in JavaScript, whatever the order of
 // the struct's fields. A literal with a property that S does not have is
 // rejected (rule5).
+//
+// If the shape is Ordered (see print.go), the literal also sets the
+// object's property order: the order its properties are written in.
 func (l *lowerer) objectLiteral(n *tsast.Node) value {
-	rep := typemap.Rep{}
-	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
-		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindStruct {
-			rep = present(r)
-		}
-	}
-	if rep.IsZero() {
-		rep = l.repOf(l.c.TypeAtLocation(n), n)
-	}
+	rep := l.literalRep(n)
 	if rep.Kind() != typemap.KindStruct {
 		l.internal(n, "an object literal of representation %s", rep.Describe())
 		return bad(rep)
@@ -154,7 +154,37 @@ func (l *lowerer) objectLiteral(n *tsast.Node) value {
 	for i, f := range fields {
 		lit.Elts = append(lit.Elts, &ast.KeyValueExpr{Key: ident(f.GoName), Value: l.typed(vals[i], f.Rep, nodes[i])})
 	}
+	if shape.Ordered() {
+		lit.Elts = append(lit.Elts, &ast.KeyValueExpr{Key: ident(typemap.OrderField), Value: literalOrder(fields)})
+	}
 	return value{x: &ast.UnaryExpr{Op: token.AND, X: lit}, rep: rep}
+}
+
+// literalRep returns the representation of the object literal n: the struct
+// of its contextual type (the declared type of the variable it initializes,
+// the parameter it is passed to, the property it is the value of), if that
+// is a data shape, else that of the literal's own type.
+func (l *lowerer) literalRep(n *tsast.Node) typemap.Rep {
+	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
+		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindStruct {
+			return present(r)
+		}
+	}
+	return l.repOf(l.c.TypeAtLocation(n), n)
+}
+
+// literalShape returns the shape that objectLiteral builds for the object
+// literal n (see literalRep), or nil, without reporting anything.
+func (l *lowerer) literalShape(n *tsast.Node) *typemap.Shape {
+	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
+		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindStruct {
+			return present(r).Shape()
+		}
+	}
+	if r, err := l.m.Of(l.c.TypeAtLocation(n)); err == nil && r.Kind() == typemap.KindStruct {
+		return r.Shape()
+	}
+	return nil
 }
 
 // fieldRead lowers the read of the property n (o.p) of the object recv, a
@@ -253,7 +283,20 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 		l.unsupported(node, "A value of type '%s' where the data shape '%s' is expected is not supported: weasel-ts represents a data shape by a Go struct, which only an object of that shape can be (WSL-A-0003 rule 5). Build an object of the expected type instead.", src, dst)
 		return
 	}
+	if innerShape(from).Recursive() || innerShape(to).Recursive() {
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported yet: weasel-ts represents each recursive data shape (one that refers to itself) by a Go struct of its own, even where two of them have the same properties (WSL-A-0003 rule 5). Use one type for both.", src, dst)
+		return
+	}
 	l.unsupported(node, "%s", rule5Message(src, dst, name, to))
+}
+
+// innerShape returns the shape of r, or of its elements or present value,
+// or nil.
+func innerShape(r typemap.Rep) *typemap.Shape {
+	for r.Kind() == typemap.KindArray || r.Kind() == typemap.KindOpt || r.Kind() == typemap.KindNullish {
+		r = r.Elem()
+	}
+	return r.Shape()
 }
 
 // rule5Message is the message of rule5: a value of type src where type dst

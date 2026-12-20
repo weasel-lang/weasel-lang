@@ -81,6 +81,43 @@ func TestConsoleInspect(t *testing.T) {
 	}
 }
 
+// TestConsoleObjects checks console.log and console.error against the
+// reference table of objects (see gen.mjs), with the objects built in each
+// layout of their ObjectType.
+func TestConsoleObjects(t *testing.T) {
+	type consoleCase struct {
+		Args []jsArg
+		Out  string
+	}
+	cases := readTable[consoleCase](t, "objects.json")
+	stdout, stderr := captureOutput(t)
+	for _, layout := range []objectLayout{objectsByDeclaration, objectsOrdered, objectsByTypeOrder} {
+		for _, c := range cases {
+			refs := map[int]any{}
+			args := make([]any, len(c.Args))
+			descs := make([]string, len(c.Args))
+			for i, a := range c.Args {
+				args[i] = a.valueIn(t, refs, layout)
+				descs[i] = describe(args[i])
+			}
+			ConsoleLog(args...)
+			ConsoleError(args...)
+			stdio.flush()
+			if got := stdout.String(); got != c.Out {
+				t.Errorf("layout %d: ConsoleLog(%s)\n got %q\nwant %q", layout, strings.Join(descs, ", "), got, c.Out)
+			}
+			if got := stderr.String(); got != c.Out {
+				t.Errorf("layout %d: ConsoleError(%s)\n got %q\nwant %q", layout, strings.Join(descs, ", "), got, c.Out)
+			}
+			stdout.Reset()
+			stderr.Reset()
+		}
+	}
+	if len(cases) < 300 {
+		t.Errorf("objects.json has %d cases, want at least 300", len(cases))
+	}
+}
+
 func TestConsoleBasics(t *testing.T) {
 	negZero := 0.0
 	negZero = -negZero

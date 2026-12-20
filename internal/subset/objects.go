@@ -102,6 +102,9 @@ func (v *validator) propertySignature(n *ast.Node) bool {
 	if !ast.IsIdentifier(name) {
 		return v.propertyName(name)
 	}
+	if name.Text() == "__proto__" {
+		return v.reject(name, msgProtoProperty)
+	}
 	if p.Type == nil {
 		return v.reject(n, "A property without a type annotation is not supported.")
 	}
@@ -188,9 +191,15 @@ func (v *validator) propertyAssignment(n *ast.Node) bool {
 	if !ast.IsIdentifier(n.Name()) {
 		return v.propertyName(n.Name())
 	}
+	if n.Name().Text() == "__proto__" {
+		return v.reject(n.Name(), msgProtoProperty)
+	}
 	v.walk(n.Initializer())
 	return false
 }
+
+// msgProtoProperty rejects a property named __proto__.
+const msgProtoProperty = "A property named '__proto__' is not supported: in an object literal, '__proto__: v' sets the object's prototype rather than creating a property, and reading 'o.__proto__' reads the prototype."
 
 // propertyName rejects a property name that is not an identifier: a
 // string or numeric literal, or a computed name (which the allow-list
@@ -207,6 +216,9 @@ func (v *validator) propertyName(name *ast.Node) bool {
 // a variable, parameter or function of the program (not a library global
 // such as NaN: write NaN: NaN).
 func (v *validator) shorthandPropertyAssignment(n *ast.Node) bool {
+	if n.Name().Text() == "__proto__" {
+		return v.reject(n.Name(), msgProtoProperty)
+	}
 	s := v.c.ShorthandAssignmentValueSymbol(n)
 	if s.IsZero() || isLibrary(s) {
 		return v.reject(n, "A shorthand property is supported only for a variable, parameter or function of the program: write '%s: %s' instead.", n.Name().Text(), n.Name().Text())

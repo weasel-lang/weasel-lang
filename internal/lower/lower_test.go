@@ -1312,3 +1312,52 @@ console.log(f(), t.at === anon, anon.x, anon.y, n, t.note);
 	lacks(t, src, "type P ", "Obj_", "type Point_2")
 	wantOutput(t, source, "y\nx\n2 true 10 1 3 set\n")
 }
+
+// TestObjectOrder checks the property order analysis (WSL-I-0005 decision
+// B): a printed struct whose literals all write one order, and none of
+// whose optional properties is assigned later, stores no order (the common
+// case adds nothing to the struct), even where that order is not the
+// declaration's; literals in two orders, or an optional property assigned
+// later, give each object its own order; a struct that is never printed gets
+// no methods; and printing goes through the generated rt.Object methods.
+func TestObjectOrder(t *testing.T) {
+	source := `interface Point { x: number; y: number }
+interface Flipped { a: number; b: string }
+interface Mixed { m: number; n: number }
+interface Later { k: number; opt?: string }
+interface Hidden { h: number; g: number }
+const p: Point = { x: 1, y: 2 };
+const f: Flipped = { b: "b", a: 1 };
+const f2: Flipped = { b: "c", a: 2 };
+const m1: Mixed = { m: 1, n: 2 };
+const m2: Mixed = { n: 3, m: 4 };
+const l: Later = { k: 1 };
+l.opt = "late";
+const h: Hidden = { g: 1, h: 2 };
+console.log(p, f, f2, m1, m2, l, h.g);
+`
+	src := generate(t, source)
+	contains(t, src,
+		// One order, the declaration's: nothing in the struct, nor in the table.
+		"type Point struct {\n\tx float64\n\ty float64\n}",
+		"var Point_js = rt.ObjectType{Props: []rt.Prop{{Name: \"x\"}, {Name: \"y\"}}}",
+		"p := &Point{x: 1.0, y: 2.0}",
+		// One order, not the declaration's: the table holds it.
+		"type Flipped struct {\n\ta float64\n\tb string\n}",
+		"var Flipped_js = rt.ObjectType{Props: []rt.Prop{{Name: \"a\"}, {Name: \"b\"}}, Order: \"\\x01\\x00\"}",
+		// Two orders: each object carries its own.
+		"type Mixed struct {\n\tm       float64\n\tn       float64\n\tjsOrder rt.Order\n}",
+		"m1 := &Mixed{m: 1.0, n: 2.0, jsOrder: \"\\x00\\x01\"}",
+		"m2 := &Mixed{n: 3.0, m: 4.0, jsOrder: \"\\x01\\x00\"}",
+		"Ordered: true}",
+		"func (o *Mixed) JSOrder() rt.Order {\n\treturn o.jsOrder\n}",
+		// An optional property assigned later.
+		"l := &Later{k: 1.0, jsOrder: \"\\x00\"}",
+		"l.opt = rt.Some[string](\"late\")\n\t\tl.jsOrder.Add(1)",
+		"{Name: \"opt\", Optional: true}",
+		"func (o *Point) JSObject() *rt.ObjectType {\n\tif o == nil {\n\t\treturn nil\n\t}\n\treturn &Point_js\n}",
+		"func (o *Point) JSProp(i int) any {\n\tswitch i {\n\tcase 0:\n\t\treturn o.x\n\tcase 1:\n\t\treturn o.y\n\t}\n\treturn nil\n}",
+	)
+	lacks(t, src, "func (o *Point) JSOrder", "func (o *Flipped) JSOrder", "Hidden_js", "func (o *Hidden)")
+	wantOutput(t, source, "{ x: 1, y: 2 } { b: 'b', a: 1 } { b: 'c', a: 2 } { m: 1, n: 2 } { n: 3, m: 4 } { k: 1, opt: 'late' } 1\n")
+}

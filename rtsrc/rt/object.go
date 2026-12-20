@@ -1,0 +1,128 @@
+package rt
+
+import "strings"
+
+// Objects: the structs that generated code declares for data shapes (and,
+// later, classes) describe themselves to the console functions through
+// generated methods (Object) and a table per struct (ObjectType), without
+// reflection.
+//
+// An object's properties are listed in its property order, which in
+// JavaScript is the order in which they were created: the order written in
+// its object literal, with an optional property that was first assigned
+// later appended. Where the compiler proves that every object of a struct
+// has its properties in one order, the order is the ObjectType's; otherwise
+// each object carries its own (an Order field, see OrderedObject).
+
+// ObjectType describes the struct of an object for printing: the
+// properties, and the order in which they are listed.
+type ObjectType struct {
+	// Name is the class name that util.inspect writes before the braces
+	// (P { x: 1 }), or "" for a plain object ({ x: 1 }).
+	Name string
+	// Props are the properties, indexed as Object.JSProp indexes them.
+	Props []Prop
+	// Order is the order of the properties when the objects do not carry
+	// their own (Ordered is false): each rune is an index into Props. ""
+	// means the order of Props.
+	Order string
+	// Ordered reports that each object carries its own property order: the
+	// objects are OrderedObjects.
+	Ordered bool
+}
+
+// Prop describes a property of an ObjectType.
+type Prop struct {
+	// Name is the property's name.
+	Name string
+	// Optional reports an optional property (p?: T), which is missing,
+	// rather than present holding undefined, where its value is absent.
+	Optional bool
+	// Hidden reports a property that is not printed, such as a #private
+	// field.
+	Hidden bool
+	// Nulls marks the depths of the property's value at which absent
+	// values are null rather than undefined, as WithNulls does for a
+	// console argument: bit 0 for the value itself, bit 1 for its
+	// elements, and so on.
+	Nulls uint64
+}
+
+// Object is implemented by the struct pointer of every data shape that a
+// program may print.
+type Object interface {
+	// JSObject returns the description of the object's struct, or nil if
+	// the pointer is nil (the absent value).
+	JSObject() *ObjectType
+	// JSProp returns the value of the property i of the ObjectType's
+	// Props, in its Go representation (a float64, string, bool, Opt,
+	// Nullish, *Array, Object, …).
+	JSProp(i int) any
+}
+
+// OrderedObject is an Object that carries its own property order.
+type OrderedObject interface {
+	Object
+	// JSOrder returns the indices of the object's properties (into the
+	// ObjectType's Props) in property order.
+	JSOrder() Order
+}
+
+// Order is the property order of an object: the index of each of its
+// properties, in order, as a rune. Generated code sets it to a constant
+// where an object literal creates the object, and adds a property's index
+// where a missing optional property is first assigned.
+type Order string
+
+// Add appends the property index i to o, unless o already holds it:
+// assigning a property that exists keeps its position.
+func (o *Order) Add(i int) {
+	if !strings.ContainsRune(string(*o), rune(i)) {
+		*o += Order(rune(i))
+	}
+}
+
+// jsObject is an object as a JavaScript value (see toJS): its properties
+// are converted by toJS when they are read.
+type jsObject struct {
+	o Object
+	t *ObjectType
+}
+
+// property is a property of a jsObject: its name and its JavaScript value.
+type property struct {
+	name  string
+	value any
+}
+
+// props returns the properties of o that util.inspect and JSON.stringify
+// list, in property order: not the hidden ones, nor the missing optional
+// ones.
+func (o jsObject) props() []property {
+	order := o.t.Order
+	if o.t.Ordered {
+		order = string(o.o.(OrderedObject).JSOrder())
+	}
+	out := make([]property, 0, len(o.t.Props))
+	add := func(i int) {
+		p := &o.t.Props[i]
+		if p.Hidden {
+			return
+		}
+		v := toJS(o.o.JSProp(i), p.Nulls, 0)
+		if _, missing := v.(UndefinedType); missing && p.Optional {
+			return
+		}
+		out = append(out, property{name: p.Name, value: v})
+	}
+	if order == "" && !o.t.Ordered {
+		for i := range o.t.Props {
+			add(i)
+		}
+		return out
+	}
+	for _, r := range order {
+		add(int(r))
+	}
+	return out
+}

@@ -851,7 +851,7 @@ func (v *validator) call(n *ast.Node) bool {
 		if t := v.typeOf(e); v.holdsError(t) {
 			v.report(diag.UnsupportedLibrary, e, msgPrintError, v.str(t))
 		} else if !v.isPrintable(t) && !v.anyIn(t) {
-			v.report(diag.UnsupportedLibrary, e, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays of these.", v.str(t))
+			v.report(diag.UnsupportedLibrary, e, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays and objects of these (not functions or errors inside them).", v.str(t))
 		}
 	}
 	return false

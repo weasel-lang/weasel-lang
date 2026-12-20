@@ -765,6 +765,7 @@ func (l *lowerer) call(n *tsast.Node) value {
 					return rtSel("Undefined")
 				}
 				x := l.typed(v, v.rep, args[i])
+				l.checkPrinted(v.rep, args[i])
 				if depths := nullDepths(v.rep, 0, nil); len(depths) > 0 {
 					x = rtCall("WithNulls", append([]ast.Expr{x}, depths...)...)
 				}
@@ -798,6 +799,7 @@ func (l *lowerer) spreadAny(e *tsast.Node) value {
 		l.internal(e, "spreading a value of representation %s", src.rep.Describe())
 		return bad(src.rep)
 	}
+	l.checkPrinted(src.rep.Elem(), e)
 	depths := nullDepths(src.rep.Elem(), 0, nil)
 	if len(depths) == 0 {
 		return value{x: rtCall("SpreadAny", src.x), rep: src.rep}

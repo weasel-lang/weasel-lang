@@ -59,7 +59,7 @@
 //
 // Every other type (unknown outside ValueOf, any, never, bigint, symbol, other object types,
 // tuples, enums, intersections, type parameters, other unions, recursive
-// types, and void, undefined or null outside the places above) is not supported
+// types other than data shapes, and void, undefined or null outside the places above) is not supported
 // yet: the Mapper returns an *Unsupported error naming the TypeScript type as
 // tsc writes it, and Mapper.At or Unsupported.Diagnostic turn it into a
 // WSL2001 diagnostic at the use site. The Mapper never panics on a type it
@@ -83,8 +83,7 @@
 // A data shape is an object type whose symbol is an interface, a type
 // literal or an object literal that the program declares (not the library),
 // with at least one property ('{}' also admits primitives), only properties
-// (no methods, accessors, call, construct or index signatures), and no
-// recursion yet. It maps to a Shape, the Go struct S used as *S (KindStruct),
+// (no methods, accessors, call, construct or index signatures). It maps to a Shape, the Go struct S used as *S (KindStruct),
 // one per structure (WSL-I-0005 decision A): two shapes with the same
 // property names, the same optionality and the same representations are
 // the same Shape, whatever their names, and Reps of it are Equal. The key
@@ -97,6 +96,22 @@
 // reference that may be nil, where the absent value is the missing property.
 // p?: T | undefined, which could be missing or present holding undefined,
 // is not supported yet.
+//
+// A data shape may refer to itself, directly or through arrays, optional
+// properties and other shapes (interface L { next: L | null }): while a
+// shape is mapped, a reference to its own type gives the shape being built
+// (Mapper.recursive). Such a shape is Recursive: it is a struct of its own,
+// keyed by its type rather than by its structure, so two recursive
+// declarations of the same structure are two structs (an exception to
+// decision A, which would need a comparison of the cyclic structures), and
+// rule 5 rejects assigning one to the other. A shape that merely holds a
+// recursive one is shared by structure as usual.
+//
+// A struct's Go field names never collide with the methods and the order
+// field that printing adds (ObjectMethod, PropMethod, OrderMethod,
+// OrderField), which the field names avoid. A shape whose objects carry
+// their own property order (Shape.SetOrdered, decided by the lowering) has
+// the field jsOrder rt.Order.
 //
 // A shape is named after its first named declaration: the lowering calls
 // Mapper.DeclareShape for every interface and type alias in source order

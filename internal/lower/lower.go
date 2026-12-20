@@ -90,6 +90,9 @@ type lowerer struct {
 	// try collects the exits of the try statement whose block is being
 	// lowered, if any, in the function being lowered (see tryStmt).
 	try *tryExits
+	// objs holds what printing objects needs to know about the program's
+	// objects (see print.go).
+	objs *objectFacts
 }
 
 // function is what lowering needs to know about the function whose body it

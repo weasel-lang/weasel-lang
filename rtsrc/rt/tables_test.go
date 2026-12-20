@@ -5,7 +5,9 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -53,10 +55,125 @@ type jsArg struct {
 	Undefined bool        `json:"undefined"`
 	Null      bool        `json:"null"`
 	A         *[]jsArg    `json:"a"`
+	// In objects.json: an object's properties (name and value), its class
+	// name, the id of an array or object, and a reference to one met
+	// before.
+	O    *[]jsProp `json:"o"`
+	Name string    `json:"name"`
+	ID   *int      `json:"id"`
+	Ref  *int      `json:"ref"`
 }
+
+// jsProp is a property of an object in a reference table: [name, value].
+type jsProp [2]json.RawMessage
 
 func (a jsArg) value(t *testing.T) any {
 	t.Helper()
+	return a.valueIn(t, map[int]any{}, objectsByDeclaration)
+}
+
+// objectLayout chooses how a test builds the ObjectType of an object of a
+// reference table, so that every way the runtime finds a property order is
+// tested: from the object (Ordered), or from the type in the order of its
+// Props, or in the order of its Order.
+type objectLayout int
+
+const (
+	objectsByDeclaration objectLayout = iota // Props in property order
+	objectsOrdered                           // Props sorted by name, order in the object
+	objectsByTypeOrder                       // Props reversed, order in the ObjectType
+)
+
+// testObject is an Object (and OrderedObject) built from a reference table.
+type testObject struct {
+	t     *ObjectType
+	vals  []any
+	order Order
+}
+
+func (o *testObject) JSObject() *ObjectType {
+	if o == nil {
+		return nil
+	}
+	return o.t
+}
+func (o *testObject) JSProp(i int) any { return o.vals[i] }
+func (o *testObject) JSOrder() Order   { return o.order }
+
+// valueIn decodes a with the arrays and objects decoded so far, by id, in
+// refs.
+func (a jsArg) valueIn(t *testing.T, refs map[int]any, layout objectLayout) any {
+	t.Helper()
+	switch {
+	case a.Ref != nil:
+		v, ok := refs[*a.Ref]
+		if !ok {
+			t.Fatalf("reference to %d before its definition", *a.Ref)
+		}
+		return v
+	case a.O != nil:
+		o := &testObject{t: &ObjectType{Name: a.Name}}
+		if a.ID != nil {
+			refs[*a.ID] = o
+		}
+		type prop struct {
+			name string
+			v    any
+		}
+		var props []prop
+		for _, p := range *a.O {
+			var name string
+			var v jsArg
+			if err := json.Unmarshal(p[0], &name); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(p[1], &v); err != nil {
+				t.Fatal(err)
+			}
+			props = append(props, prop{name, v.valueIn(t, refs, layout)})
+		}
+		// pos[i] is the index in Props of the property i in property order.
+		pos := make([]int, len(props))
+		for i := range pos {
+			pos[i] = i
+		}
+		switch layout {
+		case objectsOrdered:
+			slices.SortStableFunc(pos, func(i, j int) int { return strings.Compare(props[i].name, props[j].name) })
+			// pos now lists the properties by name; invert it.
+			byName := slices.Clone(pos)
+			for k, i := range byName {
+				pos[i] = k
+			}
+			o.t.Ordered = true
+		case objectsByTypeOrder:
+			for i := range pos {
+				pos[i] = len(props) - 1 - i
+			}
+		}
+		o.t.Props = make([]Prop, len(props))
+		o.vals = make([]any, len(props))
+		var order []rune
+		for i, p := range props {
+			o.t.Props[pos[i]] = Prop{Name: p.name}
+			o.vals[pos[i]] = p.v
+			order = append(order, rune(pos[i]))
+		}
+		switch layout {
+		case objectsOrdered:
+			o.order = Order(order)
+		case objectsByTypeOrder:
+			o.t.Order = string(order)
+		}
+		return o
+	case a.A != nil && a.ID != nil:
+		arr := NewArray[any]()
+		refs[*a.ID] = arr
+		for _, e := range *a.A {
+			arr.Push(e.valueIn(t, refs, layout))
+		}
+		return arr
+	}
 	switch {
 	case a.N != nil:
 		return a.N.float(t)
@@ -71,7 +188,7 @@ func (a jsArg) value(t *testing.T) any {
 	case a.A != nil:
 		elems := make([]any, len(*a.A))
 		for i, e := range *a.A {
-			elems[i] = e.value(t)
+			elems[i] = e.valueIn(t, refs, layout)
 		}
 		return NewArray(elems...)
 	}
@@ -93,10 +210,13 @@ func describe(v any) string {
 		return "Undefined"
 	case NullType:
 		return "Null"
-	case *Array[any]:
+	case *Array[any], *testObject:
 		s := format([]any{"%j", v})
 		if len(s) > 60 {
 			s = s[:60] + "..."
+		}
+		if _, ok := v.(*testObject); ok {
+			return "object " + s
 		}
 		return "array " + s
 	}

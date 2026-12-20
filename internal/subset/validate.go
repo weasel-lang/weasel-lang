@@ -131,13 +131,41 @@ func (v *validator) isPrimitive(t tsc.Type) bool {
 
 // isPrintable reports whether console.log prints a value of type t as the
 // runtime does: a type whose representation is a primitive, null or
-// undefined, one of these that may be null or undefined, or an array of
-// printable elements, which may be null or undefined itself.
+// undefined, one of these that may be null or undefined, an array of
+// printable elements or an object (a data shape) of printable properties,
+// either of which may be null or undefined itself. A function or an error
+// inside an object is not printable: Node.js prints a function's name and
+// an error's stack.
 func (v *validator) isPrintable(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
-	return err == nil && printableRep(r)
+	return err == nil && inspectableRep(r, map[*typemap.Shape]bool{})
 }
 
+// inspectableRep reports whether r is printable (see isPrintable); seen
+// holds the shapes being checked, which a recursive shape meets again.
+func inspectableRep(r typemap.Rep, seen map[*typemap.Shape]bool) bool {
+	switch r.Kind() {
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
+		return inspectableRep(r.Elem(), seen)
+	case typemap.KindStruct:
+		s := r.Shape()
+		if seen[s] {
+			return true
+		}
+		seen[s] = true
+		for _, f := range s.Fields() {
+			if !inspectableRep(f.Rep, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return printableRep(r)
+}
+
+// printableRep reports whether r is a primitive, null or undefined, or an
+// optional value or array of these: a value that String() converts as the
+// runtime does.
 func printableRep(r typemap.Rep) bool {
 	switch r.Kind() {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool,

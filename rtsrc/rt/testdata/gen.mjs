@@ -13,6 +13,10 @@
 //   strings.json  String.prototype methods (includes, startsWith, endsWith,
 //                 replace, replaceAll, split, trim, trimStart, trimEnd,
 //                 repeat) and the comparison s < t
+//   numconv.json  Number, parseFloat, parseInt, toFixed and Math functions
+//   objects.json  what console.log writes for arguments that are or hold
+//                 objects (util.inspect's layout of objects, circular
+//                 references, and %s, %j, %o, %O, %d of objects)
 //
 // Run it with the pinned Node.js (see README.md) from the repository root:
 //
@@ -25,7 +29,10 @@
 // NaN and the infinities survive JSON. A string argument is {"s": string}. It
 // must be well-formed UTF-16: weasel-ts strings are UTF-8 and cannot hold a
 // lone surrogate (WSL-A-0004). null is {"null": true} and an array
-// {"a": [elements]}.
+// {"a": [elements]}. In objects.json, an object is {"o": [[name, value],
+// ...], "id": n}, with "name": its class name if it has one, and each array
+// has an "id" too; an array or object met again (in the same argument
+// list) is {"ref": n}, so that circular structures survive JSON.
 
 import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -64,7 +71,7 @@ function nextFloat() { // in [0, 1)
   return Number(next64() >> 11n) / 2 ** 53;
 }
 
-function encodeArg(v) {
+function encodeArg(v, ids) {
   switch (typeof v) {
     case 'number': return { n: bits(v) };
     case 'string':
@@ -74,7 +81,16 @@ function encodeArg(v) {
     case 'undefined': return { undefined: true };
     case 'object':
       if (v === null) return { null: true };
-      if (Array.isArray(v)) return { a: v.map(encodeArg) };
+      if (ids !== undefined) {
+        if (ids.has(v)) return { ref: ids.get(v) };
+        const id = ids.size;
+        ids.set(v, id);
+        if (Array.isArray(v)) return { a: v.map((e) => encodeArg(e, ids)), id };
+        const o = { o: Object.entries(v).map(([k, e]) => [k, encodeArg(e, ids)]), id };
+        if (v.constructor !== Object) o.name = v.constructor.name;
+        return o;
+      }
+      if (Array.isArray(v)) return { a: v.map((e) => encodeArg(e)) };
   }
   throw new Error(`unsupported argument ${v}`);
 }
@@ -189,17 +205,31 @@ for (const s of quoteStrings) {
 // really write, by running all cases through them in a child process.
 const child = `
 const cases = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+let refs;
 const decode = (a) => 'n' in a ? (() => { const v = new DataView(new ArrayBuffer(8)); v.setBigUint64(0, BigInt('0x' + a.n)); return v.getFloat64(0); })()
-  : 's' in a ? a.s : 'u' in a ? String.fromCharCode(...a.u) : 'b' in a ? a.b : 'null' in a ? null : 'a' in a ? a.a.map(decode) : undefined;
-for (const c of cases) console.log(...c.map(decode));
-for (const c of cases) console.error(...c.map(decode));
+  : 's' in a ? a.s : 'u' in a ? String.fromCharCode(...a.u) : 'b' in a ? a.b : 'null' in a ? null
+  : 'ref' in a ? refs.get(a.ref)
+  : 'a' in a ? (() => { const r = []; if ('id' in a) refs.set(a.id, r); for (const e of a.a) r.push(decode(e)); return r; })()
+  : 'o' in a ? (() => {
+    const r = a.name === undefined ? {} : new ({ [a.name]: class {} })[a.name]();
+    refs.set(a.id, r);
+    for (const [k, e] of a.o) r[k] = decode(e);
+    return r;
+  })()
+  : undefined;
+const args = (c) => { refs = new Map(); return c.map(decode); };
+for (const c of cases) console.log(...args(c));
+for (const c of cases) console.error(...args(c));
 `;
 
 // consoleTable checks that console.log and console.error write util.format's
 // result for each case and writes the table.
-function consoleTable(name, cases) {
+function consoleTable(name, cases, withIds = false) {
   const expected = cases.map((args) => Buffer.from(format(...args) + '\n', 'utf8'));
-  const encodedCases = cases.map((args) => args.map(encodeArg));
+  const encodedCases = cases.map((args) => {
+    const ids = withIds ? new Map() : undefined;
+    return args.map((a) => encodeArg(a, ids));
+  });
   const run = spawnSync(process.execPath, ['-e', child], {
     input: JSON.stringify(encodedCases),
     maxBuffer: 1 << 30,
@@ -656,3 +686,85 @@ for (const x of [0, -0, 1.25, -1.25, 5e-324, 123.456, 1e20, 0.1, NaN, -Infinity]
   }
 }
 write('numconv.json', numCases);
+
+// ---- objects -------------------------------------------------------------------
+//
+// objects.json: console.log of objects, which util.inspect lays out as it
+// does arrays, with each property's name (quoted where it is not an ASCII
+// identifier) and the class name, if any; [Object] beyond depth 2; and
+// circular references as <ref *n> and [Circular *n]. The property names
+// include some that the subset cannot write (quoted ones), as the runtime
+// prints any name. Strings are ASCII or from U+00A0 to U+052F, as in
+// inspect.json.
+
+function named(name, props) {
+  const o = new ({ [name]: class {} })[name]();
+  return Object.assign(o, props);
+}
+const circular = () => { const o = { a: 1, self: null }; o.self = o; return o; };
+const mutual = () => {
+  const a = { name: 'a', other: null };
+  const b = { name: 'b', other: a, again: a };
+  a.other = b;
+  return a;
+};
+const through = () => { const n = { kids: [] }; n.kids.push(n, { up: n }, n); return n; };
+const sharedArray = () => {
+  const xs = [1];
+  const o = { xs, inner: { xs, deep: { xs } } };
+  xs.push(o);
+  return o;
+};
+const objectCases = [
+  [{}], [{ a: 1 }], [{ a: 1, b: 'x' }], [{ b: 'x', a: 1 }], [{ u: undefined, n: null, z: -0, nan: NaN, inf: -Infinity }],
+  [{ t: true, f: false }], [{ s: "it's", q: '"\'`', nl: 'a\nb', tab: '\t', bs: '\\' }],
+  [{ 'a-b': 1, $x: 2, café: 3, _: 4, A1: 5, '1a': 6, '': 7, "it's": 8, 'sp ace': 9, 'Ωμέγα': 10, __proto__x: 11 }],
+  [{ a: { b: { c: { d: { e: 1 } } } } }], [{ a: { b: { c: {} } } }], [{ a: { b: { c: [] } } }], [{ a: { b: { c: [1] } } }],
+  [{ a: [[[1]]] }], [{ a: [[[[1]]]] }], [[{ a: { b: { c: 1 } } }]], [[[{ a: 1 }]]], [[[[{ a: 1 }]]]], [[[[{}]]]],
+  [{ xs: [1, 2, 3], ys: [], o: {} }], [[{}, {}, { a: 1 }]], [[{ a: 1 }, 2, 'x', null, undefined, [3]]],
+  [{ long: 'x'.repeat(100) }], [{ long: 'y'.repeat(60) }], [{ a: { long: 'z'.repeat(70) } }], [{ lines: 'line one\nline two\n'.repeat(3) }],
+  [{ alpha: 'aaaaaaaaaaaaaaaaaaaa', beta: 'bbbbbbbbbbbbbbbbbbbb', gamma: 'cccccccccccccccccccc', d: 1 }],
+  [{ alpha: 'aaaaaaaaaaaaaaaaaaaa', beta: 'bbbbbbbbbbbbbbbbbbbb', gamma: 'ccccccccccccccccc', d: 1 }],
+  [{ alpha: 'aaaaaaaaaaaaaaaaaaaa', beta: 'bbbbbbbbbbbbbbbbbbbb', gamma: 'cccccccccccccccc', d: 1 }],
+  [range(30, (i) => ({ id: i }))], [range(7, (i) => ({ i }))], [range(8, (i) => ({ name: 'n' + i, v: i * 1.5 }))],
+  [range(101, (i) => ({ i }))], [Object.fromEntries(range(30, (i) => ['k' + i, i]))], [Object.fromEntries(range(5, (i) => ['k' + i, range(i, (j) => j)]))],
+  [{ a: 1, b: { c: 2, d: { e: 3, f: { g: 4 } } }, h: [{ i: 5 }] }],
+  [named('P', { x: 1, y: 2 })], [named('P', {})], [{ p: named('P', { x: 1 }) }], [{ a: { b: { p: named('Point', { x: 1 }) } } }],
+  [[named('Q', { v: [1, 2] }), named('Q', { v: [] })]], [named('Ωmega', { a: 1 })],
+  [circular()], [mutual()], [through()], [sharedArray()], [[circular(), circular()]], [{ c: circular(), m: mutual() }],
+  ['%s', { a: 1, b: { c: 2 }, d: [3] }], ['%s', {}], ['%s', [{ a: 1 }]], ['%s', named('P', { x: { y: 1 } })], ['%s', circular()],
+  ['%j', { a: 1, u: undefined, n: null, z: -0, nan: NaN, xs: [undefined, { b: 'q"' }] }], ['%j', {}], ['%j', circular()], ['%j', through()],
+  ['%j', sharedArray()], ['%j', { a: { b: { c: { d: { e: 1 } } } } }], ['%j', named('P', { x: 1 })],
+  ['%o', { a: [1, 2], b: { c: { d: { e: { f: { g: 1 } } } } } }], ['%o', circular()], ['%o', range(8, (i) => ({ i }))],
+  ['%O', { a: { b: { c: { d: 1 } } } }], ['%d', { a: 1 }], ['%i', { a: 1 }], ['%f', {}], ['%d', [{}]], ['%c%s', { a: 1 }, { b: 2 }],
+  ['obj:', { a: 1 }, 'arr:', [{ b: 2 }], null], [{ a: 1 }, { b: 2 }],
+];
+const keyPool = ['a', 'b', 'id', 'name', 'value', 'x', 'y', 'longPropertyName', 'item_count', 'é', 'a-b', '$k', 'k2'];
+function randomObject(depth) {
+  const n = [0, 1 + nextInt(3), 1 + nextInt(8), 8 + nextInt(20)][nextInt(depth === 0 ? 4 : 3)];
+  const o = {};
+  for (let i = 0; i < n; i++) {
+    let k = keyPool[nextInt(keyPool.length)];
+    if (k in o) k += i;
+    o[k] = randomValue(depth + 1);
+  }
+  return o;
+}
+function randomValue(depth) {
+  switch (nextInt(depth < 5 ? 10 : 7)) {
+    case 0: return nextInt(1000);
+    case 1: return (nextInt(2) ? -1 : 1) * nextFloat() * 10 ** (nextInt(30) - 10);
+    case 2: case 3: return randomString();
+    case 4: return nextInt(2) === 1;
+    case 5: return [null, undefined, -0, NaN][nextInt(4)];
+    case 6: return nextInt(2) ? 'short' : '';
+    case 7: case 8: return randomObject(depth);
+    default: return range(nextInt(10), () => (nextInt(2) ? randomObject(depth + 1) : randomValue(depth + 1)));
+  }
+}
+for (let i = 0; i < 300; i++) {
+  const spec = ['', '', '', '', '%s', '%o', '%j'][nextInt(7)];
+  const o = nextInt(4) === 0 ? range(nextInt(12), () => randomObject(1)) : randomObject(0);
+  objectCases.push(spec === '' ? [o] : [spec, o]);
+}
+consoleTable('objects.json', objectCases, true);

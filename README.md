@@ -25,9 +25,10 @@ results Go reproduces exactly), and exceptions from
 including `return`, `break` and `continue` out of `try` and `catch` blocks,
 but not out of `finally` blocks), and the first constructs of
 [`WSL-I-0005`](.vloom/WSL-I-0005.md) (data shapes: interfaces and type
-aliases with only properties, object type literals, object literals,
-property reads and writes, optional properties, and identity with `===`;
-printing objects is not supported yet), to
+aliases with only properties, recursive ones included, object type
+literals, object literals, property reads and writes, optional properties,
+identity with `===`, and `console.log` of objects as Node.js prints them,
+with each object's own property order and circular references), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
