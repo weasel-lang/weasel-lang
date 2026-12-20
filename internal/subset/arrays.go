@@ -38,7 +38,8 @@ var callbackMethods = map[string]bool{
 // arrayCall checks a call of the array method member (one of arrayMethods),
 // beyond what the checker has checked:
 //
-//   - reduce needs an initial value, and no callback method takes a thisArg;
+//   - no callback method takes a thisArg (reduce's second argument is its
+//     initial value; without one it throws on an empty array, WSL-T-0015);
 //   - spread arguments only where they fill the items of push, unshift and
 //     splice;
 //   - indexOf, lastIndexOf and includes compare elements, which functions
@@ -55,9 +56,6 @@ func (v *validator) arrayCall(n *ast.Node, member string) bool {
 	callee := ast.SkipParentheses(n.Expression())
 	args := n.Arguments()
 	switch {
-	case member == "reduce" && len(args) == 1:
-		v.report(diag.UnsupportedLibrary, n, "'reduce' without an initial value is not supported yet: it throws on an empty array, and weasel-ts has no exceptions yet. Pass the initial value, as in 'xs.reduce((sum, x) => sum + x, 0)'.")
-		return false
 	case member == "reduce" && len(args) > 2,
 		member != "reduce" && callbackMethods[member] && len(args) > 1:
 		v.report(diag.UnsupportedLibrary, args[len(args)-1], "The 'thisArg' argument of '%s' is not supported yet: weasel-ts has no 'this'.", member)

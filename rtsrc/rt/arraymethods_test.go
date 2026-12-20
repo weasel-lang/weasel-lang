@@ -174,6 +174,25 @@ func TestIterationReadsLengthOnce(t *testing.T) {
 	if got := ArrayReduce(d, func(acc, v, i float64, arr *Array[float64]) float64 { arr.Push(100); return acc + v }, 0); got != 6 {
 		t.Errorf("reduce with push = %v, want 6", got)
 	}
+	if got := NewArray(1.0, 2, 3).Reduce(func(acc, v, i float64, arr *Array[float64]) float64 {
+		if i == 1 {
+			arr.Pop()
+		}
+		return acc + v
+	}); got != 3 {
+		t.Errorf("reduce without an initial value, with pop = %v, want 3", got)
+	}
+	if got := NewArray(1.0, 2).Reduce(func(acc, v, i float64, arr *Array[float64]) float64 { arr.Push(9); return acc + v }); got != 3 {
+		t.Errorf("reduce without an initial value, with push = %v, want 3", got)
+	}
+	if got := NewArray("a").Reduce(func(acc, v string, i float64, arr *Array[string]) string { return acc + v }); got != "a" {
+		t.Errorf("reduce of one element = %q, want a", got)
+	}
+	if e, ok := thrownError(func() {
+		NewArray[float64]().Reduce(func(acc, v, i float64, arr *Array[float64]) float64 { return acc + v })
+	}); !ok || e.String() != "TypeError: Reduce of empty array with no initial value" {
+		t.Errorf("reduce of an empty array threw %v, %v", e, ok)
+	}
 
 	// map traps where JavaScript's result would have a hole.
 	msg, trapped := trapMessage(func() {

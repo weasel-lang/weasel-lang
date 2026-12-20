@@ -39,6 +39,8 @@ func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
 		names:  map[tsc.Symbol]string{},
 		labels: map[*tsast.Node]label{},
 		tdz:    map[tsc.Symbol]string{},
+
+		noReturn: map[ast.Stmt]bool{},
 	}
 	defer func() {
 		// A panic here is a bug in weasel-ts or tsc; report it as one
@@ -82,6 +84,9 @@ type lowerer struct {
 	usesMath bool
 	// usesStrings records that the generated code calls package strings.
 	usesStrings bool
+	// noReturn holds the statements that call a function that never
+	// returns (see neverStmt), for completes.
+	noReturn map[ast.Stmt]bool
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -108,6 +113,10 @@ type value struct {
 	// pure reports that evaluating x has no effect and cannot fail, so it
 	// may be dropped (as the operand of a conversion to undefined).
 	pure bool
+	// never reports that x is a call of a function whose result type is
+	// never: it does not return, and has no Go value (rep is Void). See
+	// neverStmt and convert.
+	never bool
 }
 
 // --- Diagnostics ---
@@ -352,7 +361,8 @@ func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *as
 // undefined at its end, as in JavaScript. For any other result type the
 // checker has proved the end unreachable (a function of type number or
 // number | null must return one), and the body ends with a panic that Go
-// requires.
+// requires. So does a body whose end is unreachable because every path to
+// it throws (see completes): Go does not know that rt.Throw never returns.
 func (l *lowerer) implicitReturn(list []ast.Stmt, fn *tsast.Node) []ast.Stmt {
 	r := l.fn.result
 	if r.Kind() == typemap.KindVoid || isTerminatingList(list) {
@@ -361,6 +371,8 @@ func (l *lowerer) implicitReturn(list []ast.Stmt, fn *tsast.Node) []ast.Stmt {
 	end := fn.Body()
 	var s ast.Stmt
 	switch {
+	case !l.completesList(list):
+		s = &ast.ExprStmt{X: &ast.CallExpr{Fun: ident("panic"), Args: []ast.Expr{strLit("unreachable")}}}
 	case r.Kind() == typemap.KindOpt && r.Absent().Kind() == typemap.KindUndefined:
 		s = &ast.ReturnStmt{Results: []ast.Expr{typemap.NoneOf.Apply(nil, r)}}
 	case r.Kind() == typemap.KindNullish:

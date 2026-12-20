@@ -43,7 +43,11 @@ func (l *lowerer) expr(n *tsast.Node) value {
 	case tsast.KindPostfixUnaryExpression:
 		return l.incExpr(n)
 	case tsast.KindCallExpression:
-		return l.call(n)
+		v := l.call(n)
+		if l.c.TypeAtLocation(n).Kind() == tsc.KindNever {
+			v.never = true
+		}
+		return v
 	case tsast.KindPropertyAccessExpression:
 		return l.property(n)
 	case tsast.KindElementAccessExpression:
@@ -54,6 +58,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.arrowFunction(n)
 	case tsast.KindConditionalExpression:
 		return l.conditional(n)
+	case tsast.KindNewExpression:
+		return l.newError(n)
 	}
 	l.internal(n, "unexpected expression %s", describeKind(n))
 	return bad(typemap.Float64)
@@ -150,6 +156,11 @@ func (l *lowerer) reference(id *tsast.Node) value {
 func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	if v.rep.Equal(to) {
 		return v
+	}
+	if v.never && to.HasGoType() {
+		// A call that never returns, where a value is expected:
+		// func() T { f(); panic("unreachable") }().
+		return value{x: iife(l.goType(to, node), l.neverStmts(v, node)...), rep: to}
 	}
 	conv, ok := typemap.Convert(v.rep, to)
 	if !ok {
@@ -685,8 +696,9 @@ func (l *lowerer) concatValues(first *value, parts []concatPart) value {
 	return value{x: x, rep: typemap.String}
 }
 
-// toString lowers e, a string, number or boolean, and converts it to a
-// string as JavaScript's ToString does.
+// toString lowers e, a string, number, boolean or error, and converts it to
+// a string as JavaScript's ToString does (an error with
+// Error.prototype.toString, which rt.Error.String is).
 func (l *lowerer) toString(e *tsast.Node) value {
 	v := l.expr(e)
 	switch v.rep.Kind() {
@@ -696,6 +708,8 @@ func (l *lowerer) toString(e *tsast.Node) value {
 		return value{x: rtCall("NumberToString", v.x), rep: typemap.String}
 	case typemap.KindBool:
 		return value{x: rtCall("BoolToString", v.x), rep: typemap.String}
+	case typemap.KindError:
+		return value{x: methodCall(v.x, "String"), rep: typemap.String}
 	}
 	l.internal(e, "converting a value of representation %s to a string", v.rep)
 	return bad(typemap.String)
@@ -792,9 +806,13 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 }
 
 // property lowers the property access of the subset: the length of an
-// array, and the constants of Math and Number (see libraryConstant).
+// array, the constants of Math and Number (see libraryConstant), and the
+// message and name of an error (see errorMember).
 func (l *lowerer) property(n *tsast.Node) value {
 	if v, ok := l.libraryConstant(n); ok {
+		return v
+	}
+	if v, ok := l.errorMember(n); ok {
 		return v
 	}
 	if name := n.Name().Text(); name != "length" {

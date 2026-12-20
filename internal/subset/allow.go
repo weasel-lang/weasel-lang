@@ -65,7 +65,7 @@ func init() {
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts truthiness.ts assign.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
 		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts number_conversions.ts to_fixed.ts math.ts", check: (*validator).call},
-		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts number_conversions.ts to_fixed.ts math.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, and the members for numbers (numbers.go)
+		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts number_conversions.ts to_fixed.ts math.ts errors.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), and message and name of errors
 		ast.KindElementAccessExpression:  {conformance: "arrays.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.ts spread.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.ts math.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
@@ -109,6 +109,7 @@ func init() {
 
 		// The conditional operator, with a condition tested for truthiness,
 		// and '??' on a value that may be undefined.
+		ast.KindNewExpression:         {conformance: "errors.ts uncaught_toplevel.ts uncaught_nested.ts uncaught_closure.ts uncaught_empty.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError
 		ast.KindConditionalExpression: {conformance: "conditional.ts truthiness.ts", check: (*validator).conditional},
 		ast.KindQuestionToken:         {conformance: "conditional.ts"},
 		ast.KindColonToken:            {conformance: "conditional.ts"},
@@ -148,6 +149,7 @@ func init() {
 		ast.KindCaseClause:              {conformance: "switch.ts", check: (*validator).caseClause},
 		ast.KindDefaultClause:           {conformance: "switch.ts", check: (*validator).caseClause},
 		ast.KindReturnStatement:         {conformance: "functions.ts"},
+		ast.KindThrowStatement:          {conformance: "uncaught_toplevel.ts uncaught_nested.ts uncaught_closure.ts uncaught_empty.ts never.ts", check: (*validator).throwStatement}, // of Error, TypeError and RangeError
 
 		// Functions.
 		ast.KindFunctionDeclaration: {conformance: "functions.ts closures.ts sum.ts", check: (*validator).function},
@@ -161,13 +163,14 @@ func init() {
 		ast.KindStringKeyword:     {conformance: "types.ts"},
 		ast.KindBooleanKeyword:    {conformance: "types.ts"},
 		ast.KindVoidKeyword:       {conformance: "types.ts functions.ts"},
+		ast.KindNeverKeyword:      {conformance: "never.ts", check: (*validator).neverType}, // as a function's result type
 		ast.KindUndefinedKeyword:  {conformance: "types.ts undefined.ts"},
 		ast.KindLiteralType:       {conformance: "types.ts null.ts", check: (*validator).literalType}, // null included
 		ast.KindUnionType:         {conformance: "types.ts undefined.ts null.ts"},
 		ast.KindParenthesizedType: {conformance: "types.ts"},
 		ast.KindArrayType:         {conformance: "arrays.ts types.ts"},
-		ast.KindTypeOperator:      {conformance: "arrays.ts", check: (*validator).typeOperator},  // readonly T[]
-		ast.KindTypeReference:     {conformance: "arrays.ts", check: (*validator).typeReference}, // Array<T>
+		ast.KindTypeOperator:      {conformance: "arrays.ts", check: (*validator).typeOperator},            // readonly T[]
+		ast.KindTypeReference:     {conformance: "arrays.ts errors.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError
 		ast.KindFunctionType:      {conformance: "closures.ts types.ts parameters.ts", check: (*validator).functionType},
 	}
 }

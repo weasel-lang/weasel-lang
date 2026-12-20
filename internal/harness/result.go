@@ -26,6 +26,11 @@ const (
 	StdoutDiffers   ProblemKind = "stdout differs"
 	StderrDiffers   ProblemKind = "stderr differs"
 	ExitCodeDiffers ProblemKind = "exit code differs"
+	// UncaughtDiffers: the native program ended with an uncaught
+	// exception, and Node.js's standard error does not report the same
+	// error name and message; or Node.js ended with an uncaught exception
+	// and the native program did not.
+	UncaughtDiffers ProblemKind = "uncaught error differs"
 	// MissingDiagnostic: a rejection case's expected diagnostic was not
 	// reported.
 	MissingDiagnostic ProblemKind = "missing diagnostic"

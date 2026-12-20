@@ -133,6 +133,8 @@ func (l *lowerer) stmt(n *tsast.Node) []ast.Stmt {
 		return []ast.Stmt{at(l, l.jump(n), n)}
 	case tsast.KindReturnStatement:
 		return l.returnStmt(n)
+	case tsast.KindThrowStatement:
+		return []ast.Stmt{at(l, l.throwStmt(n), n)}
 	}
 	l.internal(n, "unexpected statement %s", describeKind(n))
 	return nil
@@ -580,7 +582,12 @@ func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 	if l.branches(e) {
 		return l.deliver(e, sink{kind: sinkReturn, rep: r})
 	}
-	v := l.convert(l.expr(e), r, e)
+	v := l.expr(e)
+	if v.never {
+		// return f(), f never returning: f() and the panic Go requires.
+		return l.neverStmts(v, e)
+	}
+	v = l.convert(v, r, e)
 	return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, n)}
 }
 
@@ -619,6 +626,8 @@ func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 // for its effects only.
 func (l *lowerer) discard(v value, e *tsast.Node) []ast.Stmt {
 	switch {
+	case v.never:
+		return []ast.Stmt{l.neverStmt(v, e)}
 	case v.rep.Kind() == typemap.KindVoid || isCall(v.x):
 		return []ast.Stmt{at(l, &ast.ExprStmt{X: v.x}, e)}
 	case v.x == nil || v.pure && v.k != nil:

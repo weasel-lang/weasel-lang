@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,9 @@ import (
 func TestTrapConstants(t *testing.T) {
 	if trapExitCode != rt.TrapExitCode {
 		t.Errorf("trapExitCode = %d, rt.TrapExitCode = %d", trapExitCode, rt.TrapExitCode)
+	}
+	if uncaughtExitCode != rt.UncaughtExitCode {
+		t.Errorf("uncaughtExitCode = %d, rt.UncaughtExitCode = %d", uncaughtExitCode, rt.UncaughtExitCode)
 	}
 }
 
@@ -49,6 +53,27 @@ func TestMatchExpectations(t *testing.T) {
 		}
 		if strings.Join(m, " ") != tt.missing || strings.Join(u, " ") != tt.unexpected {
 			t.Errorf("%s: missing %v, unexpected %v; want %q and %q", tt.name, m, u, tt.missing, tt.unexpected)
+		}
+	}
+}
+
+func TestUncaughtReport(t *testing.T) {
+	for _, tt := range []struct {
+		stderr string
+		code   int
+		want   []string // nil: not an uncaught exception
+	}{
+		{"Uncaught TypeError: boom\n    at main.ts:3\n", 1, []string{"TypeError: boom"}},
+		{"Uncaught Error\n", 1, []string{"Error"}},
+		{"Uncaught RangeError: multi\nline\n    at main.ts:1\n", 1, []string{"RangeError: multi", "line"}},
+		{"Uncaught x\nwarning\nUncaught TypeError: boom\n    at main.ts:3\n", 1, []string{"TypeError: boom"}},
+		{"Uncaught TypeError: boom\n    at main.ts:3\n", 70, nil},
+		{"weasel: runtime error: boom\n", 1, nil},
+		{"", 1, nil},
+	} {
+		got, ok := uncaughtReport(&Outcome{Stderr: tt.stderr, ExitCode: tt.code})
+		if ok != (tt.want != nil) || !slices.Equal(got, tt.want) {
+			t.Errorf("uncaughtReport(%q, %d) = %q, %v; want %q", tt.stderr, tt.code, got, ok, tt.want)
 		}
 	}
 }

@@ -54,6 +54,9 @@ const (
 	// KindNullOrUndefined is the type null | undefined, as a reference
 	// narrowed by x == null has it. Like KindUndefined it has no Go type.
 	KindNullOrUndefined
+	// KindError is *rt.Error, for the standard library's Error, TypeError
+	// and RangeError (and unions of them). A reference.
+	KindError
 )
 
 var kindNames = [...]string{
@@ -70,6 +73,7 @@ var kindNames = [...]string{
 	KindNull:      "null",
 
 	KindNullOrUndefined: "null-or-undefined",
+	KindError:           "error",
 }
 
 func (k Kind) String() string {
@@ -105,6 +109,9 @@ var (
 	// NullOrUndefined is the representation of an expression of type
 	// null | undefined.
 	NullOrUndefined = Rep{kind: KindNullOrUndefined}
+	// Error is *rt.Error, the representation of Error, TypeError and
+	// RangeError.
+	Error = Rep{kind: KindError}
 )
 
 // ArrayOf returns *rt.Array[elem].
@@ -214,9 +221,11 @@ func (r Rep) Result() Rep {
 }
 
 // IsReference reports whether r is a reference representation, whose absent
-// value (undefined) is Go's nil: Array and Func. A T | undefined over a
-// reference representation is represented by the reference itself.
-func (r Rep) IsReference() bool { return r.kind == KindArray || r.kind == KindFunc }
+// value (undefined) is Go's nil: Array, Func and Error. A T | undefined over
+// a reference representation is represented by the reference itself.
+func (r Rep) IsReference() bool {
+	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError
+}
 
 // IsValue reports whether r is a value representation, whose absent value
 // needs an rt.Opt: Float64, Bool, String, and Opt and Nullish themselves.
@@ -262,7 +271,7 @@ func (r Rep) Equal(o Rep) bool {
 }
 
 // GoType returns a new go/ast expression for r's Go type, with runtime types
-// qualified by RuntimePackage: float64, *rt.Array[string], rt.Opt[bool],
+// qualified by RuntimePackage: float64, *rt.Array[string], *rt.Error, rt.Opt[bool],
 // rt.Nullish[float64], func(float64, *rt.Array[string]) bool. It returns nil if r has no Go type
 // (see HasGoType). Each call builds fresh nodes, so the result can be placed
 // in a syntax tree without sharing.
@@ -272,6 +281,8 @@ func (r Rep) GoType() ast.Expr {
 		return ast.NewIdent(r.kind.String())
 	case KindArray:
 		return &ast.StarExpr{X: runtimeType("Array", r.elem.GoType())}
+	case KindError:
+		return &ast.StarExpr{X: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Error")}}
 	case KindOpt:
 		return runtimeType("Opt", r.elem.GoType())
 	case KindNullish:
@@ -309,6 +320,8 @@ func (r Rep) String() string {
 
 func (r Rep) write(b *strings.Builder) {
 	switch r.kind {
+	case KindError:
+		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindArray:
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.write(b)
@@ -353,6 +366,8 @@ func (r Rep) Describe() string {
 
 func (r Rep) describe(b *strings.Builder) {
 	switch r.kind {
+	case KindError:
+		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindArray:
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.describe(b)

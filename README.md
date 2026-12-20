@@ -100,7 +100,13 @@ named after the file or directory, without `.ts`. Names starting with `.` or
   byte-identical; each stream that differs is shown as a diff (`-` is Node.js,
   `+` is native). A native runtime trap (exit code 70, `weasel: runtime
   error: …`) always fails the case: a trap is a program error, not behaviour
-  to match. Each program may run for 10 s (`-case-timeout`); a hang fails the
+  to match. A program that ends with an uncaught exception (native exit code
+  1 and `Uncaught <name>: <message>` on standard error) must match Node.js's
+  standard output and exit code exactly, and Node.js's standard error must
+  contain the native report's name-and-message line (all of its lines, for a
+  message with line breaks) as a line of its own; the rest of standard error
+  (Node.js's source excerpt and stack trace) is not compared. A mismatch is
+  reported as `uncaught error differs`. Each program may run for 10 s (`-case-timeout`); a hang fails the
   case. Node.js major version 26 is required: if `node` is missing or another
   version, the test fails (`-node <path>` selects another binary). The
   generated Go module must also pass `go vet`. A case runs as a script, not

@@ -31,6 +31,7 @@ var plannedCases = []string{
 	"control_flow.ts",
 	"do_while.ts",
 	"equality.ts",
+	"errors.ts",
 	"for_of.ts",
 	"functions.ts",
 	"labels.ts",
@@ -38,6 +39,7 @@ var plannedCases = []string{
 	"logic.ts",
 	"logical_operands.ts",
 	"math.ts",
+	"never.ts",
 	"null.ts",
 	"nullish.ts",
 	"number_conversions.ts",
@@ -54,6 +56,10 @@ var plannedCases = []string{
 	"toplevel.ts",
 	"truthiness.ts",
 	"types.ts",
+	"uncaught_closure.ts",
+	"uncaught_empty.ts",
+	"uncaught_nested.ts",
+	"uncaught_toplevel.ts",
 	"undefined.ts",
 }
 
@@ -94,10 +100,10 @@ func TestAllowListNamesConformanceCases(t *testing.T) {
 func TestAllowListIsTheSlice(t *testing.T) {
 	for _, k := range []ast.Kind{
 		ast.KindClassDeclaration, ast.KindInterfaceDeclaration, ast.KindTypeAliasDeclaration, ast.KindEnumDeclaration,
-		ast.KindImportDeclaration, ast.KindExportDeclaration, ast.KindObjectLiteralExpression, ast.KindNewExpression,
+		ast.KindImportDeclaration, ast.KindExportDeclaration, ast.KindObjectLiteralExpression,
 		ast.KindFunctionExpression, ast.KindThisKeyword,
 		ast.KindForInStatement,
-		ast.KindThrowStatement, ast.KindTryStatement, ast.KindEmptyStatement,
+		ast.KindTryStatement, ast.KindEmptyStatement,
 		ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken,
 		ast.KindCommaToken, ast.KindInKeyword, ast.KindInstanceOfKeyword,
 		ast.KindAnyKeyword, ast.KindUnknownKeyword, ast.KindTupleType, ast.KindTypeLiteral, ast.KindNonNullExpression,

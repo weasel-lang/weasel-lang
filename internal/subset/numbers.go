@@ -84,6 +84,10 @@ func (v *validator) globalIdentifier(n *ast.Node, name string) bool {
 		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only when called directly, as in '%s(…)'.", name, name)
 	case name == "Math":
 		v.report(diag.UnsupportedLibrary, n, "'Math' is supported only in member accesses such as 'Math.floor(x)' and 'Math.PI'.")
+	case isErrorConstructor(v.c.SymbolAtLocation(n)) && isCallee(n):
+		v.report(diag.UnsupportedLibrary, n, "Calling '%s' without 'new' is not supported yet: write 'new %s(…)'.", name, name)
+	case isErrorConstructor(v.c.SymbolAtLocation(n)):
+		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only in 'new %s(…)' and as a type.", name, name)
 	default:
 		v.report(diag.UnsupportedLibrary, n, "The global '%s' is not supported yet.", name)
 	}

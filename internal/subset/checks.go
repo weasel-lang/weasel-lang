@@ -235,8 +235,8 @@ func (v *validator) forStatement(n *ast.Node) bool {
 // condition checks a condition (of an if, a loop or '?:'), the operand of
 // '!', or an operand of '&&' or '||' whose value is only tested (see
 // tested): JavaScript's truthiness is supported for the types where it is
-// exact and meaningful (see testable). Arrays and functions are always
-// truthy, so a test of one is rejected as a mistake. A logical '&&' or '||'
+// exact and meaningful (see testable). Arrays, functions and errors are
+// always truthy, so a test of one is rejected as a mistake. A logical '&&' or '||'
 // is not checked here: binary checks its operands.
 func (v *validator) condition(e *ast.Node) {
 	if e == nil {
@@ -254,6 +254,8 @@ func (v *validator) condition(e *ast.Node) {
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an array is always truthy, even when it is empty, so the condition would always hold. Test its length instead, as in 'xs.length > 0'.", v.str(t))
 	case v.isFunction(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
+	case v.isError(t):
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an error is always truthy, so the condition would always hold.", v.str(t))
 	default:
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array or a function that may be null or undefined.", v.str(t))
 	}
@@ -263,8 +265,8 @@ func (v *validator) condition(e *ast.Node) {
 // of a value of type t: a number (falsy if 0, -0 or NaN), a string (falsy if
 // empty), a boolean, a literal type or union of literals of one of these,
 // undefined and null (always falsy), any of these that may be null or
-// undefined (an rt.Opt or rt.Nullish), and an array or function that may be
-// null or undefined, which is truthy if it is present.
+// undefined (an rt.Opt or rt.Nullish), and an array, function or error that
+// may be null or undefined, which is truthy if it is present.
 func (v *validator) testable(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
 	if err != nil {
@@ -274,7 +276,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
-	case typemap.KindArray, typemap.KindFunc:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError:
 		return hasNullish(t)
 	}
 	return false
@@ -668,11 +670,13 @@ func loneSurrogate(s string) (rune, bool) {
 	return 0, false
 }
 
-// templateSpan requires a primitive in a template literal placeholder.
+// templateSpan requires a primitive or an error (which JavaScript converts
+// with Error.prototype.toString, as rt.Error.String does) in a template
+// literal placeholder.
 func (v *validator) templateSpan(n *ast.Node) bool {
 	e := n.AsTemplateSpan().Expression
-	if t := v.typeOf(e); !v.isPrimitive(t) && !v.anyIn(t) {
-		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings or booleans.", v.str(t))
+	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isError(t) && !v.anyIn(t) {
+		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings, booleans or errors.", v.str(t))
 	}
 	return true
 }
@@ -696,9 +700,9 @@ func (v *validator) binary(n *ast.Node) bool {
 	case ast.KindPlusToken, ast.KindPlusEqualsToken:
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
 		numbers := v.isNumber(lt) && v.isNumber(rt)
-		concat := (v.isString(lt) || v.isString(rt)) && v.isPrimitive(lt) && v.isPrimitive(rt)
+		concat := (v.isString(lt) || v.isString(rt)) && (v.isPrimitive(lt) || v.isError(lt)) && (v.isPrimitive(rt) || v.isError(rt))
 		if !numbers && !concat && !v.anyIn(lt, rt) {
-			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean or string.", text, v.str(lt), v.str(rt))
+			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean, string or error.", text, v.str(lt), v.str(rt))
 		}
 	case ast.KindQuestionQuestionToken, ast.KindQuestionQuestionEqualsToken:
 		return v.nullish(n)
@@ -786,7 +790,7 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 }
 
 // call allows calls of the program's own functions, of console.log and
-// console.error (with primitive arguments), of the array methods (see
+// console.error (with primitive arguments, not errors: msgPrintError), of the array methods (see
 // arrayCall), of the string methods (see stringCall) and of the library
 // functions for numbers (see numberLibraryCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
@@ -829,7 +833,9 @@ func (v *validator) call(n *ast.Node) bool {
 			// is as printable as they are.
 			e = a.Expression()
 		}
-		if t := v.typeOf(e); !v.isPrintable(t) && !v.anyIn(t) {
+		if t := v.typeOf(e); v.holdsError(t) {
+			v.report(diag.UnsupportedLibrary, e, msgPrintError, v.str(t))
+		} else if !v.isPrintable(t) && !v.anyIn(t) {
 			v.report(diag.UnsupportedLibrary, e, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays of these.", v.str(t))
 		}
 	}
@@ -851,7 +857,8 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 // stringMethods (as callees, see stringMember and stringCall), toString
 // and toFixed on numbers and toString on booleans (see primitiveMember),
 // the members of Math and Number of numbers.go (see mathMember and
-// numberStaticMember), and console.log and console.error (as callees). Any other member is
+// numberStaticMember), message and name of an error (see errorMember), and
+// console.log and console.error (as callees). Any other member is
 // reported, by name; .length and the other members of strings that depend
 // on the encoding are reported as not available (see stringMember).
 func (v *validator) propertyAccess(n *ast.Node) bool {
@@ -903,6 +910,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	case v.isArray(t):
 		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet: the supported ones are length and the methods %s.", member, arrayMethodList)
 		return false
+	case v.isError(t):
+		return v.errorMember(n, member)
 	case !v.mappable(t):
 		// The receiver's type has no Go representation; that is reported
 		// where the receiver comes from (its declaration, or the
@@ -993,14 +1002,18 @@ func (v *validator) arrayLiteral(n *ast.Node) bool {
 
 // --- Types ---
 
-// typeReference allows Array<T>. A reference to a type the program declares
-// is not reported: the declaration is (no type declaration is supported).
+// typeReference allows Array<T>, and Error, TypeError and RangeError of the
+// standard library. A reference to a type the program declares is not
+// reported: the declaration is (no type declaration is supported).
 func (v *validator) typeReference(n *ast.Node) bool {
 	r := n.AsTypeReferenceNode()
 	if ast.IsIdentifier(r.TypeName) {
 		s := v.c.SymbolAtLocation(r.TypeName)
 		if !s.IsZero() && !isLibrary(s) {
 			v.deferred++
+			return false
+		}
+		if _, ok := typemap.ErrorName(s); ok && len(n.TypeArguments()) == 0 {
 			return false
 		}
 		if r.TypeName.Text() == "Array" && len(n.TypeArguments()) == 1 {

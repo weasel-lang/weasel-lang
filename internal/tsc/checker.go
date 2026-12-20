@@ -1,7 +1,10 @@
 package tsc
 
 import (
+	"strings"
+
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/bundled"
 	"github.com/microsoft/TypeScript/tsc/internal/checker"
 )
 
@@ -187,6 +190,31 @@ func (s Symbol) ValueDeclaration() *ast.Node {
 		return nil
 	}
 	return s.s.ValueDeclaration()
+}
+
+// IsStandardLibrary reports whether s is declared by TypeScript's standard
+// library, the lib.*.d.ts files bundled with the compiler, and nowhere else:
+// every one of its declarations is in one of those files. A symbol that the
+// program declares itself, or augments (as with declare global), is not;
+// neither is one from another declaration file, such as @types/node.
+func (s Symbol) IsStandardLibrary() bool {
+	decls := s.Declarations()
+	if len(decls) == 0 {
+		return false
+	}
+	for _, d := range decls {
+		f := ast.GetSourceFileOfNode(d)
+		if f == nil || !isStandardLibraryFile(f.FileName().AsString()) {
+			return false
+		}
+	}
+	return true
+}
+
+// isStandardLibraryFile reports whether the file name is that of a lib file
+// bundled with the compiler, from which Load builds every program.
+func isStandardLibraryFile(name string) bool {
+	return strings.HasPrefix(name, bundled.LibPath().AsString()+"/")
 }
 
 // IsZero reports whether sig is the zero Signature ("no signature").

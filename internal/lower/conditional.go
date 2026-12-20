@@ -89,19 +89,24 @@ func (l *lowerer) deliver(e *tsast.Node, s sink) []ast.Stmt {
 		return l.deliverLogical(c, s)
 	}
 	switch s.kind {
-	case sinkReturn:
-		v := l.convert(l.expr(e), s.rep, e)
-		return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, e)}
-	case sinkStore:
-		v := l.convert(l.expr(e), s.rep, e)
-		return []ast.Stmt{at(l, assignStmt(ident(s.name), token.ASSIGN, v.x), e)}
+	case sinkReturn, sinkStore:
+		return l.deliverValue(l.expr(e), s, e)
 	}
 	return l.exprStmt(e)
 }
 
 // deliverValue returns the statements that deliver v, the lowered value of
 // e, to s.
+//
+// A call that never returns delivers nothing: it is a statement, followed,
+// where the sink returns, by the panic Go requires (see neverStmts).
 func (l *lowerer) deliverValue(v value, s sink, e *tsast.Node) []ast.Stmt {
+	switch {
+	case v.never && s.kind == sinkReturn:
+		return l.neverStmts(v, e)
+	case v.never:
+		return []ast.Stmt{l.neverStmt(v, e)}
+	}
 	switch s.kind {
 	case sinkReturn:
 		v = l.convert(v, s.rep, e)
@@ -250,8 +255,7 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 	}
 	present := l.convert(left, rep, b.Left)
 	test.Body = &ast.BlockStmt{List: []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{present.x}}, b.Left)}}
-	right := l.convert(l.expr(b.Right), rep, b.Right)
-	body := []ast.Stmt{at(l, test, n), at(l, &ast.ReturnStmt{Results: []ast.Expr{right.x}}, b.Right)}
+	body := append([]ast.Stmt{at(l, test, n)}, l.deliverValue(l.expr(b.Right), sink{kind: sinkReturn, rep: rep}, b.Right)...)
 	return value{x: iife(l.goType(rep, n), body...), rep: rep}
 }
 

@@ -15,6 +15,7 @@ import (
 //	xs.push(1, 2)               xs.Push(1, 2)
 //	xs.map((x) => x * 2)        rt.ArrayMap(xs, func(x float64, _ float64, _ *rt.Array[float64]) float64 { … })
 //	xs.reduce((a, x) => a + x, 0)  rt.ArrayReduce(xs, func(a float64, x float64, …) float64 { … }, 0)
+//	xs.reduce((a, x) => a + x)     xs.Reduce(func(a float64, x float64, …) float64 { … })  (TypeError if empty)
 //	xs.indexOf(3)               rt.ArrayIndexOf(xs, 3, 0)
 //	xs.slice(1)                 xs.Slice(1, math.Inf(1))
 //	xs.pop()                    xs.Pop()             (an rt.Opt[T], converted as an index read)
@@ -161,6 +162,14 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 	case "pop", "shift":
 		return l.narrowElement(n, methodCall(xs, map[string]string{"pop": "Pop", "shift": "Shift"}[member]), elem)
 	case "reduce":
+		if len(args) == 1 {
+			// The overload without an initial value: the result is an
+			// element.
+			if !result.Equal(elem) {
+				l.internal(n, "reduce without an initial value to %s on elements of %s", result.Describe(), elem.Describe())
+			}
+			return value{x: methodCall(xs, "Reduce", x(0)), rep: result}
+		}
 		return value{x: rtCall("ArrayReduce", xs, x(0), x(1)), rep: result}
 	case "indexOf", "includes":
 		fn, rep := "ArrayIndexOf", typemap.Float64

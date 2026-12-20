@@ -75,6 +75,32 @@
 // constants rounded to the doubles V8 uses, kept out of Go's exact constant
 // arithmetic. NaN is math.NaN() and Infinity math.Inf(1).
 //
+// # Errors and throw
+//
+// An Error, TypeError or RangeError is an *rt.Error (errors.go):
+// new Error(m) is rt.NewError(m) (rt.NewTypeError, rt.NewRangeError), with
+// no argument for no message or the literal undefined and m.ValueOr("") for
+// a message that may be undefined; e.message and e.name are the fields
+// e.Message and e.Name; an error in a template literal or a concatenation is
+// e.String(), Error.prototype.toString. throw e is the statement rt.Throw(e),
+// which panics with an *rt.Thrown that rt.Main reports as uncaught. Go does
+// not know that rt.Throw never returns, so completes treats it as not
+// completing (a case clause that ends in a throw gets no fallthrough), and a
+// function with a result whose end is reached only by throwing ends with
+// panic("unreachable") (implicitReturn).
+//
+// A function whose result type is never (written, or inferred for an arrow
+// function that only throws) has no Go result, as a void one. A call of one
+// (value.never) is a statement that does not complete either (neverStmt);
+// where a value is expected it delivers nothing: in place of a return, and
+// in a function literal that returns a value, it is followed by
+// panic("unreachable") (neverStmts), and elsewhere it becomes
+// func() T { f(); panic("unreachable") }() (convert):
+//
+//	return fail("m")            fail("m"); panic("unreachable")
+//	x ?? fail("m")              func() T { if v, ok := x.Get(); ok { return v }; fail("m"); panic("unreachable") }()
+//	const y = c ? 1 : fail("m") var y float64; if c { y = 1 } else { fail("m") }
+//
 // # Conditionals and nullish coalescing
 //
 // Go has no conditional expression. c ? a : b lowers to if statements that

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,9 +18,14 @@ import (
 
 // trapExitCode and trapPrefix are how a weasel runtime trap ends a native
 // program (rt.TrapExitCode, and the message rt.Main writes to stderr).
+// uncaughtExitCode and uncaughtPrefix are how an uncaught exception ends
+// one (rt.UncaughtExitCode, and the first line of rt.Main's report), and
+// the exit code with which Node.js ends on one.
 const (
-	trapExitCode = 70
-	trapPrefix   = "weasel: runtime error: "
+	trapExitCode     = 70
+	trapPrefix       = "weasel: runtime error: "
+	uncaughtExitCode = 1
+	uncaughtPrefix   = "Uncaught "
 )
 
 // Config says how to run cases.
@@ -44,7 +50,8 @@ type Config struct {
 // builds the program through the pipeline, as `weasel build` does, and
 // emits it to JavaScript through the pinned tsc; it runs both, and compares
 // their standard output, standard error and exit code. Each difference is
-// a problem with a diff.
+// a problem with a diff. A native program that ends with an uncaught
+// exception is compared as WSL-I-0003 designs (see compareUncaught).
 func (cfg Config) RunConformance(ctx context.Context, c Case, workDir string) (*Result, error) {
 	project, err := c.Prepare(workDir)
 	if err != nil {
@@ -206,12 +213,98 @@ func (cfg Config) compare(res *Result) {
 	if d := Diff("node (expected)", ref.Stdout, "native", nat.Stdout); d != "" {
 		res.add(StdoutDiffers, "%s", limitLines(d, maxReportLines))
 	}
-	if d := Diff("node (expected)", ref.Stderr, "native", nat.Stderr); d != "" {
-		res.add(StderrDiffers, "%s", limitLines(d, maxReportLines))
+	report, uncaught := uncaughtReport(nat)
+	switch {
+	case uncaught:
+		compareUncaught(res, report)
+	case nodeUncaught(ref):
+		res.add(UncaughtDiffers, "Node.js ended with an uncaught exception, the native program did not; Node.js's standard error:\n%s", limitLines(ref.Stderr, maxReportLines))
+		fallthrough
+	default:
+		if d := Diff("node (expected)", ref.Stderr, "native", nat.Stderr); d != "" {
+			res.add(StderrDiffers, "%s", limitLines(d, maxReportLines))
+		}
 	}
 	if nat.ExitCode != ref.ExitCode {
 		res.add(ExitCodeDiffers, "node (expected) %d, native %d", ref.ExitCode, nat.ExitCode)
 	}
+}
+
+// uncaughtReport returns the error lines of the report with which rt.Main
+// ends a native program on an uncaught exception, if the run o ended so: it
+// exited with uncaughtExitCode, and its standard error ends with the
+// report, "Uncaught <name>: <message>" (or "Uncaught <name>" for an empty
+// message), then "    at <file>:<line>" if the position is known. The
+// lines returned are the name and message, without "Uncaught ", one line
+// for each line of the message: Node.js prints a message that holds line
+// breaks as it is, over several lines.
+//
+// The report is taken to start at the last line of standard error that
+// begins with "Uncaught ". If the message itself holds such a line, only
+// what follows it is compared; no conformance case does that.
+func uncaughtReport(o *Outcome) ([]string, bool) {
+	if o.ExitCode != uncaughtExitCode {
+		return nil, false
+	}
+	lines := strings.Split(strings.TrimSuffix(o.Stderr, "\n"), "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.HasPrefix(line, uncaughtPrefix) {
+			start = i
+		}
+	}
+	if start < 0 {
+		return nil, false
+	}
+	report := lines[start:]
+	if last := len(report) - 1; last > 0 && strings.HasPrefix(report[last], "    at ") {
+		report = report[:last]
+	}
+	report[0] = strings.TrimPrefix(report[0], uncaughtPrefix)
+	return report, true
+}
+
+// compareUncaught compares the run of a native program that ended with an
+// uncaught exception with Node.js's, beyond standard output and the exit
+// code, which must match exactly as for any program: Node.js's standard
+// error must hold the name and message of the native report (the lines of
+// uncaughtReport) as lines of their own, in sequence. The rest of standard
+// error, Node.js's source excerpt and stack trace and the native position,
+// is not compared; nor is what the program wrote to standard error before.
+func compareUncaught(res *Result, report []string) {
+	ref := res.Reference
+	if containsLines(ref.Stderr, report) {
+		return
+	}
+	stderr := limitLines(ref.Stderr, maxReportLines)
+	if stderr == "" {
+		stderr = "(nothing)"
+	}
+	res.add(UncaughtDiffers, "the native program ended with the uncaught exception\n%s\nwhich Node.js's standard error does not report as a line of its own:\n%s",
+		strings.TrimSuffix(indent(strings.Join(report, "\n")), "\n"), stderr)
+}
+
+// containsLines reports whether s holds want as whole lines, one after the
+// other.
+func containsLines(s string, want []string) bool {
+	lines := strings.Split(s, "\n")
+	for i := 0; i+len(want) <= len(lines); i++ {
+		if slices.Equal(lines[i:i+len(want)], want) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeUncaught reports whether the Node.js run o ended with an uncaught
+// exception: it exited with code 1, and its standard error ends with
+// Node.js's version line, which Node.js writes after the stack trace.
+func nodeUncaught(o *Outcome) bool {
+	if o.ExitCode != uncaughtExitCode {
+		return false
+	}
+	lines := strings.Split(strings.TrimRight(o.Stderr, "\n"), "\n")
+	return strings.HasPrefix(lines[len(lines)-1], "Node.js v")
 }
 
 // formatDiagnostics formats ds with file names relative to dir.

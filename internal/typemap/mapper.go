@@ -75,9 +75,10 @@ func (m *Mapper) Of(t tsc.Type) (Rep, error) {
 }
 
 // Result returns the representation of a function's return type t: Void for
-// void, else as Of.
+// void and for never (a function that never returns, as one that always
+// throws, has no result either), else as Of.
 func (m *Mapper) Result(t tsc.Type) (Rep, error) {
-	if t.Kind() == tsc.KindVoid {
+	if k := t.Kind(); k == tsc.KindVoid || k == tsc.KindNever {
 		return Void, nil
 	}
 	return m.Of(t)
@@ -223,10 +224,14 @@ func (m *Mapper) union(t tsc.Type) result {
 		return m.unsupported(t, "")
 	case len(rest) == 1:
 		base = m.of(rest[0])
+	case allErrors(rest):
+		// TypeError | RangeError, as the type of c ? new TypeError(…) :
+		// new RangeError(…).
+		base = result{rep: Error}
 	default:
 		prim, ok := primitiveOfAll(rest)
 		if !ok {
-			return m.unsupported(t, "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', and unions of literals of one primitive type, are not supported yet")
+			return m.unsupported(t, "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, and unions of error types, are not supported yet")
 		}
 		base = result{rep: prim}
 	}
@@ -274,9 +279,13 @@ func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
 	return rep, true
 }
 
-// object maps arrays and function types; every other object type (tuples,
-// classes, interfaces, object literal types, Map, …) is not supported yet.
+// object maps arrays, function types and the error types of ErrorName;
+// every other object type (tuples, classes, interfaces, object literal
+// types, Map, …) is not supported yet.
 func (m *Mapper) object(t tsc.Type) result {
+	if IsErrorType(t) {
+		return result{rep: Error}
+	}
 	if m.c.IsArrayType(t) {
 		elem := m.of(m.c.ElementTypeOfArrayType(t))
 		if elem.err != nil {
@@ -345,7 +354,7 @@ func (m *Mapper) signature(sig tsc.Signature) result {
 	}
 	ret := m.c.ReturnTypeOfSignature(sig)
 	var res result
-	if ret.Kind() == tsc.KindVoid {
+	if k := ret.Kind(); k == tsc.KindVoid || k == tsc.KindNever {
 		res = result{rep: Void}
 	} else {
 		res = m.of(ret)
@@ -366,4 +375,42 @@ func (m *Mapper) signatureBecause(sig tsc.Signature, inner *Unsupported) result 
 		part = inner.Part
 	}
 	return result{err: &Unsupported{Subject: m.c.SignatureToString(sig), IsSignature: true, Part: part, Reason: inner.Reason}}
+}
+
+// ErrorName returns the name of the standard library's Error, TypeError or
+// RangeError if s is one of them (the symbol that names both the interface
+// type and the constructor), recognised by its declarations in the
+// standard library (Symbol.IsStandardLibrary), not by its name alone: an
+// Error that the program declares or augments is not one.
+func ErrorName(s tsc.Symbol) (string, bool) {
+	switch name := s.Name(); name {
+	case "Error", "TypeError", "RangeError":
+		if s.IsStandardLibrary() {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// IsErrorType reports whether t is the type Error, TypeError or RangeError
+// of the standard library (see ErrorName). Their values are *rt.Error.
+// tsc's lib declares TypeError and RangeError as interfaces that extend
+// Error with nothing, so the three are assignable to each other, as they
+// are in Go, being the same representation.
+func IsErrorType(t tsc.Type) bool {
+	if t.Kind() != tsc.KindObject {
+		return false
+	}
+	_, ok := ErrorName(t.Symbol())
+	return ok
+}
+
+// allErrors reports whether every type in ts is an error type.
+func allErrors(ts []tsc.Type) bool {
+	for _, t := range ts {
+		if !IsErrorType(t) {
+			return false
+		}
+	}
+	return true
 }

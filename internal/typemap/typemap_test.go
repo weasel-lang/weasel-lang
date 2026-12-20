@@ -141,6 +141,18 @@ var mapCases = []struct {
 	{ts: "number[] | null | undefined", want: "rt.Nullish[*rt.Array[float64]]", desc: "rt.Nullish[*rt.Array[float64]]"},
 	{ts: "((x: number | null) => string | null | undefined) | null | undefined", want: "rt.Nullish[func(rt.Opt[float64]) rt.Nullish[string]]", desc: "rt.Nullish[func(rt.Opt[float64](null)) rt.Nullish[string]]"},
 	{ts: "(boolean | null | undefined)[]", want: "*rt.Array[rt.Nullish[bool]]"},
+	// the standard library's Error, TypeError and RangeError: *rt.Error, a
+	// reference
+	{ts: "Error", want: "*rt.Error"},
+	{ts: "TypeError", want: "*rt.Error"},
+	{ts: "RangeError", want: "*rt.Error"},
+	{ts: "Error | undefined", want: "*rt.Error", desc: "*rt.Error(undefined)"},
+	{ts: "RangeError | null", want: "*rt.Error", desc: "*rt.Error(null)"},
+	{ts: "Error | null | undefined", want: "rt.Nullish[*rt.Error]"},
+	{ts: "TypeError | RangeError", want: "*rt.Error"},
+	{ts: "(TypeError | RangeError | undefined)[]", want: "*rt.Array[*rt.Error]", desc: "*rt.Array[*rt.Error(undefined)]"},
+	{ts: "Error[]", want: "*rt.Array[*rt.Error]"},
+	{ts: "(e: Error, m?: string) => TypeError", want: "func(*rt.Error, rt.Opt[string]) *rt.Error"},
 
 	// outside the slice
 	{ts: "null", err: "Type 'null' is not supported yet: 'null' is supported only in a union 'T | null'."},
@@ -150,6 +162,10 @@ var mapCases = []struct {
 	{ts: "unknown", err: "Type 'unknown' is not supported yet."},
 	{ts: "any", err: "Type 'any' is not supported yet."},
 	{ts: "never", err: "Type 'never' is not supported yet."},
+	{ts: "never[]", err: "Type 'never[]' is not supported yet because of 'never'."},
+	{ts: "(m: string) => never", want: "func(string)"},
+	{ts: "(f: () => never) => number", want: "func(func()) float64"},
+	{ts: "(x: never) => void", err: "Type '(x: never) => void' is not supported yet because of 'never'."},
 	{ts: "bigint", err: "Type 'bigint' is not supported yet."},
 	{ts: "1n", err: "Type '1n' is not supported yet."},
 	{ts: "symbol", err: "Type 'symbol' is not supported yet."},
@@ -160,7 +176,11 @@ var mapCases = []struct {
 	{ts: "Point", err: "Type 'Point' is not supported yet."},
 	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
 	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
-	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', and unions of literals of one primitive type, are not supported yet."},
+	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, and unions of error types, are not supported yet."},
+	{ts: "Error | string", parts: []string{"Type '", "Error", "string", "' is not supported yet: unions other than"}},
+	{ts: "SyntaxError", err: "Type 'SyntaxError' is not supported yet."},
+	{ts: "ErrorConstructor", err: "Type 'ErrorConstructor' is not supported yet."},
+	{ts: "typeof TypeError", err: "Type 'TypeErrorConstructor' is not supported yet."},
 	{ts: `1 | "a"`, parts: []string{"Type '", "1", `"a"`, "' is not supported yet: unions other than"}},
 	{ts: "number[] | string[]", parts: []string{"Type '", "number[]", "string[]", "' is not supported yet: unions other than"}},
 	{ts: "[number, string]", err: "Type '[number, string]' is not supported yet."},
@@ -185,6 +205,20 @@ var mapCases = []struct {
 	{ts: "(p: Point) => void", err: "Type '(p: Point) => void' is not supported yet because of 'Point'."},
 	{ts: "() => Map<string, number>[]", err: "Type '() => Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
 	{ts: "(x: void) => void", err: "Type '(x: void) => void' is not supported yet because of 'void': 'void' is supported only as the return type of a function."},
+}
+
+// TestErrorTypeBySymbol checks that an Error type is recognised by its
+// declaration in the standard library, not by its name: a module's own
+// type Error is not the library's.
+func TestErrorTypeBySymbol(t *testing.T) {
+	p := load(t, "export {};\ntype Error = { message: string };\ndeclare const mine: Error;\ndeclare const lib: globalThis.Error;\n")
+	m := typemap.New(p.Checker())
+	if rep, err := m.Of(declaredType(t, p, "mine")); err == nil {
+		t.Errorf("the module's own type Error maps to %s, want an error", rep)
+	}
+	if rep, err := m.Of(declaredType(t, p, "lib")); err != nil || rep.Kind() != typemap.KindError {
+		t.Errorf("globalThis.Error maps to %s, %v; want *rt.Error", rep, err)
+	}
 }
 
 // TestOf maps every case of mapCases and checks the representation (its
@@ -268,18 +302,25 @@ func TestOf(t *testing.T) {
 	}
 }
 
-// TestResultAndValueOf checks the two entry points beside Of: void is a
-// function result only, and undefined an expression type only.
+// TestResultAndValueOf checks the two entry points beside Of: void and never
+// are function results only, and undefined an expression type only.
 func TestResultAndValueOf(t *testing.T) {
 	p := load(t, `declare const vVoid: void;
 declare const vUndefined: undefined;
 declare const vNumber: number;
+declare const vNever: never;
 `)
 	m := typemap.New(p.Checker())
 	vVoid, vUndefined, vNumber := declaredType(t, p, "vVoid"), declaredType(t, p, "vUndefined"), declaredType(t, p, "vNumber")
 
 	if r, err := m.Result(vVoid); err != nil || r.Kind() != typemap.KindVoid || r.HasGoType() || r.GoType() != nil {
 		t.Errorf("Result(void) = %s, %v; want Void with no Go type", r, err)
+	}
+	if r, err := m.Result(declaredType(t, p, "vNever")); err != nil || r.Kind() != typemap.KindVoid {
+		t.Errorf("Result(never) = %s, %v; want Void", r, err)
+	}
+	if _, err := m.ValueOf(declaredType(t, p, "vNever")); err == nil {
+		t.Error("ValueOf(never) must be unsupported")
 	}
 	if r, err := m.Result(vNumber); err != nil || !r.Equal(typemap.Float64) {
 		t.Errorf("Result(number) = %s, %v; want float64", r, err)

@@ -98,7 +98,9 @@
 // catches reaches Main, which reports it as "Uncaught <name>: <message>",
 // with its position, and exits with UncaughtExitCode, 1, as Node.js does.
 // The panics stay on the goroutine that throws, so Try works on any
-// goroutine.
+// goroutine. The runtime throws itself where JavaScript's library does and
+// the subset can reproduce the exception exactly: the RangeErrors of
+// StrRepeat and ToFixed, with V8's messages.
 //
 // # Traps
 //
@@ -106,9 +108,9 @@
 // past the end of an array, traps: it panics with a *Trap, and Main reports
 // the trap, with the file and line of the generated code that trapped (which
 // line directives map to the TypeScript source), and exits with
-// TrapExitCode. So do, for now, some operations where JavaScript throws: an
-// access to a variable before its declaration has run, a ReferenceError (see
-// TDZ), and the RangeErrors of StrRepeat and ToFixed.
+// TrapExitCode. So does, for now, an access to a variable before its
+// declaration has run, where JavaScript throws a ReferenceError (see TDZ):
+// ReferenceError is not among the error types of the subset.
 //
 // A trap is not an exception. It is a program error, where Node.js may well
 // behave differently, so no catch clause sees it: Try lets it pass, after

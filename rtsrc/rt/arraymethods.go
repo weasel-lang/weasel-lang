@@ -11,11 +11,11 @@ import (
 // specification for dense arrays.
 //
 // The methods that call back (ForEach, ArrayMap, Filter, Some, Every,
-// ArrayReduce, the Find family) pass the callback the element, its index and
-// the array, as JavaScript does; generated code adapts a callback that
-// declares fewer parameters. As the specification says, they read the length
-// once, before the first call. ForEach, ArrayMap, Filter, Some, Every and
-// ArrayReduce then visit an index only while it is still below the current
+// ArrayReduce, Reduce, the Find family) pass the callback the element, its
+// index and the array, as JavaScript does; generated code adapts a callback
+// that declares fewer parameters. As the specification says, they read the
+// length once, before the first call. ForEach, ArrayMap, Filter, Some,
+// Every, ArrayReduce and Reduce then visit an index only while it is still below the current
 // length (the specification's HasProperty test, for an array without holes),
 // so elements pushed during the iteration are not visited and elements
 // popped are skipped. The Find family reads every index below the first
@@ -118,6 +118,24 @@ func ArrayReduce[T, U any](a *Array[T], f func(acc U, v T, i float64, a *Array[T
 	acc := init
 	n := len(a.elems)
 	for k := 0; k < n; k++ {
+		if k < len(a.elems) {
+			acc = f(acc, a.elems[k], float64(k), a)
+		}
+	}
+	return acc
+}
+
+// Reduce returns the result of calling f with the result so far, starting
+// with the first element, and each following element, the JavaScript method
+// reduce without an initial value. On an empty array it throws JavaScript's
+// TypeError, with V8's message.
+func (a *Array[T]) Reduce(f func(acc T, v T, i float64, a *Array[T]) T) T {
+	n := len(a.elems)
+	if n == 0 {
+		Throw(NewTypeError("Reduce of empty array with no initial value"))
+	}
+	acc := a.elems[0]
+	for k := 1; k < n; k++ {
 		if k < len(a.elems) {
 			acc = f(acc, a.elems[k], float64(k), a)
 		}

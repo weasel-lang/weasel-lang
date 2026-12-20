@@ -105,6 +105,10 @@ const helloTS = "console.log(\"hello\");\nconsole.error(\"warning\", 1);\n"
 const helloGo = `rt.ConsoleLog("hello")
 rt.ConsoleError("warning", float64(1))`
 
+const uncaughtTS = "console.log(\"a\");\nthrow new TypeError(\"boom\");\n"
+
+const uncaughtGo = `rt.ConsoleLog("a"); rt.Throw(rt.NewTypeError("boom"))`
+
 func TestConformanceStub(t *testing.T) {
 	needNode(t)
 	tests := []struct {
@@ -147,6 +151,66 @@ func TestConformanceStub(t *testing.T) {
 			body:    `rt.ConsoleLog("hello"); rt.None[float64]().Value()`,
 			want:    []harness.ProblemKind{harness.Trapped, harness.StderrDiffers, harness.ExitCodeDiffers},
 			details: []string{"weasel: runtime error:", "node (expected) 0, native 70"},
+		},
+		// Uncaught exceptions: standard output and the exit code exactly,
+		// and the error's name and message in Node.js's standard error.
+		{name: "uncaught", ts: uncaughtTS, body: uncaughtGo},
+		{
+			name: "uncaught multi-line",
+			ts:   "console.log(\"a\");\nthrow new RangeError(\"multi\\nline\");\n",
+			body: `rt.ConsoleLog("a"); rt.Throw(rt.NewRangeError("multi\nline"))`,
+		},
+		{
+			name: "uncaught empty message",
+			ts:   "console.log(\"a\");\nconsole.error(\"Error: x\");\nthrow new Error();\n",
+			body: `rt.ConsoleLog("a"); rt.ConsoleError("Error: x"); rt.Throw(rt.NewError())`,
+		},
+		{
+			name: "uncaught message", ts: uncaughtTS,
+			body:    `rt.ConsoleLog("a"); rt.Throw(rt.NewTypeError("bang"))`,
+			want:    []harness.ProblemKind{harness.UncaughtDiffers},
+			details: []string{"the native program ended with the uncaught exception\n    TypeError: bang\nwhich Node.js's standard error does not report", "TypeError: boom"},
+		},
+		{
+			name: "uncaught name", ts: uncaughtTS,
+			body: `rt.ConsoleLog("a"); rt.Throw(rt.NewRangeError("boom"))`,
+			want: []harness.ProblemKind{harness.UncaughtDiffers},
+		},
+		{
+			name: "uncaught part of a line", ts: "throw new TypeError(\"boom!\");\n",
+			body: `rt.Throw(rt.NewTypeError("boom"))`,
+			want: []harness.ProblemKind{harness.UncaughtDiffers},
+		},
+		{
+			name: "uncaught multi-line message", ts: "throw new RangeError(\"multi\\nline\");\n",
+			body: `rt.Throw(rt.NewRangeError("multi\nlines"))`,
+			want: []harness.ProblemKind{harness.UncaughtDiffers},
+		},
+		{
+			name: "uncaught stdout", ts: uncaughtTS,
+			body:    `rt.ConsoleLog("b"); rt.Throw(rt.NewTypeError("boom"))`,
+			want:    []harness.ProblemKind{harness.StdoutDiffers},
+			details: []string{"-a\n+b\n"},
+		},
+		{
+			// Node.js prints the same line, but exits with another code.
+			name:    "uncaught exit code",
+			ts:      "declare const process: { exit(code: number): never };\nconsole.log(\"a\");\nconsole.error(\"TypeError: boom\");\nprocess.exit(3);\n",
+			body:    uncaughtGo,
+			want:    []harness.ProblemKind{harness.ExitCodeDiffers},
+			details: []string{"node (expected) 3, native 1"},
+		},
+		{
+			name: "uncaught only native", ts: "console.log(\"a\");\n",
+			body:    uncaughtGo,
+			want:    []harness.ProblemKind{harness.UncaughtDiffers, harness.ExitCodeDiffers},
+			details: []string{"TypeError: boom\nwhich Node.js's standard error does not report", "node (expected) 0, native 1"},
+		},
+		{
+			name: "uncaught only node", ts: uncaughtTS,
+			body:    `rt.ConsoleLog("a")`,
+			want:    []harness.ProblemKind{harness.UncaughtDiffers, harness.StderrDiffers, harness.ExitCodeDiffers},
+			details: []string{"Node.js ended with an uncaught exception, the native program did not", "node (expected) 1, native 0"},
 		},
 		{
 			name: "timeout", ts: "while (true) {}\n", body: "for {\n}",

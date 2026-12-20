@@ -25,7 +25,7 @@ func sameNumber(a, b float64) bool {
 // trunc, abs and sqrt are the functions of package math, Math.min and
 // Math.max with arguments Go's min and max as well as MathMin and MathMax)
 // and compares the result with Node.js's, to the bit. Where Node.js throws
-// a RangeError, the function must trap with its message.
+// a RangeError, the function must throw one with the same message.
 func TestNumConvTable(t *testing.T) {
 	for i, c := range readTable[numCase](t, "numconv.json") {
 		args := make([]any, len(c.Args))
@@ -37,7 +37,7 @@ func TestNumConvTable(t *testing.T) {
 			}
 		}
 		var out any
-		msg, trapped := trapMessage(func() {
+		thrown, threw := thrownError(func() {
 			switch c.Op {
 			case "Number":
 				out = StringToNumber(args[0].(string))
@@ -98,11 +98,11 @@ func TestNumConvTable(t *testing.T) {
 		})
 		switch {
 		case c.Error != "":
-			if !trapped || msg != c.Error {
-				t.Errorf("case %d: %s%v: got %v (trap %q), want the trap %q", i, c.Op, args, out, msg, c.Error)
+			if !threw || thrown.String() != c.Error {
+				t.Errorf("case %d: %s%v: got %v (exception %v), want the exception %q", i, c.Op, args, out, thrown, c.Error)
 			}
-		case trapped:
-			t.Errorf("case %d: %s%v trapped: %s", i, c.Op, args, msg)
+		case threw:
+			t.Errorf("case %d: %s%v threw %s", i, c.Op, args, thrown)
 		case c.Out == nil:
 			t.Errorf("case %d: no result", i)
 		default:

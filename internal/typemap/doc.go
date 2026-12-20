@@ -1,7 +1,7 @@
 // Package typemap maps TypeScript types to their Go representations, as
 // decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
-// null (WSL-T-0021), and optional, default and rest parameters
-// (WSL-T-0022).
+// null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
+// and the error types (WSL-T-0015).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -17,13 +17,18 @@
 //	T | null, T' a reference                 T', with nil for null
 //	T | null | undefined                     rt.Nullish[T'] (value or reference T')
 //	literal unions of one primitive          that primitive (1 | 2 → float64)
+//	Error, TypeError, RangeError             *rt.Error (and unions of them)
 //	(a: A, b: B) => R                        func(A', B') R'
 //	(a?: A, ...bs: B[]) => R                 func((A | undefined)', *rt.Array[B']) R'
 //	void, as a function's return type        no result
+//	never, as a function's return type       no result (the function never returns)
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
-// reference representations, whose absent value is nil, are *rt.Array and
-// func. tsc flattens unions, so boolean | undefined arrives as
+// reference representations, whose absent value is nil, are *rt.Array,
+// func and *rt.Error. The error types are those of the standard library
+// (lib.es5.d.ts and the later lib files that extend them), recognised by
+// the declarations of their symbol (ErrorName, IsErrorType), not by name; the
+// other error types of the library (SyntaxError, …) are not supported yet. tsc flattens unions, so boolean | undefined arrives as
 // true | false | undefined and is still rt.Opt[bool].
 //
 // Which absent value an empty rt.Opt or a nil reference stands for, null or
@@ -51,7 +56,7 @@
 // Mapper.SignatureOf maps the signature of a function declaration the same
 // way.
 //
-// Every other type (unknown, any, never, bigint, symbol, object types,
+// Every other type (unknown, any, never, bigint, symbol, other object types,
 // tuples, enums, intersections, type parameters, other unions, recursive
 // types, and void, undefined or null outside the places above) is not supported
 // yet: the Mapper returns an *Unsupported error naming the TypeScript type as

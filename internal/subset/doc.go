@@ -35,13 +35,31 @@
 // optional, default and rest parameters and spread, WSL-T-0022; the common
 // array methods, WSL-T-0023; the string methods of class 1, WSL-T-0024;
 // conversions between numbers and strings and the exact Math functions,
-// WSL-T-0025).
+// WSL-T-0025; and of WSL-I-0003, throw and new of Error, TypeError and
+// RangeError, WSL-T-0015).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
 // reported as not supported yet (WSL2002, or WSL2001 for a type written in an
 // annotation). An entry may have a check, which looks beyond the kind:
 //
+//   - errors (errors.go, WSL-T-0015): the standard library's Error,
+//     TypeError and RangeError, recognised by their symbol's declarations
+//     in the lib files (typemap.ErrorName), not by name, may be used as
+//     types and in 'new' with no argument or a message (a string, or
+//     undefined or a string that may be undefined: no message); any other
+//     'new' is not supported yet (WSL2002), nor are calling Error without
+//     'new', the options argument and spread arguments (WSL2003). Only an
+//     error can be thrown (WSL2002 for a string, a number or an error that
+//     may be undefined). message and name may be read, not written; stack
+//     and every other member are rejected (WSL2003). console.log and
+//     console.error of a value that holds an error are rejected (WSL2003),
+//     since Node.js prints its stack trace; an error may be a template
+//     literal placeholder or an operand of string concatenation
+//     (Error.prototype.toString). The type never is allowed as the result
+//     type of a function declaration, an arrow function or a function type
+//     (neverType), a function that never returns; anywhere else it is
+//     WSL2001;
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the
@@ -68,9 +86,8 @@
 //     a boolean; Number.isInteger, isFinite, isNaN and isSafeInteger of a
 //     number; toString without a radix; spread arguments only for Math.min,
 //     max and hypot;
-//   - array method calls (arrayCall, WSL2003): reduce needs an initial
-//     value (JavaScript throws on an empty array, and there are no
-//     exceptions yet); no thisArg; spread arguments only for the items of
+//   - array method calls (arrayCall, WSL2003): no thisArg (reduce without
+//     an initial value throws JavaScript's TypeError on an empty array); spread arguments only for the items of
 //     push, unshift and splice; no indexOf, lastIndexOf or includes on
 //     functions, which cannot be compared, and no join or comparator-less
 //     sort on elements that hold functions (their string form is their

@@ -21,7 +21,7 @@ import (
 // string, and the operation traps.
 
 // maxStringLength is V8's longest string, in UTF-16 code units: longer
-// results throw a RangeError ("Invalid string length").
+// results throw a RangeError ("Invalid string length"), as StrRepeat does.
 const maxStringLength = 1<<29 - 24
 
 // StrValues returns an iterator over the code points of s, each as a
@@ -46,18 +46,17 @@ func StrValues(s string) iter.Seq[string] {
 
 // StrRepeat returns s repeated count times, String.prototype.repeat: count
 // is truncated toward zero, and a negative or infinite count, or a result
-// longer than V8's longest string, is a RangeError in JavaScript, which
-// traps.
+// longer than V8's longest string, throws a RangeError with V8's message.
 func StrRepeat(s string, count float64) string {
 	n := toIntegerOrInfinity(count)
 	if n < 0 || math.IsInf(n, 1) {
-		Trapf("RangeError: Invalid count value: %s", NumberToString(count))
+		Throw(NewRangeError("Invalid count value: " + NumberToString(count)))
 	}
 	if n == 0 || s == "" {
 		return ""
 	}
 	if float64(utf16Len(s))*n > maxStringLength {
-		Trapf("RangeError: Invalid string length")
+		Throw(NewRangeError("Invalid string length"))
 	}
 	return strings.Repeat(s, int(n))
 }

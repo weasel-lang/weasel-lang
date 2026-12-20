@@ -104,7 +104,7 @@ func (l *lowerer) switchStmt(n *tsast.Node) []ast.Stmt {
 		switch {
 		case endsInBreak(body):
 			body = body[:len(body)-1]
-		case !last && completesList(body):
+		case !last && l.completesList(body):
 			body = attachLabels(append(body, &ast.BranchStmt{Tok: token.FALLTHROUGH}))
 		}
 		// A case clause has no position of its own: a line directive

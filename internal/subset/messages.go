@@ -40,7 +40,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	// Statements.
 	ast.KindEmptyStatement:    "Empty statements are",
 	ast.KindForInStatement:    "'for…in' loops are",
-	ast.KindThrowStatement:    "'throw' statements are",
 	ast.KindTryStatement:      "'try' statements are",
 	ast.KindWithStatement:     "'with' statements are",
 	ast.KindDebuggerStatement: "'debugger' statements are",
@@ -49,7 +48,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindThisKeyword:                 "'this' is",
 	ast.KindSuperKeyword:                "'super' is",
 	ast.KindObjectLiteralExpression:     "Object literals are",
-	ast.KindNewExpression:               "'new' expressions are",
 	ast.KindFunctionExpression:          "Function expressions are",
 	ast.KindClassExpression:             "Class expressions are",
 	ast.KindTaggedTemplateExpression:    "Tagged templates are",
@@ -77,7 +75,6 @@ var unsupportedMessages = map[ast.Kind]string{
 
 	// Types.
 	ast.KindUnknownKeyword:      "The type 'unknown' is",
-	ast.KindNeverKeyword:        "The type 'never' is",
 	ast.KindObjectKeyword:       "The type 'object' is",
 	ast.KindSymbolKeyword:       "The type 'symbol' is",
 	ast.KindBigIntKeyword:       "The type 'bigint' is",

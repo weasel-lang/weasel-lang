@@ -413,7 +413,7 @@ func BoolToNumber(b bool) float64 {
 // ToFixed is JavaScript's x.toFixed(digits) (Number.prototype.toFixed):
 // x with digits digits after the decimal point. digits is converted with
 // ToIntegerOrInfinity (truncated; NaN is 0), and must then be from 0 to 100:
-// anything else is a RangeError in JavaScript, and traps with its message.
+// anything else throws a RangeError with V8's message.
 // NaN and the infinities give "NaN", "Infinity" and "-Infinity", and a
 // magnitude of 10^21 or more gives String(x).
 //
@@ -429,7 +429,7 @@ func ToFixed(x, digits float64) string {
 		f = 0
 	}
 	if f < 0 || f > 100 {
-		Trapf("RangeError: toFixed() digits argument must be between 0 and 100")
+		Throw(NewRangeError("toFixed() digits argument must be between 0 and 100"))
 	}
 	if x != x || math.IsInf(x, 0) {
 		return NumberToString(x)

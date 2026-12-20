@@ -180,45 +180,50 @@ func switchTerminates(s *ast.SwitchStmt, label string) bool {
 	return hasDefault
 }
 
-// completes reports whether control can reach the end of the Go statement s,
-// as go vet's check for unreachable code sees it: unlike a terminating
-// statement, a break, continue or fallthrough does not complete either.
-func completes(s ast.Stmt) bool {
+// completes reports whether control can reach the end of the Go statement s:
+// unlike a terminating statement, a break, continue or fallthrough does not
+// complete either, nor does a throw (rt.Throw, see isThrow) or a call of a
+// function that never returns (of result type never, see
+// lowerer.neverStmt), which Go does not know. So where completes and
+// isTerminating disagree, Go still needs a terminating statement after the
+// call (see lowerer.implicitReturn), and go vet does not see the code after
+// it as unreachable.
+func (l *lowerer) completes(s ast.Stmt) bool {
 	switch s := s.(type) {
 	case *ast.ReturnStmt, *ast.BranchStmt:
 		return false
 	case *ast.ExprStmt:
-		return !isTerminating(s)
+		return !isTerminating(s) && !isThrow(s) && !l.noReturn[s]
 	case *ast.BlockStmt:
-		return completesList(s.List)
+		return l.completesList(s.List)
 	case *ast.IfStmt:
-		return s.Else == nil || completes(s.Body) || completes(s.Else)
+		return s.Else == nil || l.completes(s.Body) || l.completes(s.Else)
 	case *ast.ForStmt:
 		return s.Cond != nil || hasBreak(s.Body, "")
 	case *ast.SwitchStmt:
-		return switchCompletes(s, "")
+		return l.switchCompletes(s, "")
 	case *ast.LabeledStmt:
 		switch t := s.Stmt.(type) {
 		case *ast.ForStmt:
 			return t.Cond != nil || hasBreak(t.Body, s.Label.Name)
 		case *ast.SwitchStmt:
-			return switchCompletes(t, s.Label.Name)
+			return l.switchCompletes(t, s.Label.Name)
 		}
-		return completes(s.Stmt)
+		return l.completes(s.Stmt)
 	}
 	return true
 }
 
 // completesList reports whether control can reach the end of a statement
 // list.
-func completesList(list []ast.Stmt) bool {
-	return len(list) == 0 || completes(list[len(list)-1])
+func (l *lowerer) completesList(list []ast.Stmt) bool {
+	return len(list) == 0 || l.completes(list[len(list)-1])
 }
 
 // switchCompletes reports whether control can reach the end of the switch s,
 // labelled label (or ""): a break leaves it, it has no default clause, or a
 // clause completes (and does not fall through).
-func switchCompletes(s *ast.SwitchStmt, label string) bool {
+func (l *lowerer) switchCompletes(s *ast.SwitchStmt, label string) bool {
 	if hasBreak(s.Body, label) {
 		return true
 	}
@@ -226,11 +231,30 @@ func switchCompletes(s *ast.SwitchStmt, label string) bool {
 	for _, c := range s.Body.List {
 		cc := c.(*ast.CaseClause)
 		hasDefault = hasDefault || cc.List == nil
-		if completesList(cc.Body) {
+		if l.completesList(cc.Body) {
 			return true
 		}
 	}
 	return !hasDefault
+}
+
+// isThrow reports whether s is the lowering of a throw statement, a call
+// rt.Throw(…).
+func isThrow(s ast.Stmt) bool {
+	e, ok := s.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	c, ok := e.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := c.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == typemap.RuntimePackage && sel.Sel.Name == "Throw"
 }
 
 // isTerminatingList reports whether a statement list ends in a terminating

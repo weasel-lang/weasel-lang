@@ -994,8 +994,95 @@ console.log(Math.PI, Math.SQRT1_2, 2 * Math.PI, Number.MAX_VALUE * 2, Number.MAX
 	wantOutput(t, source, "2.5  42  true 2.5 true 42 1 2.5 42 42 42\n3 2.5 false false NaN Infinity -Infinity\n2 3 6.25 2.5 -0 7.937253933193772 -Infinity\n"+
 		"3.141592653589793 0.7071067811865476 6.283185307179586 Infinity 9007199254740992 -Infinity Infinity\n")
 	stdout, stderr, code := run(t, "const n = 1.5;\nconsole.log(n.toFixed(100));\nconsole.log(n.toFixed(101));\n")
-	if code != 70 || !strings.HasPrefix(stdout, "1.5000") || !strings.HasPrefix(stderr, "weasel: runtime error: RangeError: toFixed() digits argument must be between 0 and 100") ||
+	if code != 1 || !strings.HasPrefix(stdout, "1.5000") || !strings.HasPrefix(stderr, "Uncaught RangeError: toFixed() digits argument must be between 0 and 100") ||
 		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// TestErrors checks the lowering of errors and throw (WSL-T-0015): new to
+// rt.NewError and its siblings, message and name to fields, an error in a
+// template literal to String, throw to rt.Throw; a case clause that ends in
+// a throw does not fall through, and a function with a result whose end
+// only throws ends with the panic Go requires. An uncaught exception ends
+// the program with rt.Main's report and exit code 1.
+func TestErrors(t *testing.T) {
+	source := `function check(n: number): number {
+    switch (n) {
+        case 0:
+            throw new RangeError("zero");
+        case 1:
+            n++;
+        default:
+            if (n > 9) {
+                throw new TypeError();
+            } else {
+                throw new Error(` + "`n is ${n}`" + `);
+            }
+    }
+}
+let m: string | undefined;
+const e: Error = new TypeError(m);
+console.log(e.name, ` + "`[${e}]`" + `, e.message === "");
+check(1);
+`
+	contains(t, generate(t, source),
+		`rt.Throw(rt.NewRangeError("zero"))
+	case 1:`,
+		"n++\n\t\tfallthrough",
+		"rt.Throw(rt.NewTypeError())",
+		`rt.Throw(rt.NewError("n is " + rt.NumberToString(n)))`,
+		"\tpanic(\"unreachable\")\n}",
+		`e := rt.NewTypeError(m.ValueOr(""))`,
+		`rt.ConsoleLog(e.Name, "["+e.String()+"]", e.Message == "")`,
+	)
+	stdout, stderr, code := run(t, source)
+	if code != 1 || stdout != "TypeError [TypeError] true\n" || stderr != "Uncaught Error: n is 2\n    at main.ts:11\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// TestNever checks the lowering of functions that never return (result
+// type never, WSL-T-0015): no Go result; a call of one is a statement that
+// does not complete, followed by panic("unreachable") where Go requires a
+// terminating statement, and where a value is expected it delivers nothing.
+// It also checks reduce without an initial value, which throws on an empty
+// array.
+func TestNever(t *testing.T) {
+	source := `function fail(m: string): never {
+    throw new Error(m);
+}
+const halt = () => {
+    throw new RangeError("stop");
+};
+function pick(xs: (number | undefined)[], i: number): number {
+    const x = xs[i] ?? fail("none");
+    return x > 9 ? x : fail("small");
+}
+function each(n: number): number {
+    switch (n) {
+        case 1:
+            halt();
+        case 2:
+            return 2;
+    }
+    return fail("other");
+}
+console.log(pick([10], 0), each(2), [3, 4].reduce((a, x) => a * x));
+const empty: number[] = [];
+console.log(empty.reduce((a, x) => a + x));
+`
+	contains(t, generate(t, source),
+		"func fail(m string) {",
+		"halt = func() {",
+		"\t\tfail(\"none\")\n\t\tpanic(\"unreachable\")\n\t}()",
+		"\tif x > 9 {\n\t\treturn x\n\t}\n\tfail(\"small\")\n\tpanic(\"unreachable\")\n}",
+		"\tcase 1:\n\t\thalt()\n\tcase 2:",
+		"\tfail(\"other\")\n\tpanic(\"unreachable\")\n}",
+		"rt.NewArray[float64](3, 4).Reduce(func(a, x, _ float64, _ *rt.Array[float64]) float64 {",
+	)
+	stdout, stderr, code := run(t, source)
+	if code != 1 || stdout != "10 2 12\n" || stderr != "Uncaught TypeError: Reduce of empty array with no initial value\n    at main.ts:22\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
