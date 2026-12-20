@@ -27,8 +27,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindDeclareKeyword:  "'declare' is",
 	ast.KindAsyncKeyword:    "Async functions are",
 	ast.KindConstKeyword:    "Const enums are",
-	ast.KindAbstractKeyword: "'abstract' is",
-	ast.KindOverrideKeyword: "'override' is",
 	ast.KindAccessorKeyword: "'accessor' fields are",
 
 	// Statements.
@@ -38,7 +36,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindDebuggerStatement: "'debugger' statements are",
 
 	// Expressions.
-	ast.KindSuperKeyword:                "'super' is",
 	ast.KindFunctionExpression:          "Function expressions are",
 	ast.KindClassExpression:             "Class expressions are",
 	ast.KindTaggedTemplateExpression:    "Tagged templates are",

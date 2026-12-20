@@ -138,12 +138,29 @@
 // private name (#x) Hidden; its methods (a Func), its accessors (a getter
 // and a setter of one name merged, both of one type) and its static fields
 // and methods. Go names: the fields and methods take their own names in a
-// scope per class that avoids the methods printing adds and SelfField
-// (for the virtual dispatch of WSL-T-0035); private names and accessors
+// scope per class that avoids the methods printing adds, SelfField and
+// SelfMethod (for the virtual dispatch of WSL-T-0035); private names and accessors
 // (get_x, set_x) get fresh ones; the class, its constructor (NewC) and its
 // static members (C_x) are named by NameShapes, classes before shapes. A
 // class's field may refer to the class (class Node { next: Node | null }):
 // the class is registered before its members are mapped (Mapper.classTypes).
+//
+// A class that extends another (WSL-T-0035) maps its base first and records
+// it (Class.Base): its struct embeds the base's, its fields are the base's
+// followed by those it adds, and its members' Go names come from a scope
+// nested in the base's, so that an override gets the Go names of the
+// member it overrides and every other member a name no base member has
+// (the embedded base's type name included). An override must be of the
+// same kind (field, method, accessor with the same getter and setter) and
+// have the same representation, and a redeclared field needs an
+// initializer; otherwise the class has no representation. Class.Member
+// finds a member through the chain of bases (a private name only in the
+// class itself). A class whose base is still being mapped (the base refers
+// to it) is laid out when the base is. The type of super in a subclass's
+// members, the base instantiated with the this type, maps to the base. A
+// value of a class's type is *C whatever the object's own class: for an
+// object of a subclass, it points at the C embedded in the subclass's
+// struct (see the Upcast and Downcast conversions).
 //
 // # Rule 0
 //
@@ -155,8 +172,12 @@
 // value undefined or null into an rt.Opt or reference slot), and the
 // conversions into and out of rt.Nullish: WrapNullish, NullishNull,
 // NullishUndefined, OptOrNull, OptOrUndefined, RefOrNull, RefOrUndefined,
-// NullishOpt and NullishRef, and AssertError (a catch binding, Go any, to
-// *rt.Error where instanceof has narrowed it). Mapper.Conversion does the same for two checker
+// NullishOpt and NullishRef, AssertError (a catch binding, Go any, to
+// *rt.Error where instanceof has narrowed it), and between the classes of
+// one hierarchy Upcast (an object of a subclass to its base, &x.B),
+// Downcast (where the checker has narrowed a base's object to a subclass,
+// asD(x.self), see Class.SetCastName) and their variants for values that
+// may be nil. Mapper.Conversion does the same for two checker
 // types, and Conversion.Apply builds the Go expression.
 //
 // This package depends on the TypeScript compiler only through the

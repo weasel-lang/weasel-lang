@@ -1489,3 +1489,52 @@ console.log(t, use(), t.value);
 	)
 	wantOutput(t, source, "static\nfield\ndefault\nfield\ndefault\nTemp { base: 3, scale: 2, degrees: 7 } 6 7\n")
 }
+
+// TestClassHierarchy checks the lowering of inheritance (WSL-T-0035): the
+// embedded base, self at the root, the interfaces of the members that
+// dispatch (a member introduced below the root through its own interface),
+// direct calls of members that no subclass overrides and of super's, the
+// init function and super(…), downcasts, and printing through JSSelf.
+func TestClassHierarchy(t *testing.T) {
+	source := `class Base {
+    constructor(public n: number) {}
+    run(): number { return this.step() + this.fixed(); }
+    step(): number { return 1; }
+    fixed(): number { return this.n; }
+}
+class Mid extends Base {
+    extra = 2;
+    override step(): number { return 10 + super.step(); }
+    hook(): number { return 0; }
+}
+class Leaf extends Mid {
+    override hook(): number { return this.extra; }
+}
+const xs: Base[] = [new Leaf(5), new Mid(1)];
+for (const x of xs) {
+    console.log(x.run(), x instanceof Mid ? x.hook() : -1);
+}
+console.log(xs);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"type Base struct {\n\tself IBase\n\tn    float64\n}",
+		"type IBase interface {\n\trt.Object\n\tstep() float64\n}",
+		"type Mid struct {\n\tBase\n\textra float64\n}",
+		"type IMid interface {\n\thook() float64\n}",
+		"type Leaf struct {\n\tMid\n}",
+		"func initBase(this *Base, n float64) {",
+		"func initMid(this *Mid, n float64) {\n\tinitBase(&this.Base, n)\n\tthis.extra = 2.0\n}",
+		"func NewMid(n float64) (this *Mid) {\n\tthis = &Mid{}\n\tthis.self = this\n\tinitMid(this, n)\n\treturn\n}",
+		"func NewLeaf(n float64) (this *Leaf) {\n\tthis = &Leaf{}\n\tthis.self = this\n\tinitMid(&this.Mid, n)\n\treturn\n}",
+		"return this.self.step() + this.fixed()",
+		"return 10 + this.Base.step()",
+		"asMid(x.self).self.(IMid).hook()",
+		"func (o *Base) JSSelf() rt.Object {",
+		"func (o *Mid) JSSelf() rt.Object {",
+		"func (o *Leaf) JSSelf() rt.Object {",
+		"&NewLeaf(5).Base",
+	)
+	lacks(t, src, "func asBase(", "func initLeaf(")
+	wantOutput(t, source, "16 2\n12 0\n[ Leaf { n: 5, extra: 2 }, Mid { n: 1, extra: 2 } ]\n")
+}

@@ -14,7 +14,7 @@
 // string. An array is a *Array[T]. A type T | undefined or T | null, where T
 // is one of these value types, is an Opt[T]; for an array or a function, nil
 // is the absent value. T | null | undefined is a Nullish[T], which keeps the
-// two absent values apart. The values undefined and null passed on their own
+// two absent values apart (MapNullish converts its value). The values undefined and null passed on their own
 // are Undefined and Null.
 //
 // A spread element ...xs copies the elements when it is evaluated (Spread,
@@ -49,7 +49,10 @@
 // and its Accessors, which %o lists as Node.js lists a prototype's
 // accessors) and their values by index, and, where its objects do not all
 // have one property order, the object's own Order (extended by Add, and
-// by AddMapped where object spread copies another object's order). Arrays of more than six entries are laid out in columns by
+// by AddMapped where object spread copies another object's order). A
+// pointer to the part of an object that is its base class's (a subclass's
+// struct embeds its base's) is a SelfObject: it prints, and is identified
+// for circular references, as the object itself. Arrays of more than six entries are laid out in columns by
 // the display width of the entries, which the runtime knows only for ASCII
 // and the characters from U+00A0 to U+052F; another character traps there.
 //

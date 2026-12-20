@@ -31,10 +31,12 @@ identity with `===`, and `console.log` of objects as Node.js prints them,
 with each object's own property order and circular references;
 destructuring of objects and arrays in declarations, parameters, `for…of`
 and assignments, with defaults, nesting and rest elements; object spread;
-optional chaining; and classes without inheritance, declared at the top
-level: fields, constructors and parameter properties, methods and `this`,
-arrow-function fields, getters and setters, static fields and methods,
-`#private` members, `instanceof` and printing as Node.js prints them), to
+optional chaining; and classes, declared at the top level: fields,
+constructors and parameter properties, methods and `this`, arrow-function
+fields, getters and setters, static fields and methods, `#private` members,
+`instanceof` and printing as Node.js prints them, and single inheritance
+with `super`, overriding with virtual dispatch, abstract classes and
+methods, and JavaScript's construction order), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

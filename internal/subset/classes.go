@@ -12,7 +12,8 @@ import (
 )
 
 // Classes (WSL-T-0034): class declarations at the top level of the file,
-// without inheritance, with fields (parameter properties included),
+// extending another or not (see hierarchy.go), with fields (parameter
+// properties included),
 // a constructor, methods, getters and setters, static fields and methods,
 // and private names (#x). Whether a class has a representation is the
 // type mapping's decision (typemap.Class); the checks here reject the
@@ -44,11 +45,12 @@ var reservedMemberNames = map[string]string{
 }
 
 // classDeclaration checks a class declaration: at the top level of the
-// file, named, not generic, not extending another class (implements clauses
-// are only checked by tsc, and not walked), not merged with an interface or
-// a namespace, in a program whose class fields have JavaScript's semantics
-// (useDefineForClassFields). Its members are walked; then its instance type
-// must map, unless a member was reported.
+// file, named, not generic, extending at most a class the program declares,
+// named by an identifier (implements clauses are only checked by tsc, and
+// not walked), not merged with an interface or a namespace, in a program
+// whose class fields have JavaScript's semantics (useDefineForClassFields).
+// Its members are walked; then its instance type must map, unless a member
+// was reported (an override that does not fit is reported there).
 func (v *validator) classDeclaration(n *ast.Node) bool {
 	d := n.AsClassDeclaration()
 	name := n.Name()
@@ -66,21 +68,29 @@ func (v *validator) classDeclaration(n *ast.Node) bool {
 	if s.ClassDeclaration() == nil {
 		return v.reject(name, "A class merged with an interface or namespace of the same name is not supported: give them different names.")
 	}
-	if d.HeritageClauses != nil {
-		for _, h := range d.HeritageClauses.Nodes {
-			if h.AsHeritageClause().Token == ast.KindExtendsKeyword {
-				return v.reject(h, "Class inheritance ('extends') is not supported yet.")
-			}
+	if base, e := v.c.BaseClass(s); e != nil {
+		elem := ast.GetExtendsHeritageClauseElements(n)[0]
+		switch {
+		case len(elem.TypeArguments()) > 0:
+			return v.reject(elem, "Extending a generic class is not supported yet.")
+		case !ast.IsIdentifier(e):
+			return v.reject(e, "A class can extend only a class named by an identifier, which the program declares at the top level.")
+		case !base.IsZero() && isLibrary(base):
+			return v.reject(e, "Extending '%s', which the library declares, is not supported yet: a class can extend only a class that the program declares.", e.Text())
+		case !base.IsClass() || base.ClassDeclaration() == nil:
+			return v.reject(e, "Extending '%s' is not supported: a class can extend only a class that the program declares.", e.Text())
 		}
 	}
 	if mods := n.Modifiers(); mods != nil {
 		v.walkAll(mods.Nodes)
 	}
-	m := v.mark()
+	reported := len(v.diags)
 	for _, member := range d.Members.Nodes {
 		v.walk(member)
 	}
-	if !v.since(m) {
+	// A member that was reported has made the class unsupported too; uses
+	// of the class inside it may have been deferred to this check.
+	if len(v.diags) == reported {
 		v.checkType(name, nil, describe("class", name), v.c.DeclaredTypeOfSymbol(s), false, false)
 	}
 	return false
@@ -170,7 +180,7 @@ func (v *validator) methodDeclaration(n *ast.Node) bool {
 	if q := n.PostfixToken(); q != nil && q.Kind == ast.KindQuestionToken {
 		return v.reject(n, "Optional methods are not supported yet.")
 	}
-	if n.Body() == nil {
+	if n.Body() == nil && !ast.HasAbstractModifier(n) {
 		return v.reject(n, "Method overloads are not supported yet.")
 	}
 	return v.function(n)
@@ -191,13 +201,17 @@ func (v *validator) accessorDeclaration(n *ast.Node) bool {
 	return v.function(n)
 }
 
-// memberModifier allows public, private and protected on class members
-// and parameter properties, and static on fields and methods (accessors
-// report it themselves).
+// memberModifier allows public, private, protected and override on class
+// members and parameter properties, static on fields and methods
+// (accessors report it themselves), and abstract on classes and methods.
 func (v *validator) memberModifier(n *ast.Node) bool {
 	p := n.Parent
 	switch {
 	case p == nil:
+	case n.Kind == ast.KindAbstractKeyword && (p.Kind == ast.KindClassDeclaration || p.Kind == ast.KindMethodDeclaration):
+		return false
+	case n.Kind == ast.KindAbstractKeyword:
+		return v.reject(n, "Abstract fields and accessors are not supported yet: declare an abstract method instead, as in 'abstract size(): number'.")
 	case n.Kind == ast.KindStaticKeyword && (p.Kind == ast.KindPropertyDeclaration || p.Kind == ast.KindMethodDeclaration):
 		return false
 	case n.Kind != ast.KindStaticKeyword && isClassMember(p):
@@ -338,6 +352,8 @@ func (v *validator) classMember(n *ast.Node, cls *typemap.Class, static bool) bo
 		return v.reject(n, "The property '%s' of %s is not supported: only the members the class declares are.", name, what)
 	}
 	switch {
+	case static && mem.Owner != cls && isWriteTarget(n):
+		return v.reject(n, "Assigning the static field '%[1]s' through the class '%[2]s', which inherits it from '%[3]s', is not supported: JavaScript would give '%[2]s' a static field '%[1]s' of its own, apart from the one of '%[3]s'. Assign '%[3]s.%[1]s', or declare the static field in '%[2]s' too.", name, cls.Name(), mem.Owner.Name())
 	case mem.Kind == tsc.MemberMethod && isWriteTarget(n):
 		return v.reject(n, "Assigning the method '%s' is not supported: weasel-ts compiles a method once for all the objects of its class. Declare a field that holds a function instead, as in '%s = (x: number): number => …'.", name, name)
 	case mem.Kind == tsc.MemberMethod && !isCalleeSkippingParens(n):
@@ -360,9 +376,10 @@ func isCalleeSkippingParens(n *ast.Node) bool {
 }
 
 // instanceOfClass checks x instanceof C for a class C the program declares:
-// x must be an object of C, which may be null or undefined (anything else
-// is never an instance of C, as a class instance does not flow into another
-// type), or a caught exception.
+// x must be an object of C, of a base class of C or of a subclass of C,
+// which may be null or undefined (anything else is never an instance of C,
+// as a class instance does not flow into another type), or a caught
+// exception.
 func (v *validator) instanceOfClass(n *ast.Node, cls tsc.Symbol) bool {
 	b := n.AsBinaryExpression()
 	m := v.mark()
@@ -380,8 +397,8 @@ func (v *validator) instanceOfClass(n *ast.Node, cls tsc.Symbol) bool {
 		v.deferred++ // the class is reported at its declaration
 		return false
 	}
-	if c, ok := v.classOf(t); !ok || c != want.Class() {
-		v.report(diag.UnsupportedSyntax, b.Left, "'instanceof %s' on a value of type '%s' is not supported: it is never an instance of '%s'. 'instanceof' with a class is supported on a value of that class that may be null or undefined, and on a caught exception.", cls.Name(), v.str(t), cls.Name())
+	if c, ok := v.classOf(t); !ok || !c.Inherits(want.Class()) && !want.Class().Inherits(c) {
+		v.report(diag.UnsupportedSyntax, b.Left, "'instanceof %s' on a value of type '%s' is not supported: it is never an instance of '%s'. 'instanceof' with a class is supported on a value of that class, of one of its base classes or of one of its subclasses, which may be null or undefined, and on a caught exception.", cls.Name(), v.str(t), cls.Name())
 	}
 	return false
 }
@@ -389,10 +406,19 @@ func (v *validator) instanceOfClass(n *ast.Node, cls tsc.Symbol) bool {
 // --- 'this' ---
 
 // thisType allows the type 'this' in a class's instance members (a method
-// that returns this): without inheritance, it is the class.
+// that returns this): without inheritance, it is the class. In a hierarchy
+// it may only be the result type of a method or getter, where it is sound:
+// only 'this' and calls of such methods have the type then, and the
+// lowering converts their results to the subclass the checker sees.
 func (v *validator) thisType(n *ast.Node) bool {
 	for p := n.Parent; p != nil; p = p.Parent {
 		if isClassMember(p) && !ast.HasStaticModifier(p) {
+			cls := v.enclosingClass(n)
+			base, _ := v.c.BaseClass(cls)
+			inHierarchy := v.hasSubclasses(cls) || !base.IsZero()
+			if inHierarchy && !((p.Kind == ast.KindMethodDeclaration || p.Kind == ast.KindGetAccessor) && p.Type() == n) {
+				v.report(diag.UnsupportedType, n, "In a class that extends another or is extended, the type 'this' is supported only as the result type of a method or getter: elsewhere TypeScript lets a value of the base class be assigned where the type is that of a subclass (through a value typed as the base), which weasel-ts could not convert. Name the class instead.")
+			}
 			return false
 		}
 		if p.Kind == ast.KindClassDeclaration || p.Kind == ast.KindSourceFile {
@@ -421,8 +447,17 @@ func (v *validator) thisKeyword(n *ast.Node) bool {
 			if ast.HasStaticModifier(p) {
 				return v.reject(n, "'this' in a static member is not supported yet: name the class instead.")
 			}
+			if _, err := v.m.Of(v.c.DeclaredTypeOfSymbol(v.enclosingClass(n))); err != nil {
+				return true // the class is reported at its declaration
+			}
 			if why := v.unsafeThis(n, p, arrows); why != "" {
 				return v.reject(n, "%s", why)
+			}
+			if cls := v.enclosingClass(n); p.Kind == ast.KindConstructor && v.hasSubclasses(cls) &&
+				(len(arrows) == 0 || !isStoredFunction(arrows[len(arrows)-1], p)) {
+				if why := v.constructionProblem(n, cls, map[*ast.Node]bool{}); why != "" {
+					return v.reject(n, "%s", why)
+				}
 			}
 			return true
 		case ast.KindClassStaticBlockDeclaration, ast.KindComputedPropertyName, ast.KindDecorator, ast.KindParameter:

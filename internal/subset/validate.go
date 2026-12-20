@@ -24,6 +24,7 @@ func Validate(p *tsc.Program) []diag.Diagnostic {
 		safeFrom:     map[*ast.Node]int{},
 		unassigned:   map[*ast.Node][]string{},
 	}
+	v.collectSubclasses(p.UserFiles())
 	for _, f := range p.UserFiles() {
 		v.walkChildren(f.AsNode())
 	}
@@ -53,6 +54,9 @@ type validator struct {
 	// assign before (see constructorSafety).
 	safeFrom   map[*ast.Node]int
 	unassigned map[*ast.Node][]string
+	// subclasses holds, for each class of the program, the classes that
+	// extend it directly (see collectSubclasses).
+	subclasses map[tsc.Symbol][]tsc.Symbol
 }
 
 // walk validates n and, unless it is rejected, its subtree. Deny rules come
@@ -150,18 +154,20 @@ func (v *validator) isPrimitive(t tsc.Type) bool {
 // whose private fields are not printed) of printable properties, either of
 // which may be null or undefined itself. A function or an error
 // inside an object is not printable: Node.js prints a function's name and
-// an error's stack.
+// an error's stack. A value of a class may be an object of any of its
+// subclasses, which prints with its own fields.
 func (v *validator) isPrintable(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
-	return err == nil && inspectableRep(r, map[any]bool{})
+	return err == nil && v.inspectableRep(r, map[any]bool{})
 }
 
 // inspectableRep reports whether r is printable (see isPrintable); seen
-// holds the shapes being checked, which a recursive shape meets again.
-func inspectableRep(r typemap.Rep, seen map[any]bool) bool {
+// holds the shapes and classes being checked, which a recursive shape
+// meets again.
+func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 	switch r.Kind() {
 	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
-		return inspectableRep(r.Elem(), seen)
+		return v.inspectableRep(r.Elem(), seen)
 	case typemap.KindStruct:
 		s := r.Shape()
 		if seen[s] {
@@ -169,7 +175,7 @@ func inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 		}
 		seen[s] = true
 		for _, f := range s.Fields() {
-			if !inspectableRep(f.Rep, seen) {
+			if !v.inspectableRep(f.Rep, seen) {
 				return false
 			}
 		}
@@ -181,7 +187,12 @@ func inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 		}
 		seen[c] = true
 		for _, f := range c.Fields() {
-			if !f.Hidden && !inspectableRep(f.Rep, seen) {
+			if !f.Hidden && !v.inspectableRep(f.Rep, seen) {
+				return false
+			}
+		}
+		for _, d := range v.subclasses[c.Symbol()] {
+			if dr, err := v.m.Of(v.c.DeclaredTypeOfSymbol(d)); err == nil && !v.inspectableRep(dr, seen) {
 				return false
 			}
 		}

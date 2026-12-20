@@ -63,6 +63,22 @@ type classInfo struct {
 	// tdz is the Go name of the class's initialization flag, or "" if no
 	// use needs it (see the top of this file).
 	tdz string
+	// The class's place in its hierarchy (see hierarchy.go): the class it
+	// extends, the classes that extend it, in source order, and whether it
+	// is in a hierarchy at all (it extends a class, is extended, or is
+	// abstract).
+	base     *classInfo
+	children []*classInfo
+	hier     bool
+	// init is the Go name of the function that initializes an object of
+	// a class that has subclasses (initC), which its constructor and the
+	// subclasses' super(…) call; "" for other classes.
+	init string
+	// iface is the Go name of the interface of the hierarchy (at its root)
+	// or of the methods and accessors that the class introduces and a
+	// subclass overrides (elsewhere), or ""; virtual lists those members.
+	iface   string
+	virtual []typemap.Member
 }
 
 // thisName is the Go name of 'this' in a constructor, method or accessor.
@@ -89,7 +105,9 @@ func (l *lowerer) registerClasses() {
 		r.Class().Decl = s
 		info := &classInfo{cls: r.Class(), decl: s}
 		l.classes[sym], l.classInfos[info.cls] = info, info
+		l.classOrder = append(l.classOrder, info)
 	}
+	l.linkClasses()
 }
 
 // decideClassTDZ gives each class that is used inside a function outside
@@ -207,8 +225,9 @@ func (l *lowerer) classDecls() []ast.Decl {
 			continue
 		}
 		cls := info.cls
-		out = append(out, at(l, cls.GoDecl(), s))
+		out = append(out, at(l, l.structDecl(info), s))
 		cls.TypeName() // generated code uses the class
+		out = append(out, l.interfaceDecls(info)...)
 		if info.tdz != "" {
 			out = append(out, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ident(info.tdz)}, Type: ident("bool")}}}, s))
 		}
@@ -218,10 +237,10 @@ func (l *lowerer) classDecls() []ast.Decl {
 				out = append(out, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, mem.Node))
 			}
 		}
-		out = append(out, l.constructorDecl(info))
+		out = append(out, l.constructorDecls(info)...)
 		for _, mem := range cls.Members() {
 			switch {
-			case mem.Kind == tsc.MemberField:
+			case mem.Kind == tsc.MemberField, mem.Abstract:
 			case mem.Static:
 				out = append(out, l.staticMethodDecl(mem))
 			case mem.IsAccessor():
@@ -230,6 +249,10 @@ func (l *lowerer) classDecls() []ast.Decl {
 				out = append(out, l.methodDecl(info, mem.Node, mem.GoName, mem.Rep))
 			}
 		}
+	}
+	// The cast functions last: the methods above may call them.
+	for _, info := range l.classOrder {
+		out = append(out, l.castDecls(info)...)
 	}
 	return out
 }
@@ -262,19 +285,34 @@ func (l *lowerer) classStmt(n *tsast.Node) []ast.Stmt {
 	return out
 }
 
-// constructorDecl lowers the constructor of a class (see the top of this
-// file):
+// constructorDecls lowers the constructor of a class (see the top of this
+// file and of hierarchy.go): NewC, which allocates the object and
+// initializes it, and for a class that has subclasses initC, which
+// initializes the part of an object that is C's and which the subclasses'
+// super(…) calls too.
 //
 //	func NewC(params…) (this *C) {
 //		this = &C{}
+//		this.self = this     in a hierarchy
 //		this.a = …           the field initializers
 //		…                    the parameters' default values
 //		this.x = x           the parameter properties
 //		…                    the body
 //		return
 //	}
-func (l *lowerer) constructorDecl(info *classInfo) *ast.FuncDecl {
+//
+// For a subclass, the parameters' default values come first, then the
+// body, in which super(…) (see superStmt) calls the base's init function
+// and then runs the field initializers and assigns the parameter
+// properties, as JavaScript does once the base's constructor has
+// returned. A subclass without a constructor has JavaScript's implicit
+// one, constructor(...args) { super(...args); }: it passes its parameters,
+// those of its base's constructor, on.
+func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 	cls := info.cls
+	if cls.Abstract() && len(info.children) == 0 {
+		return nil // never constructed
+	}
 	rep := classRep(info)
 	var ctor *tsast.Node
 	for _, m := range info.decl.Members() {
@@ -282,26 +320,121 @@ func (l *lowerer) constructorDecl(info *classInfo) *ast.FuncDecl {
 			ctor = m
 		}
 	}
-	outerFn, outerTry, outerThis := l.fn, l.try, l.this
+	pos := info.decl
+	if ctor != nil {
+		pos = ctor
+	}
+	outerFn, outerTry, outerThis, outerCtor := l.fn, l.try, l.this, l.ctor
 	l.fn = &function{result: typemap.Void, labels: names.NewScope(nil)}
-	l.try, l.this = nil, thisName
-	defer func() { l.fn, l.try, l.this = outerFn, outerTry, outerThis }()
+	l.try, l.this, l.ctor = nil, thisName, info
+	defer func() { l.fn, l.try, l.this, l.ctor = outerFn, outerTry, outerThis, outerCtor }()
 	defer l.enter()()
 
-	params, prologue := &ast.FieldList{}, []ast.Stmt(nil)
-	if ctor != nil {
-		sig := l.signature(ctor)
+	var (
+		sig      typemap.Rep
+		params   = &ast.FieldList{}
+		prologue []ast.Stmt
+		list     []ast.Stmt
+	)
+	switch {
+	case ctor != nil:
+		sig = l.signature(ctor)
 		params, prologue = l.parameters(ctor, sig)
+	case info.base != nil:
+		sig, params = l.implicitParameters(info)
+	default:
+		sig = typemap.FuncOf(nil, typemap.Void)
 	}
-	list := []ast.Stmt{at(l, assignStmt(ident(thisName), token.ASSIGN, &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: cls.TypeName()}}), info.decl)}
-	for _, mem := range cls.Members() {
+	if info.base == nil {
+		list = append(list, l.fieldInits(info)...)
+		list = append(list, prologue...)
+		list = append(list, l.parameterProperties(info)...)
+	} else {
+		list = append(list, prologue...)
+	}
+	switch {
+	case ctor != nil:
+		list = append(list, l.block(ctor.Body().AsBlock().Statements.Nodes, false)...)
+	case info.base != nil:
+		// The implicit constructor: super(...args).
+		var args []ast.Expr
+		for _, f := range params.List {
+			for _, n := range f.Names {
+				args = append(args, ident(n.Name))
+			}
+		}
+		list = append(list, at(l, &ast.ExprStmt{X: l.initCall(info.base, args)}, info.decl))
+		list = append(list, l.fieldInits(info)...)
+	}
+	alloc := []ast.Stmt{at(l, assignStmt(ident(thisName), token.ASSIGN, &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: cls.TypeName()}}), info.decl)}
+	if info.hier {
+		alloc = append(alloc, at(l, assignStmt(&ast.SelectorExpr{X: ident(thisName), Sel: ident(typemap.SelfField)}, token.ASSIGN, ident(thisName)), info.decl))
+	}
+	newType := func(params *ast.FieldList) *ast.FuncType {
+		return &ast.FuncType{Params: params, Results: &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(thisName)}, Type: l.goType(rep, pos)}}}}
+	}
+	if len(info.children) == 0 {
+		list = append(alloc, list...)
+		if !isTerminatingList(list) {
+			list = append(list, &ast.ReturnStmt{})
+		}
+		return []ast.Decl{at(l, &ast.FuncDecl{Name: ident(cls.ConstructorName()), Type: newType(params), Body: &ast.BlockStmt{List: list}}, pos)}
+	}
+	// initC(this *C, params…), and NewC calling it.
+	initParams := &ast.FieldList{List: append([]*ast.Field{{Names: []*ast.Ident{ident(thisName)}, Type: l.goType(rep, pos)}}, params.List...)}
+	out := []ast.Decl{at(l, &ast.FuncDecl{Name: ident(info.init), Type: &ast.FuncType{Params: initParams}, Body: &ast.BlockStmt{List: list}}, pos)}
+	if cls.Abstract() {
+		return out
+	}
+	newParams := &ast.FieldList{}
+	var args []ast.Expr
+	for i, f := range params.List {
+		nf := &ast.Field{Type: l.goType(sig.Params()[l.paramIndex(params, i)], pos)}
+		for _, n := range f.Names {
+			name := n.Name
+			if name == "_" {
+				name = l.scope.Fresh("arg")
+			}
+			nf.Names = append(nf.Names, ident(name))
+			args = append(args, ident(name))
+		}
+		newParams.List = append(newParams.List, nf)
+	}
+	call := &ast.CallExpr{Fun: ident(info.init), Args: append([]ast.Expr{ident(thisName)}, args...)}
+	body := append(alloc, at(l, &ast.ExprStmt{X: call}, pos), &ast.ReturnStmt{})
+	return append(out, at(l, &ast.FuncDecl{Name: ident(cls.ConstructorName()), Type: newType(newParams), Body: &ast.BlockStmt{List: body}}, pos))
+}
+
+// paramIndex returns the index in the signature of the first parameter of
+// the field i of params (a field may declare several parameters).
+func (l *lowerer) paramIndex(params *ast.FieldList, i int) int {
+	k := 0
+	for _, f := range params.List[:i] {
+		k += len(f.Names)
+	}
+	return k
+}
+
+// fieldInits returns the statements that run the field initializers of
+// the class of info on this, in definition order.
+func (l *lowerer) fieldInits(info *classInfo) []ast.Stmt {
+	var list []ast.Stmt
+	for _, mem := range info.cls.Members() {
 		if mem.Kind != tsc.MemberField || mem.Static || !mem.Initializer {
 			continue
 		}
 		list = append(list, l.storeField(mem, mem.Node.Initializer())...)
 	}
-	list = append(list, prologue...)
-	for _, mem := range cls.Members() {
+	return list
+}
+
+// parameterProperties returns the statements that assign the parameter
+// properties of the class of info (this.x = x), as tsc's esnext output does:
+// at the start of a base class's constructor, right after super(…) in a
+// subclass's.
+func (l *lowerer) parameterProperties(info *classInfo) []ast.Stmt {
+	var list []ast.Stmt
+	for _, mem := range info.cls.Members() {
 		if !mem.ParameterProperty {
 			continue
 		}
@@ -309,18 +442,7 @@ func (l *lowerer) constructorDecl(info *classInfo) *ast.FuncDecl {
 		v := l.convert(value{x: ident(l.nameOf(sym, mem.Node)), rep: l.declaredRep(sym, mem.Node), pure: true}, mem.Rep, mem.Node)
 		list = append(list, at(l, assignStmt(thisField(mem), token.ASSIGN, v.x), mem.Node))
 	}
-	if ctor != nil {
-		list = append(list, l.block(ctor.Body().AsBlock().Statements.Nodes, false)...)
-	}
-	if !isTerminatingList(list) {
-		list = append(list, &ast.ReturnStmt{})
-	}
-	pos := info.decl
-	if ctor != nil {
-		pos = ctor
-	}
-	typ := &ast.FuncType{Params: params, Results: &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(thisName)}, Type: l.goType(rep, pos)}}}}
-	return at(l, &ast.FuncDecl{Name: ident(cls.ConstructorName()), Type: typ, Body: &ast.BlockStmt{List: list}}, pos)
+	return list
 }
 
 // thisField returns this.x for the instance field mem.
@@ -447,10 +569,11 @@ func (l *lowerer) classProperty(n *tsast.Node) (value, bool) {
 	case static && mem.Kind == tsc.MemberField:
 		return l.narrowRead(n, l.classTDZ(ident(mem.GoName), info, n.Expression()), mem.Rep, false), true
 	case mem.Kind == tsc.MemberField:
-		return l.fieldRead(n, l.expr(n.Expression())), true
+		return l.fieldRead(n, l.classRecv(n.Expression(), info)), true
 	case mem.IsAccessor() && mem.HasGet:
-		recv := l.expr(n.Expression())
-		return l.narrowRead(n, methodCall(operand(recv.x, precPrimary), mem.GoName), mem.Rep, false), true
+		recv := l.classRecv(n.Expression(), info)
+		get := &ast.CallExpr{Fun: l.virtualSel(recv.x, n.Expression(), info, mem, mem.GoName)}
+		return l.narrowRead(n, get, mem.Rep, false), true
 	}
 	l.internal(n, "reading the member '%s' of %s", mem.Name, info.cls.GoName())
 	return bad(mem.Rep), true
@@ -487,10 +610,27 @@ func (l *lowerer) classCall(n, callee *tsast.Node, args []*tsast.Node) (value, b
 			return value{x: l.classTDZ(ident(mem.GoName), info, callee.Expression()), rep: mem.Rep}
 		}), true
 	}
-	return l.callFuncValue(n, callee, args, func(e *tsast.Node) value {
-		recv := l.expr(skipParens(e).Expression())
-		return value{x: &ast.SelectorExpr{X: operand(recv.x, precPrimary), Sel: ident(mem.GoName)}, rep: mem.Rep, pure: recv.pure}
-	}), true
+	v := l.callFuncValue(n, callee, args, func(e *tsast.Node) value {
+		recvNode := skipParens(e).Expression()
+		recv := l.classRecv(recvNode, info)
+		return value{x: l.virtualSel(recv.x, recvNode, info, mem, mem.GoName), rep: mem.Rep, pure: recv.pure}
+	})
+	return l.narrowResult(n, v), true
+}
+
+// narrowResult converts v, the result of the call n of a method, to the
+// type the checker gives the call where that is a subclass of the
+// method's result class: a method of a base class that returns this,
+// called on an object of a subclass.
+func (l *lowerer) narrowResult(n *tsast.Node, v value) value {
+	if v.rep.Kind() != typemap.KindClass {
+		return v
+	}
+	r, err := l.m.ValueOf(l.typeAt(n))
+	if err != nil || r.Kind() != typemap.KindClass || r.Class() == v.rep.Class() {
+		return v
+	}
+	return l.convert(v, r, n)
 }
 
 // instanceOfClass lowers x instanceof C for a class C of the program: x is
@@ -502,12 +642,19 @@ func (l *lowerer) instanceOfClass(n *tsast.Node, info *classInfo) value {
 	v := l.expr(b.Left)
 	x := l.classTDZ(v.x, info, b.Right)
 	switch {
+	case v.rep.Kind() == typemap.KindUnknown && info.hier:
+		// Whether the value is an object of the class or of one of its
+		// subclasses.
+		return value{x: binary(&ast.CallExpr{Fun: ident(info.cls.CastName()), Args: []ast.Expr{x}}, token.NEQ, ident("nil")), rep: typemap.Bool}
 	case v.rep.Kind() == typemap.KindUnknown:
 		return value{x: &ast.CallExpr{Fun: &ast.IndexExpr{X: rtSel("InstanceOf"), Index: l.goType(classRep(info), n)}, Args: []ast.Expr{x}}, rep: typemap.Bool}
-	case v.rep.Kind() == typemap.KindClass && v.rep.Class() == info.cls:
+	case v.rep.Kind() == typemap.KindClass && v.rep.Class().Inherits(info.cls):
 		return value{x: binary(x, token.NEQ, ident("nil")), rep: typemap.Bool}
-	case v.rep.Kind() == typemap.KindNullish && v.rep.Elem().Class() == info.cls:
+	case v.rep.Kind() == typemap.KindNullish && v.rep.Elem().Kind() == typemap.KindClass && v.rep.Elem().Class().Inherits(info.cls):
 		return value{x: methodCall(x, "IsPresent"), rep: typemap.Bool}
+	case v.rep.Kind() == typemap.KindClass || v.rep.Kind() == typemap.KindNullish:
+		v.x = x
+		return l.instanceOfHierarchy(v, info, b.Left)
 	}
 	l.internal(b.Left, "'instanceof %s' on a value of representation %s", info.cls.Name(), v.rep.Describe())
 	return bad(typemap.Bool)
@@ -534,30 +681,31 @@ func (l *lowerer) staticTarget(n *tsast.Node, info *classInfo, mem typemap.Membe
 // goes into a temporary unless it is a variable that the right-hand side
 // cannot assign, and the getter's value and the result into temporaries.
 // The assignment's value is the value given to the setter.
-func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, mem typemap.Member, asValue bool) ([]ast.Stmt, value) {
+func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, info *classInfo, mem typemap.Member, asValue bool) ([]ast.Stmt, value) {
 	if op == tsast.KindEqualsToken && !asValue {
 		vals := l.operands([]*tsast.Node{lhs.Expression(), rhs}, func(i int, x *tsast.Node) value {
 			if i == 0 {
-				return l.expr(x)
+				return l.classRecv(x, info)
 			}
 			return l.convert(l.expr(x), mem.Rep, x)
 		})
-		call := methodCall(operand(vals[0].x, precPrimary), mem.SetGoName, l.typed(vals[1], mem.Rep, rhs))
+		call := &ast.CallExpr{Fun: l.virtualSel(vals[0].x, lhs.Expression(), info, mem, mem.SetGoName), Args: []ast.Expr{l.typed(vals[1], mem.Rep, rhs)}}
 		return []ast.Stmt{at(l, &ast.ExprStmt{X: call}, n)}, value{}
 	}
-	obj, pre := l.accessorObject(lhs, rhs)
+	obj, pre := l.accessorObject(lhs, rhs, info)
 	var v value
 	if op == tsast.KindEqualsToken {
 		v = l.convert(l.expr(rhs), mem.Rep, rhs)
 	} else {
 		cur := l.scope.Fresh("cur")
-		pre = append(pre, at(l, assignStmt(ident(cur), token.DEFINE, l.narrowRead(lhs, methodCall(obj, mem.GoName), mem.Rep, false).x), n))
+		get := &ast.CallExpr{Fun: l.virtualSel(obj, lhs.Expression(), info, mem, mem.GoName)}
+		pre = append(pre, at(l, assignStmt(ident(cur), token.DEFINE, l.narrowRead(lhs, get, mem.Rep, false).x), n))
 		curRep := l.valueRepOf(l.typeAt(lhs), lhs)
 		v = l.convert(l.combine(op, value{x: ident(cur), rep: curRep, pure: true}, rhs), mem.Rep, n)
 	}
 	tmp := l.scope.Fresh("v")
 	pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, mem.Rep, n)), n))
-	pre = append(pre, at(l, &ast.ExprStmt{X: methodCall(obj, mem.SetGoName, ident(tmp))}, n))
+	pre = append(pre, at(l, &ast.ExprStmt{X: &ast.CallExpr{Fun: l.virtualSel(obj, lhs.Expression(), info, mem, mem.SetGoName), Args: []ast.Expr{ident(tmp)}}}, n))
 	if !asValue {
 		return []ast.Stmt{at(l, &ast.BlockStmt{List: pre}, n)}, value{}
 	}
@@ -568,14 +716,16 @@ func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 // accessor is used after rhs (if not nil) is evaluated, into an expression
 // that can be used more than once: the object's variable, unless rhs may
 // assign it, else a temporary.
-func (l *lowerer) accessorObject(n, rhs *tsast.Node) (ast.Expr, []ast.Stmt) {
+func (l *lowerer) accessorObject(n, rhs *tsast.Node, info *classInfo) (ast.Expr, []ast.Stmt) {
 	writes := map[tsc.Symbol]bool{}
 	if rhs != nil {
 		writes = l.a.mayWrite(rhs)
 	}
 	recvNode := n.Expression()
-	recv := l.expr(recvNode)
-	if recv.pure && isIdent(recv.x) && !intersects(l.a.readsUnordered(recvNode), writes) {
+	recv := l.classRecv(recvNode, info)
+	if recv.pure && isIdent(recv.x) && !intersects(l.a.readsUnordered(recvNode), writes) || skipParens(recvNode).Kind == tsast.KindSuperKeyword {
+		// super is this.B, which nothing assigns (and copying it would
+		// copy the struct).
 		return recv.x, nil
 	}
 	tmp := l.scope.Fresh("o")
@@ -585,21 +735,23 @@ func (l *lowerer) accessorObject(n, rhs *tsast.Node) (ast.Expr, []ast.Stmt) {
 // accessorInc lowers ++ or -- on the accessor operand (o.x): the object
 // once, the getter, then the setter with the value plus or minus one. With
 // asValue, the old value (postfix) or the new one (prefix) is the result.
-func (l *lowerer) accessorInc(n, operand *tsast.Node, mem typemap.Member, asValue bool) ([]ast.Stmt, value) {
+func (l *lowerer) accessorInc(n, operand *tsast.Node, info *classInfo, mem typemap.Member, asValue bool) ([]ast.Stmt, value) {
 	op := unaryOperator(n)
 	arith := tsast.KindPlusToken
 	if op == tsast.KindMinusMinusToken {
 		arith = tsast.KindMinusToken
 	}
-	obj, stmts := l.accessorObject(operand, nil)
+	obj, stmts := l.accessorObject(operand, nil, info)
 	old := l.scope.Fresh("old")
-	cur := l.convert(l.narrowRead(operand, methodCall(obj, mem.GoName), mem.Rep, false), typemap.Float64, operand)
+	get := &ast.CallExpr{Fun: l.virtualSel(obj, operand.Expression(), info, mem, mem.GoName)}
+	cur := l.convert(l.narrowRead(operand, get, mem.Rep, false), typemap.Float64, operand)
 	stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, cur.x), n))
 	one := value{x: &ast.BasicLit{Kind: token.INT, Value: "1"}, rep: typemap.Float64, k: newNumConst(1), pure: true}
 	next := l.arith(arith, value{x: ident(old), rep: typemap.Float64}, one)
 	nv := l.scope.Fresh("next")
 	stmts = append(stmts, at(l, assignStmt(ident(nv), token.DEFINE, next.x), n))
-	stmts = append(stmts, at(l, &ast.ExprStmt{X: methodCall(obj, mem.SetGoName, l.convert(value{x: ident(nv), rep: typemap.Float64}, mem.Rep, n).x)}, n))
+	set := l.virtualSel(obj, operand.Expression(), info, mem, mem.SetGoName)
+	stmts = append(stmts, at(l, &ast.ExprStmt{X: &ast.CallExpr{Fun: set, Args: []ast.Expr{l.convert(value{x: ident(nv), rep: typemap.Float64}, mem.Rep, n).x}}}, n))
 	result := value{x: ident(nv), rep: typemap.Float64}
 	if n.Kind == tsast.KindPostfixUnaryExpression {
 		result = value{x: ident(old), rep: typemap.Float64}

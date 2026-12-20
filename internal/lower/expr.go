@@ -76,6 +76,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.newError(n)
 	case tsast.KindThisKeyword:
 		return l.thisValue(n)
+	case tsast.KindSuperKeyword:
+		return l.superValue(n)
 	}
 	l.internal(n, "unexpected expression %s", describeKind(n))
 	return bad(typemap.Float64)
@@ -188,6 +190,9 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	if !ok {
 		if v.rep.Kind() == typemap.KindFunc && to.Kind() == typemap.KindFunc {
 			return l.adapt(v, to, node)
+		}
+		if w, ok := l.convertClass(v, to, node); ok {
+			return w
 		}
 		if involvesShape(to) {
 			l.rule5(node, v.rep, to)
@@ -495,6 +500,17 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 	vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value { return l.expr(e) })
 	x, y := vs[0], vs[1]
 	xLit, yLit := x.x == nil && isAbsentRep(x.rep), y.x == nil && isAbsentRep(y.rep)
+	if xc, yc := presentClass(x.rep), presentClass(y.rep); xc != nil && yc != nil && xc != yc {
+		// Objects of a class and of its base class: compare the base's
+		// parts, which are the same for the same object. Never the other
+		// way: the base's object need not be one of the subclass.
+		switch {
+		case xc.Inherits(yc):
+			x = l.convert(x, asClass(x.rep, yc), b.Left)
+		case yc.Inherits(xc):
+			y = l.convert(y, asClass(y.rep, xc), b.Right)
+		}
+	}
 	switch {
 	case xLit && yLit:
 		same := loose || x.rep.Kind() == y.rep.Kind()

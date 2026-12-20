@@ -383,6 +383,30 @@
 // constructors, accessors and instance field initializers are functions of
 // their own for the analysis, which may run at any time.
 //
+// Inheritance (hierarchy.go, WSL-T-0035): a subclass's struct embeds its
+// base's, and a value typed as a class is a *C pointing at the C part of
+// the object (&d.B where a D flows into a B slot). The root of a hierarchy
+// holds self, the most-derived object, typed as the hierarchy's interface;
+// a call of a method or accessor that a subclass of the receiver's class
+// overrides (or that is abstract) dispatches through it:
+//
+//	b.area()                 b.self.area()                 overridden
+//	b.describe()             b.describe()                  not overridden
+//	m.hook()                 m.self.(IMid).hook()          introduced in Mid
+//	super.describe()         this.Shape.describe()
+//	super(a)                 initShape(&this.Shape, a)     then the fields
+//	b instanceof Circle      asCircle(b.self) != nil
+//
+// A class with subclasses has an init function (initC(this *C, …)) that
+// does what its constructor does after allocating; NewC allocates, sets
+// self and calls it, and a subclass's super(…) calls it on its base part,
+// then runs the subclass's field initializers and parameter properties.
+// Narrowing to a subclass (Rule 0) and the result of a base method
+// returning this, called on a subclass, convert with asD (a type switch
+// over the hierarchy's classes); equality compares the base parts. A
+// class of a printed hierarchy gets JSSelf, so that the runtime prints and
+// identifies a base part as the whole object.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

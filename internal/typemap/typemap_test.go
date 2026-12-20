@@ -1070,3 +1070,118 @@ declare const nodes: (Knot | undefined)[];
 		t.Errorf("nodes: %s, %v", r.Describe(), err)
 	}
 }
+
+// TestClassHierarchy checks the layout of subclasses (WSL-T-0035): fields
+// of the base first, a redeclared field kept at its base's place, the Go
+// names of overrides taken from the members they override, new members
+// kept apart from every name of the bases (private names, accessors, the
+// embedded base's name), a base that refers to its subclass, members found
+// through the chain, and the conversions between the classes.
+func TestClassHierarchy(t *testing.T) {
+	p := load(t, `
+class Base {
+    #x = 1;
+    kids: Leaf[] = [];
+    y = 2;
+    get v(): number { return 1; }
+    set v(n: number) {}
+    m(a: number): number { return a; }
+    static s = 1;
+}
+class Mid extends Base {
+    x = "own";
+    override y = 3;
+    Base = 4;
+    get_v = 5;
+    override get v(): number { return 2; }
+    override set v(n: number) {}
+    override m(a: number): number { return a + 1; }
+    n(): void {}
+}
+class Leaf extends Mid {
+    #x = true;
+    override n(): void {}
+}
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	leaf, err := m.Of(typeOf("Leaf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mid, _ := m.Of(typeOf("Mid"))
+	base, _ := m.Of(typeOf("Base"))
+	if leaf.Class().Base() != mid.Class() || mid.Class().Base() != base.Class() || !leaf.Class().Inherits(base.Class()) || base.Class().Inherits(leaf.Class()) {
+		t.Fatalf("the chain of bases is wrong")
+	}
+	fields := func(cls *typemap.Class) string {
+		var out []string
+		for _, f := range cls.Fields() {
+			s := f.Name + ":" + f.GoName
+			if f.Hidden {
+				s += " hidden"
+			}
+			out = append(out, s)
+		}
+		return strings.Join(out, "; ")
+	}
+	if got, want := fields(leaf.Class()), "#x:x hidden; kids:kids; y:y; x:x_2; Base:Base_2; get_v:get_v_2; #x:x_3 hidden"; got != want {
+		t.Errorf("Leaf's fields:\n got %s\nwant %s", got, want)
+	}
+	if got, want := len(leaf.Class().OwnFields()), 1; got != want {
+		t.Errorf("Leaf has %d fields of its own, want %d", got, want)
+	}
+	for _, tt := range []struct {
+		cls           *typemap.Class
+		name          string
+		static        bool
+		owner, goName string
+		set           string
+		overrides, ok bool
+	}{
+		{mid.Class(), "v", false, "Mid", "get_v", "set_v", true, true},
+		{mid.Class(), "m", false, "Mid", "m", "", true, true},
+		{leaf.Class(), "m", false, "Mid", "m", "", true, true},
+		{leaf.Class(), "n", false, "Leaf", "n", "", true, true},
+		{leaf.Class(), "y", false, "Mid", "y", "", true, true},
+		{leaf.Class(), "s", true, "Base", "Base_s", "", false, true},
+		{leaf.Class(), "#x", false, "Leaf", "x_3", "", false, true},
+		{mid.Class(), "#x", false, "", "", "", false, false},
+	} {
+		mem, ok := tt.cls.Member(tt.name, tt.static)
+		if ok != tt.ok {
+			t.Errorf("%s.%s: found %v", tt.cls.Name(), tt.name, ok)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if mem.Owner.Name() != tt.owner || mem.GoName != tt.goName || mem.SetGoName != tt.set || mem.Overrides != tt.overrides {
+			t.Errorf("%s.%s: owner %s, Go names %s/%s, overrides %v", tt.cls.Name(), tt.name, mem.Owner.Name(), mem.GoName, mem.SetGoName, mem.Overrides)
+		}
+	}
+	for _, tt := range []struct {
+		from, to typemap.Rep
+		want     typemap.Conversion
+	}{
+		{leaf, base, typemap.Upcast},
+		{leaf.OrAbsent(typemap.Undefined), base.OrAbsent(typemap.Undefined), typemap.UpcastNullable},
+		{leaf.OrAbsent(typemap.Undefined), base, typemap.Upcast},
+		{base, mid, typemap.Downcast},
+		{base.OrAbsent(typemap.Null), mid.OrAbsent(typemap.Null), typemap.DowncastNullable},
+	} {
+		if got, ok := typemap.Convert(tt.from, tt.to); !ok || got != tt.want {
+			t.Errorf("Convert(%s, %s) = %v, %v; want %v", tt.from.Describe(), tt.to.Describe(), got, ok, tt.want)
+		}
+	}
+	mid.Class().SetCastName("asMid")
+	if got := printed(t, typemap.Downcast.Apply(ast.NewIdent("b"), mid)); got != "asMid(b.self)" {
+		t.Errorf("Downcast: %s", got)
+	}
+	if got := printed(t, typemap.Upcast.Apply(ast.NewIdent("l"), base)); got != "&l.Base" {
+		t.Errorf("Upcast: %s", got)
+	}
+}

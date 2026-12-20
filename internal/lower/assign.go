@@ -127,7 +127,7 @@ func (l *lowerer) propertyTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool)
 		writes = l.a.mayWrite(rhs)
 	}
 	recvNode := n.Expression()
-	recv := l.expr(recvNode)
+	recv := l.memberRecv(recvNode)
 	f, ok := l.field(n, recv.rep)
 	if !ok {
 		return nil, nil, false
@@ -251,7 +251,7 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 				stmts, v := l.assignVariable(n, op, t, rhs, asValue)
 				return append(pre, stmts...), v
 			case mem.IsAccessor():
-				return l.accessorAssign(n, op, lhs, rhs, mem, asValue)
+				return l.accessorAssign(n, op, lhs, rhs, info, mem, asValue)
 			}
 		}
 		return l.assignProperty(n, op, lhs, rhs, asValue)
@@ -494,8 +494,8 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	case tsast.KindElementAccessExpression:
 		t, stmts, ok = l.elementTarget(operand, nil)
 	case tsast.KindPropertyAccessExpression:
-		if _, mem, static, isClass := l.classMember(operand); isClass && !static && mem.IsAccessor() {
-			return l.accessorInc(n, operand, mem, asValue)
+		if info, mem, static, isClass := l.classMember(operand); isClass && !static && mem.IsAccessor() {
+			return l.accessorInc(n, operand, info, mem, asValue)
 		}
 		t, stmts, ok = l.propertyTarget(operand, nil)
 	default:

@@ -40,8 +40,8 @@
 // WSL-T-0016, with return, break and continue out of try and catch
 // blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
 // property access, WSL-T-0031, printing objects, WSL-T-0032,
-// destructuring, object spread and optional chaining, WSL-T-0033, and
-// classes without inheritance, WSL-T-0034).
+// destructuring, object spread and optional chaining, WSL-T-0033,
+// classes, WSL-T-0034, and single inheritance, WSL-T-0035).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -121,7 +121,9 @@
 //     all the same, as the narrowing may not hold);
 //   - classes (classes.go, WSL-T-0034): class declarations at the top
 //     level of the file (not in a function or block, WSL2002), named, not
-//     generic, without extends (implements clauses are tsc's alone), not
+//     generic, extending at most a class the program declares, named by an
+//     identifier (not Error or another class of the library; implements
+//     clauses are tsc's alone), not
 //     merged with an interface or namespace, and only where the program's
 //     class fields have JavaScript's semantics (useDefineForClassFields,
 //     target ES2022 or later). Members: fields (with or without an
@@ -131,10 +133,10 @@
 //     setters (not static, not with a private name), static fields (one
 //     without an initializer only of a type whose Go zero is undefined, as
 //     tsc does not require it to be assigned) and static methods; the
-//     modifiers public, private, protected, readonly and static; private
-//     names (#x) on fields and methods. Static blocks, decorators, abstract,
-//     override, accessor fields, class expressions and '#x in o' are
-//     rejected, and so are members named toString, valueOf, toJSON or
+//     modifiers public, private, protected, readonly, static and override,
+//     and abstract on classes and methods (not on fields or accessors);
+//     private names (#x) on fields and methods. Static blocks, decorators,
+//     accessor fields, class expressions and '#x in o' are rejected, and so are members named toString, valueOf, toJSON or
 //     __proto__, which change how JavaScript converts or prints the object.
 //     A class is a value only in 'new C(…)', 'x instanceof C' and 'C.m'
 //     (classReference); a method is only called, never read or assigned
@@ -143,7 +145,8 @@
 //     getter read are rejected. 'this' (thisKeyword) is allowed in the
 //     constructor, instance methods, accessors and instance field
 //     initializers and the arrow functions inside them, and the type 'this'
-//     in instance members; elsewhere, and in static members, it is
+//     in instance members (in a hierarchy only as the result type of a
+//     method or getter); elsewhere, and in static members, it is
 //     rejected. Where the new object may not have all its fields yet (a
 //     field initializer, and the constructor until every field without an
 //     initializer whose Go zero is not undefined has been assigned by a
@@ -153,12 +156,30 @@
 //     see undefined where Go has a zero value. In a static field's
 //     initializer, a use of the class other than reading a static field
 //     (a static method, new) is rejected while a static field follows
-//     (staticInitializerUse). 'instanceof C' takes an object of C that may
-//     be null or undefined, or a catch binding; anything else is never an
-//     instance (WSL2002). Comparing objects of two classes, or of a class and
-//     a data shape, is rejected; assigning one to the other is reported by
-//     the lowering. Printing an object of a class follows the rules for
-//     data shapes, private fields aside;
+//     (staticInitializerUse). 'instanceof C' takes an object of C, of a
+//     base class or of a subclass of C, that may be null or undefined, or a
+//     catch binding; anything else is never an instance (WSL2002).
+//     Comparing objects of two classes neither of which extends the other,
+//     or of a class and a data shape, is rejected; assigning one to the
+//     other is reported by the lowering. Printing an object of a class
+//     follows the rules for data shapes, private fields aside, and covers
+//     the fields of every subclass;
+//   - inheritance (hierarchy.go, WSL-T-0035): super(…) only as a statement
+//     of its own in a constructor's body, with no return before it
+//     (superCall); super.m(…) and super.x (read, assigned, compound) only
+//     for a base's method or accessor, in instance members and the arrow
+//     functions inside them, not in field initializers (superKeyword).
+//     Writing a static field through a subclass that inherits it is
+//     rejected (JavaScript would give the subclass a field of its own).
+//     WSL-I-0005 decision E (constructionProblem): in the constructor of a
+//     class that has subclasses, 'this' may only read or assign a field
+//     that does not hold a function, or call a method or use an accessor
+//     that no subclass overrides and whose body, recursively, does the
+//     same; passing, printing or storing 'this' is rejected, as JavaScript
+//     would run that code before the subclass's fields exist. That a member
+//     may override another (same kind, same Go representation, a
+//     redeclared field with an initializer) is the type mapping's decision,
+//     reported at the class (WSL2001);
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the

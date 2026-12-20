@@ -3,6 +3,7 @@ package typemap
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
@@ -65,6 +66,23 @@ const (
 	// rt.AsError(x). Rule 0, after narrowing the binding with
 	// e instanceof Error (or TypeError, RangeError).
 	AssertError
+	// Upcast: an object of a class to one of its base classes, *D to *B,
+	// as &x.B: the base's part of the object, which Go's embedding puts in
+	// the subclass's struct (WSL-T-0035). x is not nil.
+	Upcast
+	// UpcastNullable: Upcast of a value that may be nil, into a slot that
+	// may be: func() *B { if o := x; o != nil { return &o.B }; return nil }().
+	UpcastNullable
+	// Downcast: an object of a class to one of its subclasses, *B to *D,
+	// as asD(x.self): the conversion of the hierarchy's most-derived object
+	// (see Class.SetCastName). Rule 0, after the checker has narrowed the
+	// value to the subclass (x instanceof D), and the result of a method
+	// returning this; x is not nil.
+	Downcast
+	// DowncastNullable: Downcast of a value that may be nil, into a slot
+	// that may be: func() *D { if o := x; o != nil { return asD(o.self) };
+	// return nil }().
+	DowncastNullable
 )
 
 var conversionNames = [...]string{
@@ -84,6 +102,10 @@ var conversionNames = [...]string{
 	NullishOpt:       "nullish-opt",
 	NullishRef:       "nullish-ref",
 	AssertError:      "assert-error",
+	Upcast:           "upcast",
+	UpcastNullable:   "upcast-nullable",
+	Downcast:         "downcast",
+	DowncastNullable: "downcast-nullable",
 }
 
 func (c Conversion) String() string {
@@ -136,6 +158,18 @@ func Convert(from, to Rep) (Conversion, bool) {
 		}
 	case from.Kind() == KindUnknown && to.Kind() == KindError:
 		return AssertError, true
+	case from.Kind() == KindClass && to.Kind() == KindClass:
+		nullable := from.absent != KindInvalid && to.absent != KindInvalid
+		switch {
+		case from.class.Inherits(to.class) && nullable:
+			return UpcastNullable, true
+		case from.class.Inherits(to.class):
+			return Upcast, true
+		case to.class.Inherits(from.class) && nullable:
+			return DowncastNullable, true
+		case to.class.Inherits(from.class):
+			return Downcast, true
+		}
 	case from.Kind() == KindOpt && from.Elem().Equal(to):
 		return UnwrapOpt, true
 	case to.Kind() == KindOpt && to.Elem().Equal(from):
@@ -215,6 +249,10 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 //	NullishOpt        x.Opt()
 //	NullishRef        x.ValueOr(nil)
 //	AssertError       rt.AsError(x)
+//	Upcast            &x.B
+//	UpcastNullable    func() *B { if o := x; o != nil { return &o.B }; return nil }()
+//	Downcast          asD(x.self)
+//	DowncastNullable  func() *D { if o := x; o != nil { return asD(o.self) }; return nil }()
 //
 // NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
 // absent value: the caller must not pass an x whose evaluation has side
@@ -253,8 +291,49 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return method(x, "ValueOr", ast.NewIdent("nil"))
 	case AssertError:
 		return &ast.CallExpr{Fun: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("AsError")}, Args: []ast.Expr{x}}
+	case Upcast:
+		return upcast(x, to.class)
+	case Downcast:
+		return downcast(x, to.class)
+	case UpcastNullable, DowncastNullable:
+		o := ast.NewIdent("o")
+		conv := upcast(o, to.class)
+		if c == DowncastNullable {
+			conv = downcast(o, to.class)
+		}
+		body := []ast.Stmt{
+			&ast.IfStmt{
+				Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("o")}, Tok: token.DEFINE, Rhs: []ast.Expr{x}},
+				Cond: &ast.BinaryExpr{X: ast.NewIdent("o"), Op: token.NEQ, Y: ast.NewIdent("nil")},
+				Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{conv}}}},
+			},
+			&ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("nil")}},
+		}
+		typ := &ast.FuncType{Params: &ast.FieldList{}, Results: &ast.FieldList{List: []*ast.Field{{Type: to.GoType()}}}}
+		return &ast.CallExpr{Fun: &ast.FuncLit{Type: typ, Body: &ast.BlockStmt{List: body}}}
 	}
 	return nil
+}
+
+// upcast returns &x.B, the part of the object x (a pointer to a struct of
+// a subclass of b) that is b's struct.
+func upcast(x ast.Expr, b *Class) ast.Expr {
+	return &ast.UnaryExpr{Op: token.AND, X: &ast.SelectorExpr{X: primary(x), Sel: b.TypeName().(*ast.Ident)}}
+}
+
+// downcast returns asD(x.self): the object x (a pointer to the struct of a
+// base class of d) as d's.
+func downcast(x ast.Expr, d *Class) ast.Expr {
+	return &ast.CallExpr{Fun: ast.NewIdent(d.CastName()), Args: []ast.Expr{&ast.SelectorExpr{X: primary(x), Sel: ast.NewIdent(SelfField)}}}
+}
+
+// primary returns x, in parentheses unless it is a primary expression.
+func primary(x ast.Expr) ast.Expr {
+	switch x.(type) {
+	case *ast.Ident, *ast.SelectorExpr, *ast.CallExpr, *ast.IndexExpr, *ast.IndexListExpr, *ast.ParenExpr:
+		return x
+	}
+	return &ast.ParenExpr{X: x}
 }
 
 // method returns x.name(args...), with x in parentheses unless it is a

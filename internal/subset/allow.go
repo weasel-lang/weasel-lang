@@ -203,7 +203,7 @@ func init() {
 		// Classes without inheritance (see classes.go): fields, parameter
 		// properties, a constructor, methods, accessors, static fields and
 		// methods, private names, and 'this'.
-		ast.KindClassDeclaration:      {conformance: "classes.wsl.ts class_order.wsl.ts class_types.wsl.ts class_print.wsl.ts", check: (*validator).classDeclaration},
+		ast.KindClassDeclaration:      {conformance: "classes.wsl.ts class_order.wsl.ts class_types.wsl.ts class_print.wsl.ts class_inherit.wsl.ts class_inherit_types.wsl.ts", check: (*validator).classDeclaration},
 		ast.KindPropertyDeclaration:   {conformance: "classes.wsl.ts class_order.wsl.ts class_private.wsl.ts", check: (*validator).propertyDeclaration},
 		ast.KindConstructor:           {conformance: "classes.wsl.ts class_order.wsl.ts", check: (*validator).constructorDeclaration},
 		ast.KindMethodDeclaration:     {conformance: "classes.wsl.ts class_private.wsl.ts class_statics.wsl.ts", check: (*validator).methodDeclaration},
@@ -216,5 +216,13 @@ func init() {
 		ast.KindProtectedKeyword:      {conformance: "classes.wsl.ts", check: (*validator).memberModifier},
 		ast.KindStaticKeyword:         {conformance: "class_statics.wsl.ts", check: (*validator).memberModifier},
 		ast.KindThisType:              {conformance: "classes.wsl.ts", check: (*validator).thisType},
+
+		// Inheritance (see classes.go and hierarchy.go): extends, super(…)
+		// in the constructor, super.m(…) and super.x, overriding, and
+		// abstract classes and methods.
+		// The extends clause itself is checked by classDeclaration.
+		ast.KindSuperKeyword:    {conformance: "class_inherit.wsl.ts class_inherit_order.wsl.ts class_abstract.wsl.ts", check: (*validator).superKeyword},
+		ast.KindAbstractKeyword: {conformance: "class_abstract.wsl.ts", check: (*validator).memberModifier},
+		ast.KindOverrideKeyword: {conformance: "class_inherit.wsl.ts class_inherit_print.wsl.ts class_inherit_types.wsl.ts", check: (*validator).memberModifier},
 	}
 }

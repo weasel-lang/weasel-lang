@@ -292,3 +292,71 @@ func TestConsoleClassAccessors(t *testing.T) {
 		t.Errorf("InstanceOf")
 	}
 }
+
+// testBase is the part of a testDerived that a value of its base class
+// points at (WSL-T-0035): it prints as the object it is part of.
+type testBase struct {
+	self Object
+	name string
+}
+
+func (o *testBase) JSSelf() Object {
+	if o == nil {
+		return nil
+	}
+	return o.self
+}
+
+// testDerived embeds testBase, as a subclass's struct embeds its base's.
+type testDerived struct {
+	testBase
+	next *testBase
+}
+
+var testDerivedType = ObjectType{Name: "Derived", Props: []Prop{{Name: "name"}, {Name: "next"}}}
+
+func (o *testDerived) JSObject() *ObjectType {
+	if o == nil {
+		return nil
+	}
+	return &testDerivedType
+}
+
+func (o *testDerived) JSProp(i int) any {
+	if i == 0 {
+		return o.name
+	}
+	return o.next
+}
+
+// TestConsoleSelfObject checks that a pointer to the base part of an object
+// (SelfObject) prints as the object, nil as undefined, and that a circular
+// reference through it is recognised as the object itself.
+func TestConsoleSelfObject(t *testing.T) {
+	d := &testDerived{testBase: testBase{name: "d"}}
+	d.self = d
+	d.next = &d.testBase
+	var none *testBase
+	stdout, _ := captureOutput(t)
+	ConsoleLog(&d.testBase, none)
+	stdio.flush()
+	want := "<ref *1> Derived { name: 'd', next: [Circular *1] } undefined\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+// TestMapNullish checks that MapNullish converts a present value and keeps
+// either absent value.
+func TestMapNullish(t *testing.T) {
+	double := func(v float64) string { return NumberToString(v * 2) }
+	if got := MapNullish(NullishOf(2.0), double); !got.IsPresent() || got.Value() != "4" {
+		t.Errorf("present: %v", got)
+	}
+	if got := MapNullish(NullishNull[float64](), double); !got.IsNull() {
+		t.Errorf("null: %v", got)
+	}
+	if got := MapNullish(NullishUndefined[float64](), double); !got.IsUndefined() {
+		t.Errorf("undefined: %v", got)
+	}
+}

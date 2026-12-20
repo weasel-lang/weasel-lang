@@ -111,6 +111,9 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 func (l *lowerer) stmt(n *tsast.Node) []ast.Stmt {
 	switch n.Kind {
 	case tsast.KindExpressionStatement:
+		if isSuperStmt(n) {
+			return l.superStmt(n)
+		}
 		return l.exprStmt(n.Expression())
 	case tsast.KindVariableStatement:
 		return l.varStmt(n)

@@ -85,6 +85,14 @@ func toJS(v any, nulls uint64, depth int) any {
 			return absent()
 		}
 		return jsArray{a: x, nulls: nulls, depth: depth}
+	case SelfObject:
+		// A class's object seen as one of its base classes: the object as
+		// its own class, the most-derived (see SelfObject).
+		o := x.JSSelf()
+		if o == nil {
+			return absent()
+		}
+		return jsObject{o: o, t: o.JSObject()}
 	case Object:
 		t := x.JSObject()
 		if t == nil {

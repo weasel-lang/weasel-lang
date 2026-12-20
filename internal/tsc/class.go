@@ -46,6 +46,9 @@ type ClassMember struct {
 	// Initializer reports a field with an initializer (x = e). A parameter
 	// property has none: it is assigned from its parameter.
 	Initializer bool
+	// Abstract reports an abstract member, which has no body or
+	// initializer.
+	Abstract bool
 }
 
 // IsClass reports whether s is the symbol of a class.
@@ -65,6 +68,30 @@ func (s Symbol) ClassDeclaration() *ast.Node {
 		return nil
 	}
 	return decls[0]
+}
+
+// BaseClass returns the symbol of the class that the class declaration of s
+// extends (class D extends B), and the expression that names it, or the
+// zero Symbol and nil if it extends nothing. The symbol is that of the
+// expression written in the extends clause; it may be a class of the
+// library (Error) or not a class at all, which the caller checks.
+func (c *Checker) BaseClass(s Symbol) (Symbol, *ast.Node) {
+	decl := s.ClassDeclaration()
+	if decl == nil {
+		return Symbol{}, nil
+	}
+	elems := ast.GetExtendsHeritageClauseElements(decl)
+	if len(elems) == 0 {
+		return Symbol{}, nil
+	}
+	e := ast.GetHeritageClauseElementName(elems[0])
+	return Symbol{c.c.GetSymbolAtLocation(e)}, e
+}
+
+// IsAbstractClass reports whether s is a class declared abstract.
+func (s Symbol) IsAbstractClass() bool {
+	decl := s.ClassDeclaration()
+	return decl != nil && ast.HasAbstractModifier(decl)
 }
 
 // ClassMembers returns the members of the class declaration of s (see
@@ -123,6 +150,7 @@ func (c *Checker) ClassMembers(s Symbol) []ClassMember {
 			Static:      ast.HasStaticModifier(m),
 			Private:     ast.IsPrivateIdentifier(name),
 			Initializer: kind == MemberField && m.Initializer() != nil,
+			Abstract:    ast.HasAbstractModifier(m),
 		})
 	}
 	return out

@@ -8,6 +8,7 @@ import (
 
 	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
 
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
 )
 
@@ -65,8 +66,13 @@ type objectFacts struct {
 	// printed holds the shapes whose objects the program may print.
 	printed map[*typemap.Shape]bool
 	// printedClasses holds the classes whose objects the program may
-	// print.
+	// print: with a class in a hierarchy, every class of the hierarchy,
+	// since a value of one class may be an object of any of its
+	// subclasses, which prints as its own (see family).
 	printedClasses map[*typemap.Class]bool
+	// family returns the classes of the hierarchy of a class, or the class
+	// alone.
+	family func(*typemap.Class) []*typemap.Class
 	// orders holds, per shape, the property order of each of its object
 	// literals (field indices).
 	orders map[*typemap.Shape][][]int
@@ -109,6 +115,17 @@ func (l *lowerer) analyzeObjects() {
 		sites:          map[*typemap.Shape][]spreadSite{},
 		adds:           map[*typemap.Shape]bool{},
 		order:          map[*typemap.Shape]string{},
+		family: func(c *typemap.Class) []*typemap.Class {
+			info := l.classInfos[c]
+			if info == nil || !info.hier {
+				return []*typemap.Class{c}
+			}
+			var out []*typemap.Class
+			for _, k := range info.family() {
+				out = append(out, k.cls)
+			}
+			return out
+		},
 	}
 	l.objs = f
 	walk(l.file.AsNode(), func(n *tsast.Node) {
@@ -472,14 +489,18 @@ func (f *objectFacts) collectPrinted(r typemap.Rep) {
 			f.collectPrinted(fld.Rep)
 		}
 	case typemap.KindClass:
-		c := r.Class()
-		if f.printedClasses[c] {
+		if f.printedClasses[r.Class()] {
 			return
 		}
-		f.printedClasses[c] = true
-		for _, fld := range c.Fields() {
-			if !fld.Hidden {
-				f.collectPrinted(fld.Rep)
+		family := f.family(r.Class())
+		for _, c := range family {
+			f.printedClasses[c] = true
+		}
+		for _, c := range family {
+			for _, fld := range c.Fields() {
+				if !fld.Hidden {
+					f.collectPrinted(fld.Rep)
+				}
 			}
 		}
 	}
@@ -629,36 +650,79 @@ func (l *lowerer) printDecls(shapes []*typemap.Shape) []ast.Decl {
 // classPrintDecls returns the declarations that describe the objects of
 // each class that the program may print to the runtime, as printDecls does
 // for data shapes: the class's name, its fields in definition order (its
-// private fields hidden) and its accessors (which %o lists).
+// base classes' first, its private fields hidden) and the accessors that
+// %o lists (see printedAccessors). An abstract class has no objects of its
+// own, so no table. Every class of a hierarchy gets JSSelf, which gives the
+// runtime the most-derived object (see hierarchy.go), or nil.
 func (l *lowerer) classPrintDecls() []ast.Decl {
 	var out []ast.Decl
-	for _, s := range l.file.Statements.Nodes {
-		if s.Kind != tsast.KindClassDeclaration {
+	for _, info := range l.classOrder {
+		if !l.objs.printedClasses[info.cls] {
 			continue
 		}
-		info := l.classes[l.c.SymbolAtLocation(s.Name())]
-		if info == nil || !l.objs.printedClasses[info.cls] {
-			continue
+		if !info.cls.Abstract() {
+			var accessors []ast.Expr
+			for _, m := range printedAccessors(info) {
+				a := &ast.CompositeLit{Elts: []ast.Expr{&ast.KeyValueExpr{Key: ident("Name"), Value: quote(m.Name)}}}
+				if m.HasGet {
+					a.Elts = append(a.Elts, &ast.KeyValueExpr{Key: ident("Get"), Value: ident("true")})
+				}
+				if m.HasSet {
+					a.Elts = append(a.Elts, &ast.KeyValueExpr{Key: ident("Set"), Value: ident("true")})
+				}
+				accessors = append(accessors, a)
+			}
+			var extra []ast.Expr
+			if len(accessors) > 0 {
+				extra = append(extra, &ast.KeyValueExpr{Key: ident("Accessors"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: rtSel("Accessor")}, Elts: accessors}})
+			}
+			out = append(out, l.objectDecls(info.cls.GoName(), info.cls.Name(), info.cls.Fields(), extra, false)...)
 		}
-		var accessors []ast.Expr
-		for _, m := range info.cls.Members() {
-			if !m.IsAccessor() || m.Static {
+		if info.hier {
+			// func (o *C) JSSelf() rt.Object { if o == nil { return nil }; return o.self }
+			// on every class of the hierarchy: one promoted from a base
+			// would dereference a nil *C.
+			recv := &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident("o")}, Type: &ast.StarExpr{X: ident(info.cls.GoName())}}}}
+			body := []ast.Stmt{
+				&ast.IfStmt{Cond: binary(ident("o"), token.EQL, ident("nil")), Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{ident("nil")}}}}},
+				&ast.ReturnStmt{Results: []ast.Expr{&ast.SelectorExpr{X: ident("o"), Sel: ident(typemap.SelfField)}}},
+			}
+			out = append(out, &ast.FuncDecl{
+				Recv: recv,
+				Name: ident(typemap.SelfMethod),
+				Type: &ast.FuncType{Params: &ast.FieldList{}, Results: &ast.FieldList{List: []*ast.Field{{Type: rtSel("Object")}}}},
+				Body: &ast.BlockStmt{List: body},
+			})
+		}
+	}
+	return out
+}
+
+// printedAccessors returns the accessors that util.inspect with showHidden
+// (%o) lists for an object of the class of info: those of the prototype of
+// the object's class, then those of the next two prototypes up the chain
+// that a nearer prototype does not have (Node.js's addPrototypeProperties
+// looks at three prototypes, and skips the names it has met, methods
+// included). An accessor of a class further up is not listed.
+func printedAccessors(info *classInfo) []typemap.Member {
+	var out []typemap.Member
+	seen := map[string]bool{}
+	k := info
+	for depth := 0; depth < 3 && k != nil; depth++ {
+		for _, m := range k.cls.Members() {
+			if m.Static || m.Private || m.Kind == tsc.MemberField || seen[m.Name] {
 				continue
 			}
-			a := &ast.CompositeLit{Elts: []ast.Expr{&ast.KeyValueExpr{Key: ident("Name"), Value: quote(m.Name)}}}
-			if m.HasGet {
-				a.Elts = append(a.Elts, &ast.KeyValueExpr{Key: ident("Get"), Value: ident("true")})
+			if m.IsAccessor() {
+				out = append(out, m)
 			}
-			if m.HasSet {
-				a.Elts = append(a.Elts, &ast.KeyValueExpr{Key: ident("Set"), Value: ident("true")})
+		}
+		for _, m := range k.cls.Members() {
+			if !m.Static && !m.Private && !m.Abstract && m.Kind != tsc.MemberField {
+				seen[m.Name] = true
 			}
-			accessors = append(accessors, a)
 		}
-		var extra []ast.Expr
-		if len(accessors) > 0 {
-			extra = append(extra, &ast.KeyValueExpr{Key: ident("Accessors"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: rtSel("Accessor")}, Elts: accessors}})
-		}
-		out = append(out, l.objectDecls(info.cls.GoName(), info.cls.Name(), info.cls.Fields(), extra, false)...)
+		k = k.base
 	}
 	return out
 }

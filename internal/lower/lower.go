@@ -108,7 +108,11 @@ type lowerer struct {
 	// a class that check its initialization flag (see classes.go).
 	classes    map[tsc.Symbol]*classInfo
 	classInfos map[*typemap.Class]*classInfo
+	classOrder []*classInfo
 	tdzRefs    map[*tsast.Node]bool
+	// ctor is the class whose constructor is being lowered, if any (for
+	// super(…), see superStmt).
+	ctor *classInfo
 	// this is the Go name of 'this' where it may be used (in a
 	// constructor, method or accessor, and the arrow functions inside
 	// them), else "".
@@ -290,6 +294,7 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	// The classes' and structs' names come first: see registerShapes.
 	l.registerClasses()
 	l.registerShapes()
+	l.registerHierarchies()
 	l.decideClassTDZ()
 
 	stmts := l.file.Statements.Nodes
@@ -328,6 +333,9 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	}
 	l.unit.SetPos(mainDecl, emit.Pos{File: l.file.FileName().AsString(), Line: 1, Col: 1})
 
+	// The classes' methods are lowered here, before the imports are
+	// decided: they may use package math or strings too.
+	classes := l.classDecls()
 	imports := &ast.GenDecl{Tok: token.IMPORT}
 	if l.usesMath {
 		imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit("math")})
@@ -340,7 +348,6 @@ func (l *lowerer) lowerFile() *emit.Unit {
 		imports.Lparen = 1 // print as a parenthesized list
 	}
 	file.Decls = append(file.Decls, imports)
-	classes := l.classDecls()
 	file.Decls = append(file.Decls, l.shapeDecls()...)
 	file.Decls = append(file.Decls, classes...)
 	file.Decls = append(file.Decls, l.classPrintDecls()...)

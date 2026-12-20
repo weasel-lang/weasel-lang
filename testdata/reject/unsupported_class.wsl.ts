@@ -1,9 +1,9 @@
 // What stays unsupported about classes (WSL-T-0034): class expressions,
-// decorators, static blocks, inheritance, abstract classes, classes declared
-// inside a function, private-name brand checks, reading a method without
-// calling it (WSL-I-0005 decision D), the class itself as a value, members
+// decorators, static blocks, extending Error, abstract fields, classes
+// declared in a function, private-name brand checks, reading a method
+// without calling it (WSL-I-0005 decision D), the class as a value, members
 // that change how JavaScript converts an object, 'this' where the object
-// may not have all its fields yet, and 'this' in static members.
+// may lack fields, and 'this' in static members (see unsupported_inheritance).
 
 // @expect WSL2002 @line 9
 const Anonymous = class {
@@ -27,10 +27,10 @@ class WithStaticBlock {
 
 class Base {}
 // @expect WSL2002 @line 30
-class Derived extends Base {}
+class Derived extends Error {}
 
 // @expect WSL2002 @line 33
-abstract class Shape {}
+abstract class Shape { abstract size: number; }
 
 function local(): number {
     // @expect WSL2002 @line 37

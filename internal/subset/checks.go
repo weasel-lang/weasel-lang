@@ -113,7 +113,7 @@ func (v *validator) function(n *ast.Node) bool {
 		return v.reject(n, "Generator functions are not supported yet.")
 	case len(n.TypeParameters()) > 0:
 		return v.reject(n, "Generic functions are not supported yet.")
-	case n.Body() == nil:
+	case n.Body() == nil && !ast.HasAbstractModifier(n):
 		return v.reject(n, "Function declarations without a body (overload signatures) are not supported yet.")
 	}
 	if mods := n.Modifiers(); mods != nil {
@@ -777,7 +777,13 @@ func (v *validator) samePresent(a, b tsc.Type) bool {
 		}
 		return r
 	}
-	return present(ra).Equal(present(rb))
+	pa, pb := present(ra), present(rb)
+	if pa.Kind() == typemap.KindClass && pb.Kind() == typemap.KindClass {
+		// An object of a class and one of its base class: the same object
+		// is both (the lowering compares the base's part).
+		return pa.Class().Inherits(pb.Class()) || pb.Class().Inherits(pa.Class())
+	}
+	return pa.Equal(pb)
 }
 
 func (v *validator) prefixUnary(n *ast.Node) bool {

@@ -17,7 +17,12 @@ import (
 // allow-list names. Each must exist; a name that is not here is a typo.
 var plannedCases = []string{
 	"arith.wsl.ts",
+	"class_abstract.wsl.ts",
 	"class_accessors.wsl.ts",
+	"class_inherit.wsl.ts",
+	"class_inherit_order.wsl.ts",
+	"class_inherit_print.wsl.ts",
+	"class_inherit_types.wsl.ts",
 	"class_order.wsl.ts",
 	"class_print.wsl.ts",
 	"class_private.wsl.ts",
@@ -128,9 +133,9 @@ func TestAllowListIsTheSlice(t *testing.T) {
 	for _, k := range []ast.Kind{
 		ast.KindEnumDeclaration, ast.KindClassExpression, ast.KindClassStaticBlockDeclaration,
 		ast.KindImportDeclaration, ast.KindExportDeclaration,
-		ast.KindMethodSignature, ast.KindIndexSignature, ast.KindSuperKeyword,
+		ast.KindMethodSignature, ast.KindIndexSignature,
 		ast.KindComputedPropertyName, ast.KindHeritageClause, ast.KindDecorator,
-		ast.KindAbstractKeyword, ast.KindOverrideKeyword, ast.KindPrivateIdentifier,
+		ast.KindPrivateIdentifier,
 		ast.KindFunctionExpression,
 		ast.KindForInStatement,
 		ast.KindEmptyStatement,

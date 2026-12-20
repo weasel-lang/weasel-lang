@@ -72,6 +72,17 @@ type Object interface {
 	JSProp(i int) any
 }
 
+// SelfObject is implemented by the struct pointer of every class of a
+// hierarchy (WSL-T-0035), which may point at the class's part of an object
+// of a subclass, which Go embeds in the subclass's struct. The runtime prints
+// the object as its own class, the most-derived one, and takes that as its
+// identity.
+type SelfObject interface {
+	// JSSelf returns the object as an Object of its own class, or nil if
+	// the pointer is nil (the absent value).
+	JSSelf() Object
+}
+
 // OrderedObject is an Object that carries its own property order.
 type OrderedObject interface {
 	Object

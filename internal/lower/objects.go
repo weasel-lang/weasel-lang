@@ -290,6 +290,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
 	}
+	if fc, tc := innerClass(from), innerClass(to); fc != nil && tc != nil && fc != tc && (fc.Inherits(tc) || tc.Inherits(fc)) {
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: an object of the class '%s' can be used as one of '%s' (weasel-ts converts it to the part of its Go struct that is the other class's), but not inside an array or another value, which JavaScript shares as it is: its Go value holds the objects as '%s', which cannot also be the same value holding them as '%s'. Give the array (or value) the type it is used with from the start, such as '%s'.", src, dst, fc.Name(), tc.Name(), fc.Name(), tc.Name(), dst)
+		return
+	}
 	if involvesClass(from) || involvesClass(to) {
 		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: weasel-ts represents the objects of each class by a Go struct of the class's own, which no other object can be, so that 'instanceof' and printing tell them apart, and it does not convert an object of a class to a data shape or to another class (WSL-A-0003 rule 5). Create the value with 'new' of the expected class, or build an object of the expected type explicitly.", src, dst)
 		return
@@ -321,6 +325,15 @@ func involvesClass(r typemap.Rep) bool {
 		return involvesClass(r.Result())
 	}
 	return false
+}
+
+// innerClass returns the class of r, or of its elements or present value,
+// or nil.
+func innerClass(r typemap.Rep) *typemap.Class {
+	for r.Kind() == typemap.KindArray || r.Kind() == typemap.KindOpt || r.Kind() == typemap.KindNullish {
+		r = r.Elem()
+	}
+	return r.Class()
 }
 
 // innerShape returns the shape of r, or of its elements or present value,

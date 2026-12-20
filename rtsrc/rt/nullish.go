@@ -149,6 +149,16 @@ func AbsentAs[U, T any](n Nullish[T]) Nullish[U] {
 	return Nullish[U]{state: n.state}
 }
 
+// MapNullish returns f of n's value if it is present, else the same absent
+// value as a Nullish of f's result type: the conversion of an object of a
+// class that may be null or undefined to its base class or subclass.
+func MapNullish[U, T any](n Nullish[T], f func(T) U) Nullish[U] {
+	if n.state == statePresent {
+		return Nullish[U]{v: f(n.v), state: statePresent}
+	}
+	return Nullish[U]{state: n.state}
+}
+
 // isNil reports whether v, a reference representation, is nil.
 func isNil[T any](v T) bool {
 	if a, ok := any(v).(nilable); ok {
