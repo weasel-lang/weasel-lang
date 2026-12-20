@@ -1,0 +1,368 @@
+package rt
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// UndefinedType is the type of Undefined.
+type UndefinedType struct{}
+
+// Undefined is the JavaScript value undefined where it is passed as a value
+// of its own, for example as an argument to ConsoleLog. Where undefined is
+// one state of a typed value, it is represented by an empty Opt or by nil.
+var Undefined UndefinedType
+
+// ConsoleLog writes its arguments to standard output as JavaScript's
+// console.log does in Node.js: formatted by util.format and followed by a
+// newline.
+//
+// The arguments are primitives: float64 (number), string, bool, Undefined, or
+// an Opt of one of these (printed as its value or as undefined). See format
+// for the formatting rules.
+func ConsoleLog(args ...any) { stdio.writeLine(stdio.out, format(args)) }
+
+// ConsoleError is ConsoleLog for standard error: JavaScript's console.error.
+func ConsoleError(args ...any) { stdio.writeLine(stdio.err, format(args)) }
+
+// format formats args as Node.js's util.format does (formatWithOptions in
+// lib/internal/util/inspect.js), for primitive arguments:
+//
+//   - Arguments are joined with single spaces. Strings are written as they
+//     are and other values as util.inspect writes them; numbers as
+//     NumberToString does, except that -0 is "-0".
+//   - If the first argument is a string and there are more arguments, the
+//     string is a format: %s (String(), but -0 is "-0"), %d (Number()), %i
+//     (parseInt()), %f (parseFloat()), %j (JSON.stringify()), %o and %O
+//     (util.inspect(), which quotes strings) and %c (consumes an argument,
+//     writes nothing) each take the next argument, and %% is %. A specifier
+//     with no argument left, and any other % sequence, stays as it is.
+//     Arguments that no specifier takes follow, joined with spaces.
+func format(args []any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	for i, a := range args {
+		if _, ok := a.(optional); ok {
+			args = unwrapOpts(args, i)
+			break
+		}
+	}
+	first, isStr := args[0].(string)
+	if isStr && len(args) == 1 {
+		return first
+	}
+	var b strings.Builder
+	a := 0 // index of the last argument consumed
+	join := ""
+	if isStr {
+		lastPos := 0
+		for i := 0; i < len(first)-1; i++ {
+			if first[i] != '%' {
+				continue
+			}
+			i++
+			next := first[i]
+			if a+1 == len(args) {
+				if next == '%' {
+					b.WriteString(first[lastPos:i])
+					lastPos = i + 1
+				}
+				continue
+			}
+			var s string
+			switch next {
+			case 's':
+				a++
+				if f, ok := args[a].(float64); ok {
+					s = inspectNumber(f)
+				} else {
+					s = toJSString(args[a])
+				}
+			case 'j':
+				a++
+				s = jsonStringify(args[a])
+			case 'd':
+				a++
+				s = inspectNumber(toNumber(args[a]))
+			case 'O', 'o':
+				a++
+				s = inspect(args[a])
+			case 'i':
+				a++
+				s = inspectNumber(parseInt(toJSString(args[a])))
+			case 'f':
+				a++
+				s = inspectNumber(parseFloat(toJSString(args[a])))
+			case 'c':
+				a++
+			case '%':
+				b.WriteString(first[lastPos:i])
+				lastPos = i + 1
+				continue
+			default:
+				continue
+			}
+			b.WriteString(first[lastPos : i-1])
+			b.WriteString(s)
+			lastPos = i + 1
+		}
+		if lastPos != 0 {
+			a++
+			join = " "
+			b.WriteString(first[lastPos:])
+		}
+	}
+	for ; a < len(args); a++ {
+		b.WriteString(join)
+		if s, ok := args[a].(string); ok {
+			b.WriteString(s)
+		} else {
+			b.WriteString(inspect(args[a]))
+		}
+		join = " "
+	}
+	return b.String()
+}
+
+// unwrapOpts returns a copy of args in which every Opt, from index i on, is
+// replaced by its value or Undefined.
+func unwrapOpts(args []any, i int) []any {
+	args = append([]any(nil), args...)
+	for ; i < len(args); i++ {
+		if o, ok := args[i].(optional); ok {
+			args[i] = o.boxed()
+		}
+	}
+	return args
+}
+
+// badArg panics on an argument that is not a primitive the runtime knows. The
+// compiler emits only primitives, so this is a compiler bug, not a trap.
+func badArg(v any) {
+	panic(fmt.Sprintf("rt: unsupported console argument of Go type %T", v))
+}
+
+// toJSString converts a primitive to a string as JavaScript's String(v) does.
+func toJSString(v any) string {
+	switch v := v.(type) {
+	case string:
+		return v
+	case float64:
+		return NumberToString(v)
+	case bool:
+		return strconv.FormatBool(v)
+	case UndefinedType:
+		return "undefined"
+	}
+	badArg(v)
+	return ""
+}
+
+// toNumber converts a primitive to a number as JavaScript's Number(v) does.
+func toNumber(v any) float64 {
+	switch v := v.(type) {
+	case float64:
+		return v
+	case string:
+		return stringToNumber(v)
+	case bool:
+		if v {
+			return 1
+		}
+		return 0
+	case UndefinedType:
+		return math.NaN()
+	}
+	badArg(v)
+	return 0
+}
+
+// inspectNumber formats a number as util.inspect does: NumberToString, except
+// that -0 is "-0".
+func inspectNumber(f float64) string {
+	if f == 0 && 1/f < 0 {
+		return "-0"
+	}
+	return NumberToString(f)
+}
+
+// Limits of util.inspect's default options.
+const (
+	inspectMaxStringLength = 10000 // maxStringLength
+	inspectBreakLength     = 80    // breakLength
+	inspectMinLineLength   = 16    // kMinLineLength
+)
+
+// inspect formats a primitive as util.inspect does with the default options.
+func inspect(v any) string {
+	switch v := v.(type) {
+	case float64:
+		return inspectNumber(v)
+	case string:
+		return inspectString(v)
+	case bool, UndefinedType:
+		return toJSString(v)
+	}
+	badArg(v)
+	return ""
+}
+
+// inspectString formats a string as util.inspect does (formatPrimitive): quoted
+// and escaped, cut after 10000 UTF-16 code units, and, if it is long, split
+// after each newline into quoted pieces joined by " +\n  ".
+func inspectString(s string) string {
+	trailer := ""
+	length := int(StrLen(s))
+	if length > inspectMaxStringLength {
+		remaining := length - inspectMaxStringLength
+		s = strPrefix(s, inspectMaxStringLength)
+		length = inspectMaxStringLength
+		trailer = "... " + strconv.Itoa(remaining) + " more character"
+		if remaining > 1 {
+			trailer += "s"
+		}
+	}
+	if length > inspectMinLineLength && length > inspectBreakLength-4 {
+		var b strings.Builder
+		for len(s) > 0 {
+			line := s
+			if i := strings.IndexByte(s, '\n'); i >= 0 {
+				line = s[:i+1]
+			}
+			s = s[len(line):]
+			if b.Len() > 0 {
+				b.WriteString(" +\n  ")
+			}
+			b.WriteString(quoteString(line))
+		}
+		return b.String() + trailer
+	}
+	return quoteString(s) + trailer
+}
+
+// strPrefix returns the first n UTF-16 code units of s, n < StrLen(s). If the
+// cut splits a surrogate pair, the result ends with the lone high surrogate.
+func strPrefix(s string, n int) string {
+	u := 0
+	for i := 0; i < len(s); {
+		if u == n {
+			return s[:i]
+		}
+		r, size := codePointAt(s, i)
+		if r > 0xFFFF {
+			if u+1 == n {
+				return string(appendSurrogate([]byte(s[:i]), surrHigh+(r-0x10000)>>10))
+			}
+			u++
+		}
+		u++
+		i += size
+	}
+	return s
+}
+
+// inspectEscapes are the escapes of util.inspect (its table meta) for the code
+// points below U+00A0 that it escapes; the single quote is handled apart.
+var inspectEscapes = func() [0xA0]string {
+	var t [0xA0]string
+	for c := range 0x20 {
+		t[c] = fmt.Sprintf(`\x%02X`, c)
+	}
+	for c := 0x7F; c < 0xA0; c++ {
+		t[c] = fmt.Sprintf(`\x%02X`, c)
+	}
+	t['\b'], t['\t'], t['\n'], t['\f'], t['\r'] = `\b`, `\t`, `\n`, `\f`, `\r`
+	t['\\'] = `\\`
+	return t
+}()
+
+// quoteString quotes and escapes a string as util.inspect does (strEscape). It
+// uses single quotes, unless the string contains a single quote: then double
+// quotes if it has none, else backquotes if it has no backquote and no "${",
+// else single quotes with the single quotes escaped.
+func quoteString(s string) string {
+	quote := byte('\'')
+	if strings.IndexByte(s, '\'') >= 0 {
+		switch {
+		case strings.IndexByte(s, '"') < 0:
+			quote = '"'
+		case strings.IndexByte(s, '`') < 0 && !strings.Contains(s, "${"):
+			quote = '`'
+		}
+	}
+	b := make([]byte, 0, len(s)+2)
+	b = append(b, quote)
+	for i := 0; i < len(s); {
+		r, size := codePointAt(s, i)
+		switch {
+		case r == '\'' && quote == '\'':
+			b = append(b, `\'`...)
+		case r < 0xA0 && inspectEscapes[r] != "":
+			b = append(b, inspectEscapes[r]...)
+		case r >= surrHigh && r < surrEnd:
+			b = append(b, `\u`...)
+			b = strconv.AppendInt(b, int64(r), 16)
+		case r == utf8.RuneError && size == 1:
+			b = utf8.AppendRune(b, r)
+		default:
+			b = append(b, s[i:i+size]...)
+		}
+		i += size
+	}
+	return string(append(b, quote))
+}
+
+// jsonStringify formats a primitive as JSON.stringify does; undefined, for
+// which JSON.stringify returns undefined, gives "undefined".
+func jsonStringify(v any) string {
+	switch v := v.(type) {
+	case float64:
+		if v != v || v-v != 0 { // NaN or an infinity
+			return "null"
+		}
+		return NumberToString(v)
+	case string:
+		return quoteJSON(v)
+	case bool, UndefinedType:
+		return toJSString(v)
+	}
+	badArg(v)
+	return ""
+}
+
+// quoteJSON quotes a string as JSON.stringify does (QuoteJSONString).
+func quoteJSON(s string) string {
+	b := make([]byte, 0, len(s)+2)
+	b = append(b, '"')
+	for i := 0; i < len(s); {
+		r, size := codePointAt(s, i)
+		switch {
+		case r == '"':
+			b = append(b, `\"`...)
+		case r == '\\':
+			b = append(b, `\\`...)
+		case r == '\b':
+			b = append(b, `\b`...)
+		case r == '\f':
+			b = append(b, `\f`...)
+		case r == '\n':
+			b = append(b, `\n`...)
+		case r == '\r':
+			b = append(b, `\r`...)
+		case r == '\t':
+			b = append(b, `\t`...)
+		case r < 0x20 || (r >= surrHigh && r < surrEnd):
+			b = append(b, fmt.Sprintf(`\u%04x`, r)...)
+		case r == utf8.RuneError && size == 1:
+			b = utf8.AppendRune(b, r)
+		default:
+			b = append(b, s[i:i+size]...)
+		}
+		i += size
+	}
+	return string(append(b, '"'))
+}

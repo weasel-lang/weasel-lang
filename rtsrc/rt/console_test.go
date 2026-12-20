@@ -1,0 +1,136 @@
+package rt
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+// captureOutput points the runtime's output at buffers for the duration of
+// the test.
+func captureOutput(t *testing.T) (stdout, stderr *bytes.Buffer) {
+	t.Helper()
+	stdout, stderr = new(bytes.Buffer), new(bytes.Buffer)
+	saved := stdio
+	stdio = newOutput(stdout, stderr)
+	t.Cleanup(func() { stdio = saved })
+	return stdout, stderr
+}
+
+func TestConsoleTable(t *testing.T) {
+	type consoleCase struct {
+		Args []jsArg
+		Out  string
+	}
+	cases := readTable[consoleCase](t, "console.json")
+	stdout, stderr := captureOutput(t)
+	for _, c := range cases {
+		args := make([]any, len(c.Args))
+		descs := make([]string, len(c.Args))
+		for i, a := range c.Args {
+			args[i] = a.value(t)
+			descs[i] = describe(args[i])
+		}
+		ConsoleLog(args...)
+		ConsoleError(args...)
+		stdio.flush()
+		if got := stdout.String(); got != c.Out {
+			t.Errorf("ConsoleLog(%s)\n got %q\nwant %q", strings.Join(descs, ", "), got, c.Out)
+		}
+		if got := stderr.String(); got != c.Out {
+			t.Errorf("ConsoleError(%s)\n got %q\nwant %q", strings.Join(descs, ", "), got, c.Out)
+		}
+		stdout.Reset()
+		stderr.Reset()
+	}
+	if len(cases) < 500 {
+		t.Errorf("console.json has %d cases, want at least 500", len(cases))
+	}
+}
+
+func TestConsoleBasics(t *testing.T) {
+	negZero := 0.0
+	negZero = -negZero
+	stdout, stderr := captureOutput(t)
+	ConsoleLog("a", 1.0, true, false, Undefined, negZero, 0.5)
+	ConsoleLog()
+	ConsoleLog("x" + loneHigh)
+	ConsoleError("err", 2.0)
+	ConsoleLog(Some(3.0), None[string](), Some("s"), Some(true))
+	ConsoleLog("%d!", Some("7"))
+	stdio.flush()
+	if got, want := stdout.String(), "a 1 true false undefined -0 0.5\n\nx\uFFFD\n3 undefined s true\n7!\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got, want := stderr.String(), "err 2\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+// TestConsoleOptArgsNotModified checks that unwrapping Opt arguments leaves
+// the caller's slice alone.
+func TestConsoleOptArgsNotModified(t *testing.T) {
+	captureOutput(t)
+	args := []any{"x", Some(1.0)}
+	ConsoleLog(args...)
+	if _, ok := args[1].(Opt[float64]); !ok {
+		t.Errorf("args[1] = %#v, want the Opt", args[1])
+	}
+}
+
+func TestConsoleBadArgument(t *testing.T) {
+	captureOutput(t)
+	defer func() {
+		r := recover()
+		if _, isTrap := r.(*Trap); r == nil || isTrap {
+			t.Errorf("ConsoleLog(int) recovered %#v, want a non-trap panic", r)
+		}
+	}()
+	ConsoleLog(1)
+}
+
+// TestOutputInterleaving checks that switching streams flushes the other
+// one, so a writer shared by both sees the lines in program order.
+func TestOutputInterleaving(t *testing.T) {
+	var both bytes.Buffer
+	saved := stdio
+	stdio = newOutput(&both, &both)
+	defer func() { stdio = saved }()
+	ConsoleLog("1")
+	ConsoleLog("2")
+	ConsoleError("3")
+	ConsoleLog("4")
+	ConsoleError("5")
+	ConsoleError("6")
+	stdio.flush()
+	if got, want := both.String(), "1\n2\n3\n4\n5\n6\n"; got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+// TestOutputBuffered checks that output is buffered until a flush.
+func TestOutputBuffered(t *testing.T) {
+	stdout, _ := captureOutput(t)
+	ConsoleLog("buffered")
+	if stdout.Len() != 0 {
+		t.Errorf("output written before flush: %q", stdout.String())
+	}
+	stdio.flush()
+	if stdout.String() != "buffered\n" {
+		t.Errorf("output after flush = %q", stdout.String())
+	}
+}
+
+func TestQuoteJSON(t *testing.T) {
+	for _, c := range []struct{ s, want string }{
+		{"", `""`},
+		{`a"b\c`, `"a\"b\\c"`},
+		{"\b\f\n\r\t\x01\x1f\x7f", `"\b\f\n\r\t\u0001\u001f` + "\x7f\""},
+		{"é" + grin + loneHigh, `"é` + grin + `\ud83d"`},
+		{"\u2028", "\"\u2028\""},
+	} {
+		if got := quoteJSON(c.s); got != c.want {
+			t.Errorf("quoteJSON(%q) = %s, want %s", c.s, got, c.want)
+		}
+	}
+}

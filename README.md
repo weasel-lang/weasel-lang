@@ -57,6 +57,11 @@ make lint    # go vet ./...
 
 `make` with no target runs all three.
 
+The runtime's tests compare against reference tables produced by Node.js
+(`rtsrc/rt/testdata/*.json`). They are checked in, so the tests do not need
+Node.js. After changing the generator `rtsrc/rt/testdata/gen.mjs`, or when
+moving to a new pinned Node.js, regenerate them with `make rt-tables`.
+
 ## Repository layout
 
 ```
