@@ -162,3 +162,18 @@ func BenchmarkNumberToString(b *testing.B) {
 		})
 	}
 }
+
+func TestTruthy(t *testing.T) {
+	for _, c := range []struct {
+		x    float64
+		want bool
+	}{
+		{0, false}, {math.Copysign(0, -1), false}, {math.NaN(), false},
+		{1, true}, {-1, true}, {math.Inf(1), true}, {math.Inf(-1), true},
+		{5e-324, true}, {-5e-324, true}, {math.MaxFloat64, true},
+	} {
+		if got := Truthy(c.x); got != c.want {
+			t.Errorf("Truthy(%v) = %v, want %v", c.x, got, c.want)
+		}
+	}
+}

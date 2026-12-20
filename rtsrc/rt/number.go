@@ -332,3 +332,9 @@ func Num(x float64) float64 { return x }
 // a variable after them (in x + f(), gc reads x after calling f). As a call,
 // Val(x) is evaluated in order. The call is inlined.
 func Val[T any](v T) T { return v }
+
+// Truthy reports whether the number x is truthy in JavaScript: it is unless
+// it is 0, -0 or NaN. Generated code tests a number held in a variable
+// inline (x != 0 && x == x) and calls Truthy for any other expression, which
+// must be evaluated once. The call is inlined.
+func Truthy(x float64) bool { return x != 0 && x == x }

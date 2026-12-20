@@ -12,7 +12,8 @@ programs in the language slice of the walking skeleton (numbers, strings,
 booleans, arrays, `T | undefined`, functions and closures, control flow and
 `console.log`; see [`WSL-I-0001`](.vloom/WSL-I-0001.md)), and the first
 constructs of [`WSL-I-0004`](.vloom/WSL-I-0004.md) (`?:`, `??` and `??=`,
-`do…while`, labels, and the bitwise and shift operators), to native
+`do…while`, labels, the bitwise and shift operators, JavaScript's truthiness
+in conditions, and `&&` and `||` that return an operand), to native
 executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

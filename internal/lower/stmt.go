@@ -152,8 +152,9 @@ func (l *lowerer) body(n *tsast.Node, prefix []ast.Stmt) *ast.BlockStmt {
 // varStmt lowers a let or const statement. A variable declared ahead is
 // assigned its initial value here; any other is declared here: name := x,
 // or var name float64 = c for a numeric constant c (which := would make an
-// int), or var name T without a value. A conditional initializer is
-// assigned branch by branch (see deliver).
+// int), or var name T without a value. A conditional initializer (or a '&&'
+// or '||' that returns an operand) is assigned branch by branch (see
+// deliver).
 func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 	var out []ast.Stmt
 	for _, d := range declarations(n.AsVariableStatement().DeclarationList) {
@@ -161,7 +162,7 @@ func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 		name := l.nameOf(sym, d)
 		rep := l.declaredRep(sym, d)
 		init := d.Initializer()
-		if init != nil && isConditional(init) {
+		if init != nil && l.branches(init) {
 			// const x = c ? a : b: var x T; if c { x = a } else { x = b }.
 			if !l.a.ahead[sym] {
 				out = append(out, at(l, varDecl(name, l.goType(rep, d), nil), d))
@@ -218,11 +219,6 @@ func (l *lowerer) ifStmt(n *tsast.Node) *ast.IfStmt {
 		}
 	}
 	return at(l, out, n)
-}
-
-// cond lowers a condition, a boolean.
-func (l *lowerer) cond(e *tsast.Node) ast.Expr {
-	return l.convert(l.expr(e), typemap.Bool, e).x
 }
 
 // loopCond lowers the condition of a loop: none for the literal true, so
@@ -537,8 +533,9 @@ func labelTarget(n *tsast.Node) *tsast.Node {
 
 // returnStmt lowers a return statement. In a function without a result,
 // the returned expression (TypeScript allows a void call or undefined) is
-// evaluated as a statement before the return. A returned conditional
-// returns from each branch (see deliver).
+// evaluated as a statement before the return. A returned conditional (or
+// '&&' or '||' that returns an operand) returns from each branch (see
+// deliver).
 func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 	r := l.fn.result
 	e := n.Expression()
@@ -553,7 +550,7 @@ func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 		v := l.convert(value{rep: typemap.Undefined, pure: true}, r, n)
 		return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, n)}
 	}
-	if isConditional(e) {
+	if l.branches(e) {
 		return l.deliver(e, sink{kind: sinkReturn, rep: r})
 	}
 	v := l.convert(l.expr(e), r, e)
@@ -561,8 +558,8 @@ func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 }
 
 // exprStmt lowers an expression statement. Assignments, ++, -- and calls
-// lower to Go statements of their own; a conditional and '??' to if
-// statements; a literal, which does nothing, to nothing; any other
+// lower to Go statements of their own; a conditional, '??', and a '&&' or
+// '||' of operands other than booleans to if statements; a literal, which does nothing, to nothing; any other
 // expression to _ = x, since Go does not allow an unused expression.
 func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 	e = skipParens(e)
@@ -574,6 +571,9 @@ func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 		}
 		if op == tsast.KindQuestionQuestionToken {
 			return l.nullishStmts(e)
+		}
+		if l.isValueLogical(e) {
+			return l.deliver(e, sink{kind: sinkDiscard})
 		}
 	case tsast.KindConditionalExpression:
 		return l.deliver(e, sink{kind: sinkDiscard})

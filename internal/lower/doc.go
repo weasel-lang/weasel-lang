@@ -63,6 +63,19 @@
 // that tests a and evaluates b only if it is undefined otherwise; x ??= y is
 // an if statement (see conditional.go).
 //
+// # Truthiness, '&&' and '||'
+//
+// A condition, or the operand of '!', is tested with JavaScript's
+// truthiness, inline where the value is a variable: n != 0 && n == n for a
+// number (rt.Truthy(x) for any other number expression, evaluated once),
+// s != "" for a string, o.ValueOr(zero) tested for an rt.Opt, xs != nil for
+// an array or function that may be undefined; a boolean is its own test. In
+// a condition, '&&' and '||' are Go's operators over the operands' tests. As
+// values, '&&' and '||' between booleans are Go's operators; otherwise they
+// return an operand, lowered like a conditional into if statements (in place,
+// or in a function literal) that evaluate the left operand once and the
+// right one only if it is returned (see logical.go).
+//
 // # Bitwise operators
 //
 // &, |, ^, <<, >> and >>> convert their operands with rt.ToInt32 (rt.ToUint32

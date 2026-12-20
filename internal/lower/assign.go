@@ -156,8 +156,8 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 			return nil, bad(typemap.Float64)
 		}
 		if op == tsast.KindEqualsToken {
-			if !asValue && isConditional(rhs) {
-				// x = c ? a : b: if c { x = a } else { x = b }.
+			if !asValue && l.branches(rhs) {
+				// x = c ? a : b: if c { x = a } else { x = b }; x = a || b likewise.
 				return l.deliver(rhs, sink{kind: sinkStore, rep: t.rep, name: t.name}), value{}
 			}
 			v := l.convert(l.expr(rhs), t.rep, rhs)

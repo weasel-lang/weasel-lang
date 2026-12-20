@@ -32,11 +32,13 @@ var plannedCases = []string{
 	"labels.ts",
 	"literals.ts",
 	"logic.ts",
+	"logical_operands.ts",
 	"nullish.ts",
 	"strings.ts",
 	"sum.ts",
 	"template.ts",
 	"toplevel.ts",
+	"truthiness.ts",
 	"types.ts",
 	"undefined.ts",
 }

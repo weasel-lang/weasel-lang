@@ -28,7 +28,8 @@
 // Every other node must be on the allow-list (allowList, one table keyed by
 // node kind): the language slice of WSL-I-0001, and the constructs that the
 // tasks of WSL-I-0004 have added (so far ?:, ??, ??=, do…while, labels and
-// the bitwise operators, WSL-T-0018). Adding an
+// the bitwise operators, WSL-T-0018; truthiness, and '&&' and '||' that
+// return an operand, WSL-T-0019). Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
 // reported as not supported yet (WSL2002, or WSL2001 for a type written in an
@@ -45,8 +46,20 @@
 //   - the value of a string literal or of a template literal's text must not
 //     hold a lone surrogate, which UTF-8 cannot represent (WSL2002,
 //     WSL-A-0004); a surrogate pair written as two escapes is one code point;
-//   - operand types: '&&', '||', '!' and conditions (of if, the loops and
-//     '?:') take booleans; arithmetic, comparison and the bitwise and shift
+//   - truthiness (WSL-T-0019): conditions (of if, the loops and '?:'), the
+//     operand of '!' and the left operand of '&&' and '||' are tested with
+//     JavaScript's truthiness, which is supported for numbers, strings,
+//     booleans, their literal types, undefined, and these or an array or
+//     function that may be undefined. An array or function that cannot be
+//     undefined is always truthy, and testing it is rejected as a mistake.
+//     A '&&' or '||' whose value is only tested (a condition, the operand of
+//     '!') may join any testable operands; one used as a value must have a
+//     type with a Go representation (n && s, of type 'string | 0', has
+//     none), and its left operand must be part of that type: where the
+//     checker has narrowed it to a type that never decides the result (b ||
+//     n with b narrowed to false), weasel-ts rejects the expression rather
+//     than rely on the narrowing;
+//   - operand types: arithmetic, comparison and the bitwise and shift
 //     operators take numbers; '+' adds numbers or concatenates a string with
 //     a primitive; console.log prints primitives and undefined;
 //   - the type of a conditional expression, and of '??', must have a Go
@@ -72,7 +85,7 @@
 //   - A denied node is reported, and the operands it wraps (the x of x!, the
 //     arguments of eval) are still validated, since they can hold violations
 //     of their own; the asserted type of 'x as T' is not.
-//   - An operand-type restriction (a number condition, '&&' on numbers) is
+//   - An operand-type restriction (an array condition, '-' on a string) is
 //     reported at the operator or condition, and its operands are still
 //     validated.
 //   - A type that comes from something already reported is not reported

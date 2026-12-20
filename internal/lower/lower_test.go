@@ -596,3 +596,92 @@ console.log(x);
 	)
 	wantOutput(t, source, "251 4294967291 -10 134217728 15 -2147483648 3\n2147483645\n")
 }
+
+// TestBooleanConditions checks that boolean conditions, '!' on booleans and
+// '&&' and '||' between booleans lower exactly as before truthiness:
+// to the boolean itself and Go's operators.
+func TestBooleanConditions(t *testing.T) {
+	source := `function flag(b: boolean): boolean { return b; }
+const a = flag(true);
+const b = flag(false);
+let i = 0;
+if (a && !b) { i++; }
+while (i < 3 || b) { i++; }
+do { i--; } while (!a);
+for (; a && i < 5;) { i++; }
+const c = a || b;
+console.log(i, c, !c, a ? 1 : 2);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"if a && !b {",
+		"for i < 3 || b {",
+		"first || !a",
+		"for a && i < 5 {",
+		"c := a || b",
+		"rt.ConsoleLog(i, c, !c, func() float64 {\n\t\t\tif a {",
+	)
+	lacks(t, src, "rt.Truthy", "!= \"\"", "ValueOr")
+	wantOutput(t, source, "5 true false 1\n")
+}
+
+// TestTruthiness checks the inline tests of numbers, strings, optionals and
+// optional arrays in conditions and under '!', and rt.Truthy for a number
+// that is not a variable.
+func TestTruthiness(t *testing.T) {
+	source := `function num(x: number): number { return x; }
+const n = num(0 / 0);
+const s = "";
+let o: number | undefined = n > 0 ? 1 : undefined;
+let os: string | undefined = n > 0 ? s : undefined;
+let xs: number[] | undefined;
+if (n) { console.log("n"); }
+while (s) { break; }
+if (o || os) { console.log("o"); }
+if (xs) { console.log("xs"); }
+console.log(!n, !s, !o, !xs, num(-0) ? "T" : "F", s && n ? 1 : 2);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"if n != 0 && n == n {",
+		"for s != \"\" {",
+		"if rt.Truthy(o.ValueOr(0)) || os.ValueOr(\"\") != \"\" {",
+		"if xs != nil {",
+		"n == 0 || n != n, s == \"\", !rt.Truthy(o.ValueOr(0)), xs == nil",
+		"if rt.Truthy(num(-rt.Num(0))) {",
+		"if s != \"\" && (n != 0 && n == n) {",
+	)
+	wantOutput(t, source, "true true true true F 2\n")
+}
+
+// TestLogicalOperands checks '&&' and '||' that return an operand: if
+// statements in place of a declaration, assignment, statement or return,
+// the left operand evaluated once, an rt.Opt unwrapped where it decides,
+// chains as else-if chains, and a function literal elsewhere.
+func TestLogicalOperands(t *testing.T) {
+	source := `function str(s: string): string { return s; }
+function first(a: string, b: string): string { return str(a) || b; }
+function num(n: number): number { return n; }
+function zero(n: number): number { return num(0) && n; }
+const s = str("");
+const named = s || "anon";
+let title = s;
+title = title || "untitled";
+let o: number | undefined = s ? 1 : undefined;
+const d = o || 7;
+title && console.log("titled");
+console.log(named, title, d, first("", "b"), zero(5), s || "x" || "y", s || title || "z", (s || "w") + "!");
+`
+	src := generate(t, source)
+	contains(t, src,
+		"var named string\n\t\tif s != \"\" {\n\t\t\tnamed = s\n\t\t} else {\n\t\t\tnamed = \"anon\"\n\t\t}",
+		"if title == \"\" {\n\t\t\ttitle = \"untitled\"\n\t\t}",
+		"if v, ok := o.Get(); ok && (v != 0 && v == v) {\n\t\t\td = v\n\t\t} else {\n\t\t\td = 7\n\t\t}",
+		"if title != \"\" {\n\t\t\trt.ConsoleLog(\"titled\")\n\t\t}",
+		"if v := str(a); v != \"\" {\n\t\treturn v\n\t}\n\treturn b",
+		"if v := num(0); v == 0 || v != v {\n\t\treturn v\n\t}\n\treturn n",
+		"if s != \"\" {\n\t\t\t\treturn s\n\t\t\t}\n\t\t\treturn \"x\"",
+		"if s != \"\" {\n\t\t\t\treturn s\n\t\t\t}\n\t\t\tif title != \"\" {\n\t\t\t\treturn title\n\t\t\t}\n\t\t\treturn \"z\"",
+	)
+	wantOutput(t, source, "titled\nanon untitled 7 b 0 x untitled w!\n")
+}

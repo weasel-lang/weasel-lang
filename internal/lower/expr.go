@@ -264,13 +264,11 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 	op := b.OperatorToken.Kind
 	switch op {
 	case tsast.KindAmpersandAmpersandToken, tsast.KindBarBarToken:
-		// Go's && and || short-circuit as JavaScript's do on booleans.
-		tok := token.LAND
-		if op == tsast.KindBarBarToken {
-			tok = token.LOR
+		if l.isValueLogical(n) {
+			return l.conditional(n)
 		}
-		x, y := l.cond(b.Left), l.cond(b.Right)
-		return value{x: binary(x, tok, y), rep: typemap.Bool}
+		// Go's && and || short-circuit as JavaScript's do on booleans.
+		return value{x: l.cond(n), rep: typemap.Bool}
 	case tsast.KindPlusToken:
 		if l.baseKind(n) == tsc.KindString {
 			return l.concat(n)
@@ -469,7 +467,10 @@ func (l *lowerer) prefix(n *tsast.Node) value {
 	u := n.AsPrefixUnaryExpression()
 	switch u.Operator {
 	case tsast.KindExclamationToken:
-		return value{x: unary(token.NOT, l.cond(u.Operand)), rep: typemap.Bool}
+		if isLogical(skipParens(u.Operand)) {
+			return value{x: unary(token.NOT, l.cond(u.Operand)), rep: typemap.Bool}
+		}
+		return value{x: l.truthy(l.expr(u.Operand), u.Operand, true), rep: typemap.Bool}
 	case tsast.KindPlusToken:
 		return l.convert(l.expr(u.Operand), typemap.Float64, u.Operand)
 	case tsast.KindMinusToken:

@@ -226,16 +226,189 @@ func (v *validator) forStatement(n *ast.Node) bool {
 	return true
 }
 
-// condition requires a boolean condition (of an if, a loop or '?:'):
-// JavaScript's truthiness of numbers, strings and undefined is not
-// supported yet.
+// condition checks a condition (of an if, a loop or '?:'), the operand of
+// '!', or an operand of '&&' or '||' whose value is only tested (see
+// tested): JavaScript's truthiness is supported for the types where it is
+// exact and meaningful (see testable). Arrays and functions are always
+// truthy, so a test of one is rejected as a mistake. A logical '&&' or '||'
+// is not checked here: binary checks its operands.
 func (v *validator) condition(e *ast.Node) {
 	if e == nil {
 		return
 	}
-	if t := v.typeOf(e); !v.isBoolean(t) && !v.anyIn(t) {
-		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be booleans. Compare explicitly instead, as in 'x !== 0' or 'x !== undefined'.", v.str(t))
+	if isLogical(ast.SkipParentheses(e)) {
+		return
 	}
+	t := v.typeOf(e)
+	if v.anyIn(t) || v.testable(t) {
+		return
+	}
+	switch {
+	case v.isArray(t):
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an array is always truthy, even when it is empty, so the condition would always hold. Test its length instead, as in 'xs.length > 0'.", v.str(t))
+	case v.isFunction(t):
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
+	default:
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array or a function that may be undefined.", v.str(t))
+	}
+}
+
+// testable reports whether weasel-ts supports JavaScript's truthiness test
+// of a value of type t: a number (falsy if 0, -0 or NaN), a string (falsy if
+// empty), a boolean, a literal type or union of literals of one of these,
+// undefined (always falsy), any of these that may be undefined (an rt.Opt),
+// and an array or function that may be undefined, which is truthy if it is
+// present.
+func (v *validator) testable(t tsc.Type) bool {
+	if t.Kind() == tsc.KindUndefined {
+		return true
+	}
+	r, err := v.m.ValueOf(t)
+	if err != nil {
+		return false
+	}
+	switch r.Kind() {
+	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt:
+		return true
+	case typemap.KindArray, typemap.KindFunc:
+		return hasUndefined(t)
+	}
+	return false
+}
+
+// isLogical reports whether n is a '&&' or '||' expression.
+func isLogical(n *ast.Node) bool {
+	if n.Kind != ast.KindBinaryExpression {
+		return false
+	}
+	op := n.AsBinaryExpression().OperatorToken.Kind
+	return op == ast.KindAmpersandAmpersandToken || op == ast.KindBarBarToken
+}
+
+// tested reports whether only the truthiness of the value of n, a '&&' or
+// '||' expression, is used: n is a condition (of an if, a loop or '?:'), the
+// operand of '!', or an operand of a '&&' or '||' that is tested itself.
+// Then 'a && b' is 'a' tested and then 'b' tested, whatever types the
+// operands have, so the type of n itself need not have a Go representation
+// (as for 'name && n > 0', of type '"" | boolean').
+func tested(n *ast.Node) bool {
+	p, c := parentSkippingParens(n)
+	if p == nil {
+		return false
+	}
+	switch p.Kind {
+	case ast.KindIfStatement:
+		return p.AsIfStatement().Expression == c
+	case ast.KindWhileStatement:
+		return p.AsWhileStatement().Expression == c
+	case ast.KindDoStatement:
+		return p.AsDoStatement().Expression == c
+	case ast.KindForStatement:
+		return p.AsForStatement().Condition == c
+	case ast.KindConditionalExpression:
+		return p.AsConditionalExpression().Condition == c
+	case ast.KindPrefixUnaryExpression:
+		return p.AsPrefixUnaryExpression().Operator == ast.KindExclamationToken
+	case ast.KindBinaryExpression:
+		return isLogical(p) && tested(p)
+	}
+	return false
+}
+
+// discarded reports whether the value of n is not used: n is an expression
+// statement, or the right operand of a '&&' or '||' whose value is
+// discarded (a && f(), as an if statement).
+func discarded(n *ast.Node) bool {
+	p, c := parentSkippingParens(n)
+	if p == nil {
+		return false
+	}
+	switch p.Kind {
+	case ast.KindExpressionStatement:
+		return true
+	case ast.KindBinaryExpression:
+		return isLogical(p) && p.AsBinaryExpression().Right == c && discarded(p)
+	}
+	return false
+}
+
+// logical checks 'a && b' and 'a || b' with JavaScript's semantics: the
+// left operand is tested for truthiness, and the result is the operand
+// that decides it. Where the result is only tested (see tested), each
+// operand must be testable. Otherwise the left operand must be testable,
+// and the type of the whole expression (which the checker computes from
+// both operands, as 'number' for 'n || 0' with n of type
+// 'number | undefined', but 'number | string' for 'n && s') must have a Go
+// representation, unless the value is discarded (see discarded).
+func (v *validator) logical(n *ast.Node) bool {
+	b := n.AsBinaryExpression()
+	m := v.mark()
+	v.walkChildren(n)
+	v.condition(b.Left)
+	if tested(n) {
+		v.condition(b.Right)
+		return false
+	}
+	// The type is not reported again if an operand was reported.
+	if v.since(m) || discarded(n) {
+		return false
+	}
+	op := b.OperatorToken.Kind
+	text := scanner.TokenToString(op)
+	t := v.typeOf(n)
+	if v.anyIn(t) {
+		return false
+	}
+	m = v.mark()
+	v.checkType(n, nil, "the '"+text+"' expression", t, false, false)
+	if v.since(m) {
+		return false
+	}
+	if !v.leftFits(b.Left, t, op == ast.KindBarBarToken) {
+		always := "falsy"
+		if op == ast.KindAmpersandAmpersandToken {
+			always = "truthy"
+		}
+		v.report(diag.UnsupportedSyntax, b.Left, "'%s' with a left operand of type '%s' is not supported: the checker has concluded that the operand is always %s here, so it gives the expression the type '%s' of the right operand alone. weasel-ts does not rely on that conclusion, which assignments in called functions can invalidate. Write the right operand on its own, or test the left operand explicitly.", text, v.str(v.typeOf(b.Left)), always, v.str(t))
+	}
+	return false
+}
+
+// leftFits reports whether the value of left, the left operand of a '||'
+// (or, if not or, '&&') of type t, can be the expression's value where it
+// decides it: whether its representation converts to t's, as the lowering
+// converts it. It cannot where the checker has left the left operand out of
+// t, because it concluded that the operand never decides (as for b || n with
+// b narrowed to false, of type number). A variable narrowed to undefined is
+// represented by its declared type.
+func (v *validator) leftFits(left *ast.Node, t tsc.Type, or bool) bool {
+	lt := v.typeOf(left)
+	if id := ast.SkipParentheses(left); lt.Kind() == tsc.KindUndefined && ast.IsIdentifier(id) {
+		if s := v.c.SymbolAtLocation(id); !s.IsZero() && !isLibrary(s) {
+			lt = v.c.TypeOfSymbol(s)
+		}
+	}
+	from, err1 := v.m.ValueOf(lt)
+	to, err2 := v.m.ValueOf(t)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	switch {
+	case from.Kind() == typemap.KindUndefined:
+		// The literal undefined, which never decides '||'.
+		return or
+	case or && from.Kind() == typemap.KindOpt:
+		// The value held, or the rt.Opt as it is.
+		if _, ok := typemap.Convert(from.Elem(), to); ok {
+			return true
+		}
+	case !or && from.IsReference():
+		// A falsy array or function is undefined.
+		_, ok := typemap.Convert(typemap.Undefined, to)
+		return ok
+	}
+	_, ok := typemap.Convert(from, to)
+	return ok
 }
 
 // forOfStatement allows for (const x of xs) and for (let x of xs) over an
@@ -283,7 +456,7 @@ func (v *validator) jump(*ast.Node) bool { return false }
 
 // --- Expressions ---
 
-// conditional checks c ? a : b: a boolean condition, and a type of the whole
+// conditional checks c ? a : b: a testable condition, and a type of the whole
 // expression (which the checker computes from both branches) that has a Go
 // representation, or void, where the conditional is a statement or the body
 // of an arrow function without a result. The type is not reported again if
@@ -414,12 +587,7 @@ func (v *validator) binary(n *ast.Node) bool {
 			return v.reject(b.Left, "Destructuring assignments are not supported yet.")
 		}
 	case ast.KindAmpersandAmpersandToken, ast.KindBarBarToken:
-		for _, o := range []*ast.Node{b.Left, b.Right} {
-			if t := v.typeOf(o); !v.isBoolean(t) && !v.anyIn(t) {
-				v.report(diag.UnsupportedSyntax, o, "'%s' on an operand of type '%s' is not supported yet: '&&' and '||' take booleans only. Compare explicitly instead, as in 'x !== 0'.", text, v.str(t))
-				break
-			}
-		}
+		return v.logical(n)
 	case ast.KindPlusToken, ast.KindPlusEqualsToken:
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
 		numbers := v.isNumber(lt) && v.isNumber(rt)
@@ -463,7 +631,8 @@ func (v *validator) postfixUnary(n *ast.Node) bool {
 }
 
 // unary checks a prefix or postfix operator against the allow-list, and its
-// operand type: booleans for '!', numbers for the others.
+// operand type: a testable one for '!' (see condition), numbers for the
+// others.
 func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 	text := scanner.TokenToString(op)
 	if _, ok := allowList[op]; !ok {
@@ -474,9 +643,7 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 		return true
 	}
 	if op == ast.KindExclamationToken {
-		if !v.isBoolean(t) {
-			v.report(diag.UnsupportedSyntax, n, "'!' on an operand of type '%s' is not supported yet: '!' takes booleans only. Compare explicitly instead, as in 'x === 0'.", v.str(t))
-		}
+		v.condition(operand)
 	} else if !v.isNumber(t) {
 		v.report(diag.UnsupportedSyntax, n, "'%s' on an operand of type '%s' is not supported yet: it takes numbers only.", text, v.str(t))
 	}

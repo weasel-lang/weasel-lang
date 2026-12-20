@@ -64,34 +64,27 @@ type sink struct {
 	name string
 }
 
-// isConditional reports whether e is a conditional expression, in
-// parentheses or not.
-func isConditional(e *tsast.Node) bool {
-	return skipParens(e).Kind == tsast.KindConditionalExpression
+// branches reports whether e, in parentheses or not, is an expression that
+// deliver lowers into if statements: a conditional, or a '&&' or '||' that
+// returns an operand (see logical.go).
+func (l *lowerer) branches(e *tsast.Node) bool {
+	c := skipParens(e)
+	return c.Kind == tsast.KindConditionalExpression || l.isValueLogical(c)
 }
 
 // deliver lowers the expression e into statements that deliver its value to
 // s. A conditional (and a conditional in its branches) becomes an if
-// statement whose branches deliver their own values.
+// statement whose branches deliver their own values; so does a '&&' or '||'
+// that returns an operand (see deliverLogical).
 func (l *lowerer) deliver(e *tsast.Node, s sink) []ast.Stmt {
-	if c := skipParens(e); c.Kind == tsast.KindConditionalExpression {
+	c := skipParens(e)
+	if c.Kind == tsast.KindConditionalExpression {
 		ce := c.AsConditionalExpression()
 		stmt := &ast.IfStmt{Cond: l.cond(ce.Condition), Body: &ast.BlockStmt{List: l.deliver(ce.WhenTrue, s)}}
-		els := l.deliver(ce.WhenFalse, s)
-		if s.kind == sinkReturn {
-			// The then branch returns: the else branch follows the if.
-			return append([]ast.Stmt{at(l, stmt, c)}, els...)
-		}
-		if len(els) == 1 {
-			if elif, ok := els[0].(*ast.IfStmt); ok {
-				stmt.Else = elif
-				return []ast.Stmt{at(l, stmt, c)}
-			}
-		}
-		if len(els) > 0 {
-			stmt.Else = &ast.BlockStmt{List: els}
-		}
-		return []ast.Stmt{at(l, stmt, c)}
+		return l.ifElse(stmt, l.deliver(ce.WhenFalse, s), s, c)
+	}
+	if l.isValueLogical(c) {
+		return l.deliverLogical(c, s)
 	}
 	switch s.kind {
 	case sinkReturn:
@@ -104,8 +97,50 @@ func (l *lowerer) deliver(e *tsast.Node, s sink) []ast.Stmt {
 	return l.exprStmt(e)
 }
 
-// conditional lowers a conditional expression used as a value, to an
-// immediately invoked function literal (see deliver).
+// deliverValue returns the statements that deliver v, the lowered value of
+// e, to s.
+func (l *lowerer) deliverValue(v value, s sink, e *tsast.Node) []ast.Stmt {
+	switch s.kind {
+	case sinkReturn:
+		v = l.convert(v, s.rep, e)
+		return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, e)}
+	case sinkStore:
+		v = l.convert(v, s.rep, e)
+		if id, ok := v.x.(*ast.Ident); ok && id.Name == s.name {
+			return nil // x = x does nothing (and go vet reports it)
+		}
+		return []ast.Stmt{at(l, assignStmt(ident(s.name), token.ASSIGN, v.x), e)}
+	}
+	if v.pure {
+		return nil
+	}
+	return l.discard(v, e)
+}
+
+// ifElse completes the if statement stmt, whose body delivers one value to
+// s, with els, the statements that deliver the other: after it for a return
+// (the body returns), else as its else branch, an else-if chain if els is
+// one if statement.
+func (l *lowerer) ifElse(stmt *ast.IfStmt, els []ast.Stmt, s sink, n *tsast.Node) []ast.Stmt {
+	if s.kind == sinkReturn {
+		// The then branch returns: the else branch follows the if.
+		return append([]ast.Stmt{at(l, stmt, n)}, els...)
+	}
+	if len(els) == 1 {
+		if elif, ok := els[0].(*ast.IfStmt); ok {
+			stmt.Else = elif
+			return []ast.Stmt{at(l, stmt, n)}
+		}
+	}
+	if len(els) > 0 {
+		stmt.Else = &ast.BlockStmt{List: els}
+	}
+	return []ast.Stmt{at(l, stmt, n)}
+}
+
+// conditional lowers a conditional expression, or a '&&' or '||' that
+// returns an operand, used as a value, to an immediately invoked function
+// literal (see deliver).
 func (l *lowerer) conditional(n *tsast.Node) value {
 	rep := l.slotRep(n)
 	defer l.enter()()

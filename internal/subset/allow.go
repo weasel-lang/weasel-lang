@@ -60,8 +60,8 @@ func init() {
 
 		// Expressions.
 		ast.KindParenthesizedExpression:  {conformance: "arith.ts"},
-		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts assign.ts strings.ts", check: (*validator).binary},
-		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts assign.ts", check: (*validator).prefixUnary},
+		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts logical_operands.ts assign.ts strings.ts", check: (*validator).binary},
+		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts truthiness.ts assign.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
 		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts arrays.ts", check: (*validator).call},
 		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts", check: (*validator).propertyAccess},
@@ -99,14 +99,15 @@ func init() {
 		ast.KindEqualsEqualsToken:            {conformance: "equality.ts"}, // same primitive type only (deny rule)
 		ast.KindExclamationEqualsToken:       {conformance: "equality.ts"}, // same primitive type only (deny rule)
 
-		// Logical operators, on booleans.
-		ast.KindAmpersandAmpersandToken: {conformance: "logic.ts"},
-		ast.KindBarBarToken:             {conformance: "logic.ts"},
-		ast.KindExclamationToken:        {conformance: "logic.ts"},
+		// Logical operators, with JavaScript's truthiness: && and || return
+		// an operand.
+		ast.KindAmpersandAmpersandToken: {conformance: "logic.ts logical_operands.ts truthiness.ts"},
+		ast.KindBarBarToken:             {conformance: "logic.ts logical_operands.ts truthiness.ts"},
+		ast.KindExclamationToken:        {conformance: "logic.ts truthiness.ts"},
 
-		// The conditional operator, with a boolean condition, and '??' on a
-		// value that may be undefined.
-		ast.KindConditionalExpression: {conformance: "conditional.ts", check: (*validator).conditional},
+		// The conditional operator, with a condition tested for truthiness,
+		// and '??' on a value that may be undefined.
+		ast.KindConditionalExpression: {conformance: "conditional.ts truthiness.ts", check: (*validator).conditional},
 		ast.KindQuestionToken:         {conformance: "conditional.ts"},
 		ast.KindColonToken:            {conformance: "conditional.ts"},
 		ast.KindQuestionQuestionToken: {conformance: "nullish.ts"},
@@ -132,11 +133,11 @@ func init() {
 		ast.KindVariableStatement:       {conformance: "assign.ts"},
 		ast.KindVariableDeclarationList: {conformance: "assign.ts", check: (*validator).variableDeclarationList},
 		ast.KindVariableDeclaration:     {conformance: "assign.ts", check: (*validator).variableDeclaration},
-		ast.KindIfStatement:             {conformance: "control_flow.ts", check: (*validator).ifStatement},
-		ast.KindWhileStatement:          {conformance: "control_flow.ts", check: (*validator).whileStatement},
-		ast.KindForStatement:            {conformance: "control_flow.ts", check: (*validator).forStatement},
+		ast.KindIfStatement:             {conformance: "control_flow.ts truthiness.ts", check: (*validator).ifStatement},
+		ast.KindWhileStatement:          {conformance: "control_flow.ts truthiness.ts", check: (*validator).whileStatement},
+		ast.KindForStatement:            {conformance: "control_flow.ts truthiness.ts", check: (*validator).forStatement},
 		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts", check: (*validator).forOfStatement},
-		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts", check: (*validator).doStatement},
+		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts truthiness.ts", check: (*validator).doStatement},
 		ast.KindLabeledStatement:        {conformance: "labels.ts", check: (*validator).labeledStatement},
 		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts", check: (*validator).jump},
 		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts", check: (*validator).jump},
