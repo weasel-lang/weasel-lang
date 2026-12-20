@@ -32,9 +32,28 @@ var (
 	// resolved to a file path.
 	InvalidProjectPath = register("WSL1003", "The project path cannot be resolved.")
 
+	// OutputUnusable: the generation directory or the executable cannot be
+	// written, or the go command cannot be run. The message says which and
+	// why. This is a problem with the environment or the command line, not a
+	// bug in weasel-ts.
+	OutputUnusable = register("WSL1004", "The generation directory or output cannot be written, or the go command cannot be run.")
+
 	// Internal: a bug in weasel-ts or an unexpected failure inside the
 	// TypeScript compiler.
 	Internal = register("WSL9001", "Internal compiler error.")
+
+	// SelfCheck: the generated Go code failed the emitter's go/types
+	// self-check. The diagnostic points at the TypeScript position that the
+	// faulty Go code was generated from, where one is known.
+	SelfCheck = register("WSL9002", "Internal compiler error: the generated Go code does not type-check.")
+
+	// GoBuild: go build failed on a generated module that passed the
+	// self-check. The message carries the go command's output.
+	GoBuild = register("WSL9003", "Internal compiler error: go build failed on the generated Go module.")
+
+	// NotImplemented: a compiler stage that the program needs does not exist
+	// yet.
+	NotImplemented = register("WSL9004", "A compiler stage that the program needs is not implemented yet.")
 )
 
 var (

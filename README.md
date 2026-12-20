@@ -7,8 +7,10 @@ with Go-like memory use, while developers keep their language, editors and
 tooling. It uses the TypeScript 7.1 compiler's own parser and checker
 in-process instead of reimplementing them.
 
-**Status:** early scaffold. The package layout and build entry point exist; the
-compiler does not compile anything yet. The plan and design decisions are kept
+**Status:** early. `weasel check` type-checks a project; the emit pipeline
+(Go module, `go/types` self-check, line directives, `go build`) works, but the
+lowering from TypeScript to Go does not exist yet, so `weasel build` and
+`weasel run` report `WSL9004` for every program. The plan and design decisions are kept
 in [`.vloom/`](.vloom/) (start with [`WSL-V-0001`](.vloom/WSL-V-0001.md) and
 [`WSL-I-0001`](.vloom/WSL-I-0001.md)).
 
@@ -62,6 +64,33 @@ The runtime's tests compare against reference tables produced by Node.js
 Node.js. After changing the generator `rtsrc/rt/testdata/gen.mjs`, or when
 moving to a new pinned Node.js, regenerate them with `make rt-tables`.
 
+## Usage
+
+```sh
+weasel check [-p project]                             # type-check and validate
+weasel build [-p project] [-gen-dir dir] [-o exe]     # compile to an executable
+weasel run   [-p project] [-gen-dir dir] [-- args...] # build and run
+```
+
+The project is a `tsconfig.json` or a directory that contains one (default:
+the current directory). It must set `strict` and `noUncheckedIndexedAccess`,
+and have a single source file.
+
+- `build` writes a self-contained Go module (`go.mod`, `main.go` and the
+  runtime package in `rt/`) to the generation directory, by default
+  `.weasel/gen` next to the `tsconfig.json`. The directory is replaced on
+  every build; weasel refuses to replace a non-empty directory it did not
+  write. It then runs `go build` (Go 1.27 or later on `PATH`) with
+  `CGO_ENABLED=0` and `GOPROXY=off`. The executable goes to `-o`, by default
+  the entry file's name without its extension, in the current directory.
+- `run` builds into a temporary directory, runs the program with the arguments
+  after `--` and its standard input, output and error, and exits with its
+  exit code.
+- Diagnostics go to standard error in tsc's format, with file names relative to
+  the current directory. `check` and `build` exit with 0 when there are no
+  errors, 1 when the program has errors, and 2 on a usage error or an internal
+  compiler error (`WSL9xxx`).
+
 ## Repository layout
 
 ```
@@ -73,6 +102,7 @@ internal/typemap/  TypeScript type to Go representation
 internal/names/    TypeScript to Go identifier mapping
 internal/lower/    TypeScript syntax tree to go/ast
 internal/emit/     writes, formats, type-checks and builds the generated Go module
+internal/driver/   the pipeline (load, validate, lower, emit, go build) behind the CLI and the tests
 rtsrc/             embeds the runtime source (rt/*.go) into the compiler
 rtsrc/rt/          runtime package rt imported by generated programs (standard library only)
 ```

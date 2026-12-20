@@ -77,6 +77,18 @@ func TestCategoryString(t *testing.T) {
 	}
 }
 
+func TestInternal(t *testing.T) {
+	if !Internal.Global("x").IsInternal() || !SelfCheck.Global("x").IsInternal() {
+		t.Error("WSL9xxx diagnostics must be internal")
+	}
+	if RequiredOption.Global("x").IsInternal() || (Diagnostic{Code: "TS9001"}).IsInternal() {
+		t.Error("only WSL9xxx diagnostics are internal")
+	}
+	if HasInternal([]Diagnostic{RequiredOption.Global("x")}) || !HasInternal([]Diagnostic{RequiredOption.Global("x"), GoBuild.Global("y")}) {
+		t.Error("HasInternal")
+	}
+}
+
 func TestHasErrors(t *testing.T) {
 	if HasErrors(nil) {
 		t.Error("HasErrors(nil)")
@@ -114,7 +126,7 @@ func TestRegistry(t *testing.T) {
 	if _, ok := Lookup("WSL0000"); ok {
 		t.Error("Lookup found an unregistered code")
 	}
-	for _, c := range []Code{RequiredOption, MultipleSourceFiles, InvalidProjectPath, Internal} {
+	for _, c := range []Code{RequiredOption, MultipleSourceFiles, InvalidProjectPath, OutputUnusable, Internal, SelfCheck, GoBuild, NotImplemented} {
 		if _, ok := Lookup(c.ID); !ok {
 			t.Errorf("%s is not registered", c.ID)
 		}

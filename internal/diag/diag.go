@@ -64,6 +64,11 @@ func (d Diagnostic) HasLocation() bool { return d.File != "" }
 // IsError reports whether the diagnostic is in the Error category.
 func (d Diagnostic) IsError() bool { return d.Category == Error }
 
+// IsInternal reports whether the diagnostic reports an internal error: a
+// WSL9xxx code, which means a bug or a missing piece in weasel-ts rather than
+// a problem in the user's program.
+func (d Diagnostic) IsInternal() bool { return strings.HasPrefix(d.Code, "WSL9") }
+
 // RelativeTo returns a copy of d whose File is relative to dir (with '/'
 // separators), as tsc shows file names relative to the current directory. If
 // File has no relative form from dir, or is empty, d is returned unchanged.
@@ -105,6 +110,17 @@ func FormatAll(ds []Diagnostic) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// HasInternal reports whether any diagnostic in ds is an internal error
+// (see Diagnostic.IsInternal).
+func HasInternal(ds []Diagnostic) bool {
+	for _, d := range ds {
+		if d.IsInternal() {
+			return true
+		}
+	}
+	return false
 }
 
 // HasErrors reports whether any diagnostic in ds is an error.
