@@ -34,9 +34,12 @@
 //
 //   - names must refer to the program's own declarations, or to undefined or
 //     console (WSL2003 for other library globals, such as parseInt);
-//   - members are checked with the checker: only .length of arrays and
-//     strings, .push of arrays and console.log and console.error, the last
-//     two as callees (WSL2003, naming the member, for anything else);
+//   - members are checked with the checker: only .length of arrays, .push
+//     of arrays and console.log and console.error, the last two as callees
+//     (WSL2003, naming the member, for anything else);
+//   - arrays can be indexed, by numbers. A string's .length and indexing
+//     are not available (WSL2003): they depend on the encoding, and
+//     weasel-ts strings are UTF-8 (WSL-A-0004);
 //   - operand types: '&&', '||', '!' and conditions take booleans; arithmetic
 //     and comparison take numbers; '+' adds numbers or concatenates a string
 //     with a primitive; console.log prints primitives and undefined;

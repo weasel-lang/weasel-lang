@@ -34,7 +34,7 @@ Each program in [`ts/`](ts) runs four ways:
 | `sieve` | array appends, reads and writes, with the `T \| undefined` reads of `noUncheckedIndexedAccess` |
 | `spectral_norm` | floating-point arithmetic through calls and arrays (from the Benchmarks Game; prints the squared norm, as the subset has no `Math` yet) |
 | `mandelbrot` | tight floating-point loops, no calls or arrays |
-| `strings` | building a string by `+=` and scanning it by index; one non-ASCII character keeps it off ASCII fast paths |
+| `strings` | building the same string by `+=`, by template literals and in chunks, and comparing the results; one non-ASCII character keeps it off ASCII fast paths |
 | `closures` | `map` and `reduce` with callbacks, a closure made per round |
 
 A program's sizes are in a comment, `// sizes: small=20 large=38`, and the
@@ -77,12 +77,9 @@ Node.js's JIT time to warm up.
   range-over-func iterator behind `for…of`, the variadic `Push` and the
   pointer to the array. `sieve` also uses 2.9× the memory of the Go, because
   `Push` grows the slice by appending where the Go allocates it once.
-- **Strings are the weak spot.** `strings` at N=10,000 takes 1.2 s natively,
-  against 45 ms on Node.js: indexing a string that is not all ASCII counts
-  UTF-16 code units from its start on every `s[i]`, so the scan is quadratic.
-  At N=100,000 it took two minutes. Building by `+=` copies the string each
-  time too, where V8 uses ropes. Caching an index of UTF-16 offsets on the
-  string, or a different representation of non-ASCII strings, would fix the
-  first.
+- **`strings` has changed since these numbers.** It used to scan a string by
+  index, which [WSL-A-0004](../.vloom/WSL-A-0004.md) removed from the subset
+  with string `length`; it now measures concatenation only, and its numbers
+  are pending a re-run of `make bench`.
 - `weasel build` takes about 0.4 s for each program, and the executables are
   about 2.5 MiB, 0.2 MiB more than the hand-written Go's.

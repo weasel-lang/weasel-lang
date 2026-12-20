@@ -1,17 +1,11 @@
-// Strings are UTF-16 in JavaScript: length and indexing count code units.
-const s = "héllo, 世界 😀";
-console.log(s.length, s[0], s[1], s[7], s[9], s[12], s[13], s[100], s[-1], s[1.5]);
-const ch = s[1];
-if (ch !== undefined) {
-    console.log("char", ch, ch.length);
-}
-
-// The two halves of a surrogate pair, joined again, are the same string.
-const hi = s[10];
-const lo = s[11];
-if (hi !== undefined && lo !== undefined) {
-    const joined = hi + lo;
-    console.log(hi.length, joined, joined.length, joined === "😀", hi === "\uD83D");
+// Strings hold any Unicode text; concatenation and equality do not depend on
+// the encoding.
+const s = "héllo, " + "世界 " + "😀";
+console.log(s, s === "héllo, 世界 😀", s !== "héllo, 世界", "hé" + "llo" === "héllo");
+const parts = ["日", "本", "😀"];
+const first = parts[0];
+if (first !== undefined) {
+    console.log("first", first, first + parts.length);
 }
 
 // + with a string operand converts the other with JavaScript's rules.
@@ -28,5 +22,13 @@ for (let i = 0; i < 3; i++) {
     t += i;
     t += ",";
 }
-console.log(t, t.length);
-console.log("".length, "😀".length, "日本".length, "😀"[0] === "\uD83D", "abc"[3]);
+console.log(t, t === "0,1,2,");
+let u = "";
+for (let i = 0; i < 3; i++) {
+    u += "é";
+    u += i;
+    u += "😀";
+    u += true;
+}
+console.log(u, u === "é0😀trueé1😀trueé2😀true");
+console.log("" + "" === "", "日" + "本" === "日本", "😀" + "" === "😀", "a" + "" + "b" === "ab", "" + "😀" + "", "[" + "" + "]");

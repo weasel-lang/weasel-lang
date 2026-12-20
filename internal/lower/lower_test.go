@@ -298,16 +298,16 @@ console.log(m * 2);
 func TestNames(t *testing.T) {
 	source := `export function sum(xs: number[]): number { return xs.length; }
 function Sum(): string { return "other"; }
-function len(s: string): number { return s.length; }
+function len(s: string): string { return s + "!"; }
 const type = "t";
 let $el = 1;
 for (const _ of [1]) {}
 console.log(sum([1]), Sum(), len("ab"), type, $el);
 `
 	src := generate(t, source)
-	contains(t, src, "func Sum(xs *rt.Array[float64]) float64", "func Sum_2() string", "func len_(s string) float64",
+	contains(t, src, "func Sum(xs *rt.Array[float64]) float64", "func Sum_2() string", "func len_(s string) string",
 		`type_ := "t"`, "var _x24_el float64 = 1", "for range rt.NewArray[float64](1).Values()")
-	wantOutput(t, source, "1 other 2 t 1\n")
+	wantOutput(t, source, "1 other ab! t 1\n")
 }
 
 // TestUnusedVariables checks that a local that is never read is used with

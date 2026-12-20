@@ -102,8 +102,8 @@ console.log(countdown(5));
 
 // Names that are Go keywords or predeclared identifiers, and a collision
 // between an exported name and another name.
-function len(s: string): number {
-    return s.length;
+function len(s: string): string {
+    return s + s;
 }
 function range(n: number): number[] {
     const out: number[] = [];

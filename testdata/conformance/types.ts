@@ -13,12 +13,12 @@ let texts: (string | undefined)[] = ["a", undefined];
 console.log(n, s, b, one, dir, neg, yes, digits.length, paren, texts[1], texts.length);
 
 // Function types, including void results and optional function values.
-let check: (a: number, b: string) => boolean = (a, b) => b.length === a;
+let check: (a: number, b: string) => boolean = (a, b) => b === "x" + a;
 let report: () => void = () => {
     console.log("report");
 };
 let maybeFn: ((x: number) => number) | undefined;
-console.log(check(1, "x"), check(2, "x"), maybeFn === undefined);
+console.log(check(1, "x1"), check(2, "x1"), maybeFn === undefined);
 report();
 maybeFn = (x) => x * 2;
 if (maybeFn !== undefined) console.log(maybeFn(4));

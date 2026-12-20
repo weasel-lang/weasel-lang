@@ -11,7 +11,7 @@ console.log(`nested ${`inner ${n}`} done`, `multi
 line`, `tab\tquote\` dollar\${x} brace }`);
 console.log(`${1 / 0} ${0 / 0} ${-1 / 0} ${0.1 + 0.2} ${2 ** 0.5}`);
 const empty = ``;
-console.log(empty.length, `${""}`.length, `${who}${who}`.length);
+console.log(empty === "", `${""}` === "", `${who}${who}` === "AdaAda", `[${empty}]`, `${"é"}${"😀"}` === "é😀", `é${n}😀`);
 let count = 0;
 const parts = `${count++}-${count++}-${count}`;
 function text(x: string): string {

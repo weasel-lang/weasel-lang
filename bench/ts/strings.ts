@@ -1,7 +1,8 @@
-// Strings: build one by repeated concatenation, then scan it by index. In
-// JavaScript strings are UTF-16; weasel stores them as WTF-8, so length and
-// indexing have to count UTF-16 code units. One non-ASCII character keeps the
-// string off any ASCII-only fast path.
+// Strings: build the same string three ways, by repeated `+=`, by a template
+// literal around the string so far, and in chunks of 100 pieces joined by
+// `+=`, then compare them. One non-ASCII character keeps the strings off any
+// ASCII-only fast path. The output is booleans, which do not depend on how a
+// string is encoded.
 // sizes: small=1000 large=10000
 const N = 10000;
 
@@ -13,15 +14,28 @@ function build(n: number): string {
     return s;
 }
 
-function count(s: string, c: string): number {
-    let k = 0;
-    for (let i = 0; i < s.length; i++) {
-        if (s[i] === c) {
-            k++;
-        }
+function buildTemplate(n: number): string {
+    let s = "é";
+    for (let i = 0; i < n; i++) {
+        s = `${s}ab${i % 10}`;
     }
-    return k;
+    return s;
 }
 
-const s = build(N);
-console.log(s.length, count(s, "7"));
+function buildChunked(n: number): string {
+    let s = "é";
+    let chunk = "";
+    for (let i = 0; i < n; i++) {
+        chunk += "ab" + (i % 10);
+        if (i % 100 === 99) {
+            s += chunk;
+            chunk = "";
+        }
+    }
+    return s + chunk;
+}
+
+const a = build(N);
+const b = buildTemplate(N);
+const c = buildChunked(N);
+console.log(a === b, a === c, a === c + "!");

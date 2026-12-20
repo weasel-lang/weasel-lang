@@ -81,7 +81,7 @@ if (first !== undefined) { console.log(first + 1); }
 let s = "abc" + 1 + true;
 s += "x";
 s += 2;
-console.log(s.length, s[1], xs.length, ys.length, zs[0], empty.length, nested.length);
+console.log(s, xs.length, ys.length, zs[0], empty.length, nested.length);
 const t = ` + "`n=${xs.length} s=${s} b=${true}`" + `;
 console.log(t, ` + "`plain`" + `);
 let i = 0;
@@ -251,6 +251,17 @@ var rejectCases = []struct {
 	// Library globals and members.
 	{"Math.floor", "console.log(Math.floor(1.5));\n", []string{"1:13 WSL2003"}, "'Math.floor' is not supported yet."},
 	{"string method", "console.log(\"x\".toUpperCase());\n", []string{"1:13 WSL2003"}, "The string property 'toUpperCase'"},
+	{"string length", "const s: string = \"abc\";\nconsole.log(s.length);\n", []string{"2:13 WSL2003"}, "The string property 'length' is not available: weasel-ts strings are UTF-8 Go strings"},
+	{"string literal length", "console.log(\"abc\".length);\n", []string{"1:13 WSL2003"}, "The string property 'length' is not available"},
+	{"literal-typed string length", "const s: \"a\" | \"b\" = \"a\";\nconsole.log(s.length);\n", []string{"2:13 WSL2003"}, "The string property 'length'"},
+	{"template literal length", "const n = 1;\nconsole.log(`a${n}`.length, `b`.length);\n", []string{"2:13 WSL2003", "2:29 WSL2003"}, "The string property 'length'"},
+	{"template literal type length", "function f(s: `a${number}`): void { console.log(s.length); }\n", []string{"1:15 WSL2001", "1:49 WSL2003"}, ""},
+	{"string length as an index", "const xs: number[] = [];\nconst s = \"abc\";\nconsole.log(xs[s.length]);\n", []string{"3:16 WSL2003"}, ""},
+	{"string index", "const s: string = \"abc\";\nconsole.log(s[0]);\n", []string{"2:13 WSL2003"}, "Indexing a string is not available: weasel-ts strings are UTF-8 Go strings"},
+	{"string literal index", "console.log(\"abc\"[1]);\n", []string{"1:13 WSL2003"}, "Indexing a string is not available"},
+	{"template literal index", "const n = 1;\nconsole.log(`a${n}`[0]);\n", []string{"2:13 WSL2003"}, "Indexing a string is not available"},
+	{"string index in a loop", "const s = \"abc\";\nfor (let i = 0; i < 3; i++) { console.log(s[i]); }\n", []string{"2:43 WSL2003"}, "Indexing a string"},
+	{"string array index and length", "const ss: string[] = [\"ab\"];\nconst first = ss[0];\nconsole.log(ss.length, first);\n", nil, ""},
 	{"array method", "const xs: number[] = [];\nconst ys = xs.map((x) => x + 1);\n", []string{"2:12 WSL2003"}, "The array property 'map'"},
 	{"number method", "const n = 1;\nconsole.log(n.toFixed(2));\n", []string{"2:13 WSL2003"}, ""},
 	{"global function", "console.log(parseInt(\"1\"));\n", []string{"1:13 WSL2003"}, "The global 'parseInt'"},

@@ -11,7 +11,7 @@ console.log(a === "a", a === b, a !== b, a == "a", a != b, "" === "");
 const pair = "\uD83D" + "\uDE00";
 let hi = "\uD83D";
 let lo = "\uDE00";
-console.log(pair === "😀", hi + lo === "😀", hi + lo === pair, (hi + lo).length);
+console.log(pair === "😀", hi + lo === "😀", hi + lo === pair, hi + lo !== "\uD83D\uDE00");
 
 function flag(b: boolean): boolean {
     return b;

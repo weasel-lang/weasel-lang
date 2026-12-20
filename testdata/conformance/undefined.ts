@@ -67,4 +67,4 @@ const bs: boolean | undefined = undefined;
 let ss: string | undefined;
 console.log(bs, ss, undefined);
 ss = "set";
-console.log(ss.length);
+console.log(ss + "!", ss === "set");

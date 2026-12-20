@@ -399,9 +399,18 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 	return ok && recv == "console" && (member == "log" || member == "error")
 }
 
-// propertyAccess allows .length on arrays and strings, .push on arrays (as
-// a callee), and console.log and console.error (as callees). Any other
-// member is reported, by name.
+// Messages for the string operations that depend on the encoding, which
+// are not available (WSL-A-0004, class 2): a JavaScript string counts UTF-16
+// code units, a weasel-ts string is UTF-8.
+const (
+	msgStringLength = "The string property 'length' is not available: weasel-ts strings are UTF-8 Go strings, and operations that depend on the encoding, such as a length in UTF-16 code units, are not available."
+	msgStringIndex  = "Indexing a string is not available: weasel-ts strings are UTF-8 Go strings, and operations that depend on the encoding, such as reading a UTF-16 code unit, are not available."
+)
+
+// propertyAccess allows .length on arrays, .push on arrays (as a callee),
+// and console.log and console.error (as callees). Any other member is
+// reported, by name; .length on a string is reported as not available
+// (msgStringLength).
 func (v *validator) propertyAccess(n *ast.Node) bool {
 	if ast.IsOptionalChain(n) {
 		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
@@ -428,13 +437,16 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 
 	t := v.typeOf(recv)
 	switch {
-	case v.isString(t) && member != "length":
+	case v.isString(t) && member == "length":
+		v.report(diag.UnsupportedLibrary, n, msgStringLength)
+		return false
+	case v.isString(t):
 		v.report(diag.UnsupportedLibrary, n, "The string property '%s' is not supported yet.", member)
 		return false
 	case v.isArray(t) && member != "length" && member != "push":
 		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet.", member)
 		return false
-	case (v.isArray(t) || v.isString(t)) && member == "length":
+	case v.isArray(t) && member == "length":
 		if isWriteTarget(n) {
 			v.report(diag.UnsupportedLibrary, n, "Assigning to 'length' is not supported yet.")
 			return false
@@ -457,22 +469,27 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	return false
 }
 
-// elementAccess allows indexing arrays and strings with a number.
+// elementAccess allows indexing arrays with a number. Indexing a string is
+// reported as not available (msgStringIndex).
 func (v *validator) elementAccess(n *ast.Node) bool {
 	if ast.IsOptionalChain(n) {
 		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
 	}
 	e := n.AsElementAccessExpression()
 	t := v.typeOf(e.Expression)
-	if !v.isArray(t) && !v.isString(t) {
+	if v.isString(t) {
+		v.report(diag.UnsupportedLibrary, n, msgStringIndex)
+		return false
+	}
+	if !v.isArray(t) {
 		if !v.mappable(t) {
 			v.deferred++ // as in propertyAccess
 			return true
 		}
-		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays and strings can be indexed.", v.str(t))
+		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays can be indexed.", v.str(t))
 	}
 	if it := v.typeOf(e.ArgumentExpression); !v.isNumber(it) && !v.anyIn(it) {
-		return v.reject(e.ArgumentExpression, "An index of type '%s' is not supported yet: arrays and strings are indexed by numbers.", v.str(it))
+		return v.reject(e.ArgumentExpression, "An index of type '%s' is not supported yet: arrays are indexed by numbers.", v.str(it))
 	}
 	return true
 }

@@ -605,25 +605,22 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 }
 
 // property lowers the property access of the subset: the length of an
-// array or a string.
+// array.
 func (l *lowerer) property(n *tsast.Node) value {
 	if name := n.Name().Text(); name != "length" {
 		l.internal(n, "unexpected property '%s'", name)
 		return bad(typemap.Float64)
 	}
 	v := l.expr(n.Expression())
-	switch v.rep.Kind() {
-	case typemap.KindArray:
+	if v.rep.Kind() == typemap.KindArray {
 		return value{x: methodCall(v.x, "Len"), rep: typemap.Float64}
-	case typemap.KindString:
-		return value{x: rtCall("StrLen", v.x), rep: typemap.Float64}
 	}
 	l.internal(n, "the length of a value of representation %s", v.rep)
 	return bad(typemap.Float64)
 }
 
-// elementRead lowers an index read xs[i] or s[i]: Array.Get or rt.StrAt, a
-// T | undefined (rt.Opt) under noUncheckedIndexedAccess, converted to the
+// elementRead lowers an index read xs[i]: Array.Get, a T | undefined
+// (rt.Opt) under noUncheckedIndexedAccess, converted to the
 // type the checker gives the read here (Rule 0: a read the checker has
 // narrowed is unwrapped).
 func (l *lowerer) elementRead(n *tsast.Node) value {
@@ -635,18 +632,11 @@ func (l *lowerer) elementRead(n *tsast.Node) value {
 		return l.convert(l.expr(x), typemap.Float64, x)
 	})
 	recv, idx := vals[0], vals[1]
-	var raw ast.Expr
-	var elem typemap.Rep
-	switch recv.rep.Kind() {
-	case typemap.KindArray:
-		raw, elem = methodCall(recv.x, "Get", idx.x), recv.rep.Elem()
-	case typemap.KindString:
-		raw, elem = rtCall("StrAt", recv.x, idx.x), typemap.String
-	default:
+	if recv.rep.Kind() != typemap.KindArray {
 		l.internal(n, "indexing a value of representation %s", recv.rep)
 		return bad(typemap.Float64)
 	}
-	return l.narrowElement(n, raw, elem)
+	return l.narrowElement(n, methodCall(recv.x, "Get", idx.x), recv.rep.Elem())
 }
 
 // narrowElement converts raw, the rt.Opt[elem] that reading the element n

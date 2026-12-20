@@ -9,7 +9,7 @@ console.log("double", 'single', "", "esc: \"q\" \\ \t|", 'it\'s');
 console.log("unicode: \u00e9 \u{1F600} 日本 \x41", "a\
 b");
 console.log("lone halves print as U+FFFD: \uD800! \uDE00", "pair: \uD83D\uDE00");
-console.log("\uD83D" + "\uDE00" === "😀", ("\uD83D" + "\uDE00").length, "\u{1F600}" === "\uD83D\uDE00");
+console.log("\uD83D" + "\uDE00" === "😀", "\uD83D" + "\uDE00", "\u{1F600}" === "\uD83D\uDE00");
 
 // Booleans and 'as const'.
 const fixed = "fixed" as const;
