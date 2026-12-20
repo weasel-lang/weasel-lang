@@ -252,6 +252,9 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 	case left.rep.IsReference():
 		test = &ast.IfStmt{Init: assignStmt(ident(v), token.DEFINE, left.x), Cond: binary(ident(v), token.NEQ, ident("nil"))}
 		left = value{x: ident(v), rep: left.rep, pure: true}
+	case isMixed(left.rep):
+		test = &ast.IfStmt{Init: assignStmt(ident(v), token.DEFINE, left.x), Cond: unary(token.NOT, rtCall("IsNullish", ident(v)))}
+		left = value{x: ident(v), rep: left.rep, pure: true}
 	default:
 		l.internal(b.Left, "'??' on a value of representation %s", left.rep)
 		return bad(rep)

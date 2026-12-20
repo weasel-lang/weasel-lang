@@ -1,7 +1,7 @@
 // Unions of object types that weasel-ts cannot represent or lower
 // (WSL-T-0038): discriminants of different types, or with the same value
 // in two members (WSL2001); reading a property whose types in the members
-// are a mixed union, assigning a property through the union, reading a
+// mix a primitive and an array, assigning a property through the union, reading a
 // method without calling it, 'in' where no member has the property, 'in'
 // on classes, and instanceof with a class unrelated to the members
 // (WSL2002).
@@ -17,7 +17,7 @@ type Q = { kind: "p"; y: string };
 type PQ = P | Q;
 
 type R = { kind: "r"; v: number };
-type S = { kind: "s"; v: string };
+type S = { kind: "s"; v: string[] };
 type RS = R | S;
 // @expect WSL2002 @line 24
 function value(rs: RS) {

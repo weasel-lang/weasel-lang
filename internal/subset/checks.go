@@ -279,7 +279,7 @@ func (v *validator) condition(e *ast.Node) {
 // of a value of type t: a number (falsy if 0, -0 or NaN), a string (falsy if
 // empty), a boolean, a literal type or union of literals of one of these,
 // undefined and null (always falsy), any of these that may be null or
-// undefined (an rt.Opt or rt.Nullish), and an array, function, error or
+// undefined (an rt.Opt or rt.Nullish), a mixed union of these, and an array, function, error or
 // object (a data shape) that may be null or undefined, which is truthy if it
 // is present.
 func (v *validator) testable(t tsc.Type) bool {
@@ -289,7 +289,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	}
 	switch r.Kind() {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
-		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
+		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined, typemap.KindMixed:
 		return true
 	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion:
 		return hasNullish(t)
@@ -479,8 +479,9 @@ func (v *validator) labeledStatement(n *ast.Node) bool {
 }
 
 // switchStatement allows a switch on a number, a string or a boolean (or a
-// literal type or union of literals of one of these): the values that Go's
-// == compares as JavaScript's === does, NaN and -0 included. The case
+// literal type or union of literals of one of these), or on a mixed union of
+// these: the values that Go's == compares as JavaScript's === does, NaN and
+// -0 included. The case
 // clauses are checked by caseClause.
 func (v *validator) switchStatement(n *ast.Node) bool {
 	s := n.AsSwitchStatement()
@@ -503,7 +504,7 @@ func (v *validator) switchable(t tsc.Type) bool {
 		return false
 	}
 	switch r.Kind() {
-	case typemap.KindFloat64, typemap.KindString, typemap.KindBool:
+	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindMixed:
 		return true
 	}
 	return false
@@ -511,7 +512,8 @@ func (v *validator) switchable(t tsc.Type) bool {
 
 // caseClause checks a case or default clause: a case expression must have
 // the representation of the switch's value (a number, a string or a
-// boolean, as the value), so that Go's == compares them as === does; tsc
+// boolean, as the value, or for a mixed union a value that converts to
+// it), so that Go's == compares them as === does; tsc
 // has checked that the types are comparable, but allows, for example, a case
 // of type 'number | undefined' in a switch on a number. A function declared
 // directly in a clause is not supported: JavaScript creates it when the
@@ -524,7 +526,13 @@ func (v *validator) caseClause(n *ast.Node) bool {
 		discriminant := n.Parent.Parent.AsSwitchStatement().Expression
 		if dt, ct := v.typeOf(discriminant), v.typeOf(e); !v.since(m) && !v.anyIn(dt, ct) && v.switchable(dt) {
 			dr, _ := v.m.ValueOf(dt)
-			if cr, err := v.m.ValueOf(ct); err != nil || cr.Kind() != dr.Kind() {
+			cr, err := v.m.ValueOf(ct)
+			if _, ok := typemap.Convert(cr, dr); err == nil && ok && dr.Kind() == typemap.KindMixed {
+				// A value of a mixed union matches a case of any of its
+				// members, which the lowering converts to the union.
+				cr = dr
+			}
+			if err != nil || cr.Kind() != dr.Kind() {
 				v.report(diag.UnsupportedSyntax, e, "A 'case' of type '%s' in a 'switch' on a value of type '%s' is not supported yet: the case must be a %s, as the value is.", v.str(ct), v.str(dt), v.str(v.c.BaseTypeOfLiteralType(dt)))
 			}
 		}
@@ -689,13 +697,14 @@ func loneSurrogate(s string) (rune, bool) {
 	return 0, false
 }
 
-// templateSpan requires a primitive or an error (which JavaScript converts
-// with Error.prototype.toString, as rt.Error.String does) in a template
-// literal placeholder.
+// templateSpan requires a primitive, a mixed union of primitives (with null
+// and undefined too, which convert to "null" and "undefined") or an error
+// (which JavaScript converts with Error.prototype.toString, as
+// rt.Error.String does) in a template literal placeholder.
 func (v *validator) templateSpan(n *ast.Node) bool {
 	e := n.AsTemplateSpan().Expression
-	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isErrorValue(t) && !isNever(t) && !v.anyIn(t) {
-		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings, booleans or errors.", v.str(t))
+	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isMixed(t) && !v.isErrorValue(t) && !isNever(t) && !v.anyIn(t) {
+		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings, booleans, mixed unions of these, or errors.", v.str(t))
 	}
 	return true
 }
@@ -722,9 +731,10 @@ func (v *validator) binary(n *ast.Node) bool {
 	case ast.KindPlusToken, ast.KindPlusEqualsToken:
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
 		numbers := v.isNumber(lt) && v.isNumber(rt)
-		concat := (v.isString(lt) || v.isString(rt)) && (v.isPrimitive(lt) || v.isErrorValue(lt) || isNever(lt)) && (v.isPrimitive(rt) || v.isErrorValue(rt) || isNever(rt))
+		stringable := func(t tsc.Type) bool { return v.isPrimitive(t) || v.isMixed(t) || v.isErrorValue(t) || isNever(t) }
+		concat := (v.isString(lt) || v.isString(rt)) && stringable(lt) && stringable(rt)
 		if !numbers && !concat && !v.anyIn(lt, rt) {
-			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean, string or error.", text, v.str(lt), v.str(rt))
+			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean, string, mixed union of these, or error.", text, v.str(lt), v.str(rt))
 		}
 	case ast.KindQuestionQuestionToken, ast.KindQuestionQuestionEqualsToken:
 		return v.nullish(n)
@@ -785,6 +795,12 @@ func (v *validator) samePresent(a, b tsc.Type) bool {
 		return r
 	}
 	pa, pb := present(ra), present(rb)
+	if pa.Kind() == typemap.KindMixed || pb.Kind() == typemap.KindMixed {
+		// A value of a mixed union compares with Go's == as a Go any
+		// (the lowering converts the other operand); tsc has checked
+		// that the types overlap.
+		return true
+	}
 	if pa.Kind() == typemap.KindUnion || pb.Kind() == typemap.KindUnion {
 		// A value of a union holds the object, which the lowering
 		// compares (an object as a value of the union).

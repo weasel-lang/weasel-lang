@@ -514,7 +514,8 @@ func (l *lowerer) bindDecl(e patElem, raw value) []ast.Stmt {
 // undefined, so that a default applies.
 func canBeUndefined(r typemap.Rep) bool {
 	switch {
-	case r.Kind() == typemap.KindUndefined, r.Kind() == typemap.KindNullOrUndefined, r.Kind() == typemap.KindNullish:
+	case r.Kind() == typemap.KindUndefined, r.Kind() == typemap.KindNullOrUndefined, r.Kind() == typemap.KindNullish,
+		r.Kind() == typemap.KindMixed: // tested at run time, nil being undefined
 		return true
 	case r.Kind() == typemap.KindOpt, r.IsReference():
 		return r.Absent().Kind() == typemap.KindUndefined
@@ -538,7 +539,7 @@ func (l *lowerer) literalDefault(raw value, want typemap.Rep, def *tsast.Node) (
 // default def, which is evaluated only then:
 //
 //	if v, ok := raw.Get(); ok { x = v } else { x = def }     (an rt.Opt)
-//	if v := raw; v != nil { x = v } else { x = def }         (a reference)
+//	if v := raw; v != nil { x = v } else { x = def }         (a reference, a mixed union)
 //	if v := raw; !v.IsUndefined() { x = … } else { x = def } (an rt.Nullish)
 func (l *lowerer) storeDefault(s sink, raw value, def *tsast.Node, node *tsast.Node) []ast.Stmt {
 	if raw.x == nil {
@@ -568,7 +569,7 @@ func (l *lowerer) storeDefault(s sink, raw value, def *tsast.Node, node *tsast.N
 		stmt.Init = assignStmt(ident(v), token.DEFINE, raw.x)
 		stmt.Cond = unary(token.NOT, methodCall(ident(v), "IsUndefined"))
 		present = value{x: ident(v), rep: raw.rep, pure: true}
-	default: // a reference
+	default: // a reference, or a mixed union (whose undefined is nil too)
 		stmt.Init = assignStmt(ident(v), token.DEFINE, raw.x)
 		stmt.Cond = binary(ident(v), token.NEQ, ident("nil"))
 		present = value{x: ident(v), rep: raw.rep, pure: true}

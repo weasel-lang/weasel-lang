@@ -81,6 +81,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.thisValue(n)
 	case tsast.KindSuperKeyword:
 		return l.superValue(n)
+	case tsast.KindTypeOfExpression:
+		return l.typeofExpr(n)
 	}
 	l.internal(n, "unexpected expression %s", describeKind(n))
 	return bad(typemap.Float64)
@@ -200,6 +202,10 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	if v.rep.Equal(to) {
 		return v
+	}
+	if v.k != nil && isMixed(to) {
+		// An untyped constant would not be a float64 in an any.
+		v.x = floatTyped(v.x, v.k)
 	}
 	if v.never && to.HasGoType() {
 		// A call that never returns, where a value is expected:
@@ -521,9 +527,10 @@ func (l *lowerer) bitwise(op tsast.Kind, x, y value) value {
 // rt.Opt and rt.Nullish values); a T compares with a T | undefined as
 // rt.Some(x), and with a T | null | undefined as rt.NullishOf(x); values
 // whose absent values differ (a T | null and a T | undefined) compare as
-// rt.Nullish values, since null !== undefined. A comparison with the
-// literal undefined or null tests for that absent value, or with == and !=
-// for either (see isAbsent).
+// rt.Nullish values, since null !== undefined. A value of a mixed union
+// compares as Go any, the other operand converted to one (see mixed.go). A
+// comparison with the literal undefined or null tests for that absent
+// value, or with == and != for either (see isAbsent).
 func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
@@ -583,6 +590,10 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 		return l.isAbsent(y, x.rep, loose, tok, b.Right)
 	case yLit:
 		return l.isAbsent(x, y.rep, loose, tok, b.Left)
+	case isMixed(x.rep) || isMixed(y.rep):
+		// Values of a mixed union compare as Go any, the other operand
+		// converted to one.
+		x, y = l.convert(x, typemap.MixedOf(0), b.Left), l.convert(y, typemap.MixedOf(0), b.Right)
 	case x.rep.Equal(y.rep) && !(x.rep.IsReference() && differentAbsent(x.rep, y.rep)):
 	case x.rep.Kind() == typemap.KindNullish:
 		y = l.convert(y, x.rep, b.Right)
@@ -645,6 +656,8 @@ func (l *lowerer) isAbsent(v value, absent typemap.Rep, loose bool, tok token.To
 	}
 	matches := func(r typemap.Rep) bool { return loose || r.Absent().IsZero() || r.Absent().Kind() == absent.Kind() }
 	switch {
+	case isMixed(v.rep):
+		return isAbsentMixed(v, absent, loose, tok)
 	case v.rep.Kind() == typemap.KindOpt && matches(v.rep):
 		return not(methodCall(v.x, "IsSome"))
 	case v.rep.Kind() == typemap.KindNullish && loose:
@@ -804,8 +817,8 @@ func (l *lowerer) concatValues(first *value, parts []concatPart) value {
 	return value{x: x, rep: typemap.String}
 }
 
-// toString lowers e, a string, number, boolean or error, and converts it to
-// a string as JavaScript's ToString does (an error with
+// toString lowers e, a string, number, boolean, mixed union or error, and
+// converts it to a string as JavaScript's ToString does (an error with
 // Error.prototype.toString, which rt.Error.String is).
 func (l *lowerer) toString(e *tsast.Node) value {
 	v := l.expr(e)
@@ -820,6 +833,8 @@ func (l *lowerer) toString(e *tsast.Node) value {
 		return value{x: rtCall("NumberToString", v.x), rep: typemap.String}
 	case typemap.KindBool:
 		return value{x: rtCall("BoolToString", v.x), rep: typemap.String}
+	case typemap.KindMixed:
+		return value{x: rtCall("AnyToString", v.x), rep: typemap.String}
 	case typemap.KindError:
 		return value{x: methodCall(v.x, "String"), rep: typemap.String}
 	case typemap.KindClass:
@@ -857,7 +872,7 @@ func (l *lowerer) call(n *tsast.Node) value {
 					spread[i] = true
 					return l.spreadAny(e)
 				}
-				return l.expr(e)
+				return boxed(l.expr(e))
 			})
 			xs, ellipsis := l.elements(vals, spread, ident("any"), func(i int, v value) ast.Expr {
 				switch {
@@ -1038,6 +1053,7 @@ func (l *lowerer) narrowElement(n *tsast.Node, raw ast.Expr, elem typemap.Rep) v
 //	T[]             *rt.Array[T]               raw.ValueOr(nil)
 //	T[] | null      rt.Nullish[*rt.Array[T]]   rt.NullRefElem(raw)
 //	T | null | und  rt.Nullish[T]              raw.ValueOr(rt.NullishUndefined[T]())
+//	mixed union     any                        raw.ValueOr(nil)
 func fullRead(raw ast.Expr, elem typemap.Rep) (typemap.Rep, ast.Expr) {
 	switch {
 	case elem.Kind() == typemap.KindOpt && elem.Absent().Kind() == typemap.KindNull:
@@ -1048,6 +1064,8 @@ func fullRead(raw ast.Expr, elem typemap.Rep) (typemap.Rep, ast.Expr) {
 		return elem, methodCall(raw, "ValueOr", undefinedOf(elem))
 	case elem.IsReference():
 		return elem.OrAbsent(typemap.Undefined), methodCall(raw, "ValueOr", ident("nil"))
+	case isMixed(elem):
+		return elem.WithUndefined(), methodCall(raw, "ValueOr", ident("nil"))
 	}
 	return typemap.OptOf(elem), raw
 }

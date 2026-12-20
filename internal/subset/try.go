@@ -52,9 +52,9 @@ func isCatchBinding(s tsc.Symbol) bool {
 // catchBindingReference checks the reference n to a catch binding, of type
 // unknown (WSL-A-0003: Go any). Where the checker has narrowed it to an
 // error (inside if (e instanceof Error) { … }), it is an error like any
-// other. Unnarrowed, it may only be the left operand of instanceof or
-// rethrown with throw: every other use of a value of type unknown is not
-// supported yet. The binding may not be assigned.
+// other. Unnarrowed, it may only be the left operand of instanceof, the
+// operand of typeof, or rethrown with throw: every other use of a value of
+// type unknown is not supported yet. The binding may not be assigned.
 func (v *validator) catchBindingReference(n *ast.Node) bool {
 	if isWriteTarget(n) {
 		return v.reject(n, "Assigning to the catch binding '%s' is not supported yet.", n.Text())
@@ -66,10 +66,16 @@ func (v *validator) catchBindingReference(n *ast.Node) bool {
 		}
 		return v.reject(n, "The catch binding '%s' narrowed to the type '%s' is not supported yet: narrow it with 'instanceof Error', 'instanceof TypeError' or 'instanceof RangeError'.", n.Text(), v.str(t))
 	}
-	if isRethrow(n) || isInstanceOfOperand(n) {
+	if isRethrow(n) || isInstanceOfOperand(n) || isTypeOfOperand(n) {
 		return true
 	}
 	return v.reject(n, "Using the catch binding '%s' of type 'unknown' here is not supported yet: narrow it first, as in 'if (%s instanceof Error) { … }', or rethrow it with 'throw %s'.", n.Text(), n.Text(), n.Text())
+}
+
+// isTypeOfOperand reports whether n is the operand of typeof.
+func isTypeOfOperand(n *ast.Node) bool {
+	p, _ := parentSkippingParens(n)
+	return p != nil && p.Kind == ast.KindTypeOfExpression
 }
 
 // isRethrow reports whether n is the operand of a throw statement.

@@ -257,8 +257,10 @@ func (m *Mapper) compute(t tsc.Type) result {
 	return m.unsupported(t, "")
 }
 
-// union maps T | undefined, T | null, T | null | undefined and unions of
-// literals of one primitive. tsc flattens unions, so boolean | undefined
+// union maps T | undefined, T | null, T | null | undefined, unions of
+// literals of one primitive, unions of errors, unions of object types (see
+// objectUnion) and mixed unions of primitives (Mixed, which holds null and
+// undefined itself; see mixedMembers). tsc flattens unions, so boolean | undefined
 // arrives as true | false | undefined and "a" | "b" | undefined as three
 // members.
 func (m *Mapper) union(t tsc.Type) result {
@@ -297,8 +299,18 @@ func (m *Mapper) union(t tsc.Type) result {
 			break
 		}
 		prim, ok := primitiveOfAll(rest)
+		if members, mixed := mixedMembers(rest); !ok && mixed {
+			// A mixed union of primitives holds its absent values itself.
+			if hasUndefined {
+				members |= MixedUndefined
+			}
+			if hasNull {
+				members |= MixedNull
+			}
+			return result{rep: MixedOf(members)}
+		}
 		if !ok {
-			return m.unsupported(t, "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, unions of error types, and unions of data shapes and classes, are not supported yet")
+			return m.unsupported(t, unionReason(rest))
 		}
 		base = result{rep: prim}
 	}
@@ -344,6 +356,42 @@ func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
 		rep = r
 	}
 	return rep, true
+}
+
+// unionReason says why a union whose members other than null and undefined
+// are ts has no representation.
+func unionReason(ts []tsc.Type) string {
+	prims := 0
+	for _, t := range ts {
+		if _, ok := primitiveOfAll([]tsc.Type{t}); ok {
+			prims++
+		}
+	}
+	if prims > 0 && prims < len(ts) {
+		return "a union of primitive types with object types, arrays or functions is not supported yet; only unions of numbers, strings and booleans (and their literal types) may mix types"
+	}
+	return "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of numbers, strings and booleans (and their literal types), unions of error types, and unions of data shapes and classes, are not supported yet"
+}
+
+// mixedMembers returns the members of a mixed union of primitives whose
+// members other than null and undefined are ts: numbers, strings and
+// booleans and their literal types, of at least two of these three. It
+// reports false for any other types.
+func mixedMembers(ts []tsc.Type) (MixedMembers, bool) {
+	var s MixedMembers
+	for _, t := range ts {
+		switch t.Kind() {
+		case tsc.KindNumber, tsc.KindNumberLiteral:
+			s |= MixedNumber
+		case tsc.KindString, tsc.KindStringLiteral, tsc.KindTemplateLiteral:
+			s |= MixedString
+		case tsc.KindBoolean, tsc.KindBooleanLiteral:
+			s |= MixedBoolean
+		default:
+			return 0, false
+		}
+	}
+	return s, s != MixedNumber && s != MixedString && s != MixedBoolean
 }
 
 // object maps arrays, function types, the error types of ErrorName, the

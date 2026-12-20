@@ -124,6 +124,10 @@ func init() {
 		// declares p (see inOperator).
 		ast.KindInKeyword: {conformance: "union_in.wsl.ts"},
 
+		// typeof as an expression, of a value of any representation (see
+		// typeofExpression). typeof in a type position stays rejected.
+		ast.KindTypeOfExpression: {conformance: "typeof.wsl.ts union_mixed.wsl.ts", check: (*validator).typeofExpression},
+
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
 		ast.KindPlusEqualsToken:                              {conformance: "assign.wsl.ts strings.wsl.ts sum.wsl.ts"},
@@ -177,8 +181,8 @@ func init() {
 		ast.KindNeverKeyword:      {conformance: "never.wsl.ts union_discriminated.wsl.ts", check: (*validator).neverType}, // as a function's result type, a parameter's type and a variable's type (exhaustiveness checks)
 		ast.KindUnknownKeyword:    {conformance: "instanceof.wsl.ts", check: (*validator).unknownType},                     // as a catch binding's type
 		ast.KindUndefinedKeyword:  {conformance: "types.wsl.ts undefined.wsl.ts"},
-		ast.KindLiteralType:       {conformance: "types.wsl.ts null.wsl.ts union_result.wsl.ts", check: (*validator).literalType},                                 // null included
-		ast.KindUnionType:         {conformance: "types.wsl.ts undefined.wsl.ts null.wsl.ts union_discriminated.wsl.ts union_result.wsl.ts union_classes.wsl.ts"}, // unions of object types too (see unions.go)
+		ast.KindLiteralType:       {conformance: "types.wsl.ts null.wsl.ts union_result.wsl.ts", check: (*validator).literalType},                                                                             // null included
+		ast.KindUnionType:         {conformance: "types.wsl.ts undefined.wsl.ts null.wsl.ts union_discriminated.wsl.ts union_result.wsl.ts union_classes.wsl.ts union_mixed.wsl.ts union_mixed_print.wsl.ts"}, // unions of object types and mixed unions of primitives too (see unions.go)
 		ast.KindParenthesizedType: {conformance: "types.wsl.ts"},
 		ast.KindArrayType:         {conformance: "arrays.wsl.ts types.wsl.ts"},
 		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                // readonly T[]

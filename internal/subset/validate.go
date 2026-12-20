@@ -159,6 +159,13 @@ func (v *validator) isPrimitive(t tsc.Type) bool {
 	return v.isNumber(t) || v.isString(t) || v.isBoolean(t)
 }
 
+// isMixed reports whether t is a mixed union of primitives (string | number,
+// with null or undefined too, …), a Go any.
+func (v *validator) isMixed(t tsc.Type) bool {
+	r, err := v.m.ValueOf(t)
+	return err == nil && r.Kind() == typemap.KindMixed
+}
+
 // isPrintable reports whether console.log prints a value of type t as the
 // runtime does: a type whose representation is a primitive, null or
 // undefined, one of these that may be null or undefined, an array of
@@ -231,7 +238,7 @@ func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 // runtime does.
 func printableRep(r typemap.Rep) bool {
 	switch r.Kind() {
-	case typemap.KindFloat64, typemap.KindString, typemap.KindBool,
+	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindMixed,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
 	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:

@@ -140,6 +140,12 @@ var mapCases = []struct {
 	{ts: "(number[] | null)[] | undefined", want: "*rt.Array[*rt.Array[float64]]", desc: "*rt.Array[*rt.Array[float64](null)](undefined)"},
 	{ts: "string | null | undefined", want: "rt.Nullish[string]", desc: "rt.Nullish[string]"},
 	{ts: "1 | 2 | null | undefined", want: "rt.Nullish[float64]"},
+	// mixed unions of primitives: Go any, absent values included
+	{ts: "string | number", want: "any", desc: "any(number|string)"},
+	{ts: "number | boolean | undefined", want: "any", desc: "any(number|boolean|undefined)"},
+	{ts: `"a" | 1 | true | null | undefined`, want: "any", desc: "any(number|string|boolean|undefined|null)"},
+	{ts: "(string | number)[]", want: "*rt.Array[any]", desc: "*rt.Array[any(number|string)]"},
+	{ts: "(x?: string | number) => string | boolean", want: "func(any) any", desc: "func(any(number|string|undefined)) any(string|boolean)"},
 	{ts: "number[] | null | undefined", want: "rt.Nullish[*rt.Array[float64]]", desc: "rt.Nullish[*rt.Array[float64]]"},
 	{ts: "((x: number | null) => string | null | undefined) | null | undefined", want: "rt.Nullish[func(rt.Opt[float64]) rt.Nullish[string]]", desc: "rt.Nullish[func(rt.Opt[float64](null)) rt.Nullish[string]]"},
 	{ts: "(boolean | null | undefined)[]", want: "*rt.Array[rt.Nullish[bool]]"},
@@ -159,7 +165,7 @@ var mapCases = []struct {
 	// outside the slice
 	{ts: "null", err: "Type 'null' is not supported yet: 'null' is supported only in a union 'T | null'."},
 	{ts: "null | undefined", err: "Type 'null | undefined' is not supported yet."},
-	{ts: "string | number | null", parts: []string{"Type '", "' is not supported yet: unions other than"}},
+	{ts: "string | number | null", want: "any", desc: "any(number|string|null)"},
 	{ts: "Map<string, number> | null", err: "Type 'Map<string, number> | null' is not supported yet because of 'Map<string, number>'."},
 	{ts: "unknown", err: "Type 'unknown' is not supported yet: 'unknown' is supported only as the type of a catch binding."},
 	{ts: "unknown[]", err: "Type 'unknown[]' is not supported yet because of 'unknown': 'unknown' is supported only as the type of a catch binding."},
@@ -195,12 +201,14 @@ var mapCases = []struct {
 	{ts: "{ a: Map<string, number> }", err: "Type '{ a: Map<string, number>; }' is not supported yet because of 'Map<string, number>'."},
 	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
 	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
-	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, unions of error types, and unions of data shapes and classes, are not supported yet."},
-	{ts: "Error | string", parts: []string{"Type '", "Error", "string", "' is not supported yet: unions other than"}},
+	{ts: "Error | string", parts: []string{"Type '", "Error", "string", "' is not supported yet: a union of primitive types with object types, arrays or functions is not supported yet"}},
+	{ts: "string | number[]", err: "Type 'string | number[]' is not supported yet: a union of primitive types with object types, arrays or functions is not supported yet; only unions of numbers, strings and booleans (and their literal types) may mix types."},
+	{ts: "Point | number", parts: []string{"Type '", "Point", "number", "' is not supported yet: a union of primitive types with object types"}},
+	{ts: "number | (() => void)", parts: []string{"' is not supported yet: a union of primitive types with object types"}},
 	{ts: "SyntaxError", err: "Type 'SyntaxError' is not supported yet."},
 	{ts: "ErrorConstructor", err: "Type 'ErrorConstructor' is not supported yet."},
 	{ts: "typeof TypeError", err: "Type 'TypeErrorConstructor' is not supported yet."},
-	{ts: `1 | "a"`, parts: []string{"Type '", "1", `"a"`, "' is not supported yet: unions other than"}},
+	{ts: `1 | "a"`, want: "any", desc: "any(number|string)"},
 	{ts: "number[] | string[]", parts: []string{"Type '", "number[]", "string[]", "' is not supported yet: unions other than"}},
 	{ts: "[number, string]", err: "Type '[number, string]' is not supported yet."},
 	{ts: "Color", err: "Type 'Color' is not supported yet."},
@@ -636,6 +644,9 @@ func TestConvert(t *testing.T) {
 		nsA  = typemap.NullishOf(arr)
 		arrU = arr.OrAbsent(u)
 		arrN = arr.OrAbsent(n)
+
+		mixSN  = typemap.MixedOf(typemap.MixedString | typemap.MixedNumber)
+		mixAll = typemap.MixedOf(typemap.MixedString | typemap.MixedNumber | typemap.MixedBoolean | typemap.MixedNull | typemap.MixedUndefined)
 	)
 	tests := []struct {
 		from, to typemap.Rep
@@ -705,6 +716,33 @@ func TestConvert(t *testing.T) {
 		{typemap.Error, typemap.Unknown, 0, false},
 		{typemap.Unknown, f, 0, false},
 		{typemap.Unknown, typemap.Error.OrAbsent(u), typemap.AssertError, true},
+
+		// Mixed unions of primitives: one Go any for all, whatever the
+		// members.
+		{mixSN, mixSN, None, true},
+		{mixSN, mixAll, None, true},
+		{mixAll, mixSN, None, true},
+		{f, mixSN, typemap.ToMixed, true},
+		{typemap.String, mixSN, typemap.ToMixed, true},
+		{typemap.Bool, mixAll, typemap.ToMixed, true},
+		{u, mixAll, typemap.Nil, true},
+		{n, mixAll, typemap.NullToMixed, true},
+		{optF, mixAll, typemap.OptToMixed, true},
+		{nOpt, mixAll, typemap.NullOptToMixed, true},
+		{nsF, mixAll, typemap.NullishToMixed, true},
+		{mixSN, f, typemap.Unbox, true},
+		{mixAll, typemap.Bool, typemap.Unbox, true},
+		{mixAll, optF, typemap.UnboxOpt, true},
+		{mixAll, nOpt, typemap.UnboxOpt, true},
+		{mixAll, nsF, typemap.UnboxNullish, true},
+		{mixAll, u, None, true},
+		{mixAll, n, None, true},
+		{mixAll, typemap.NullOrUndefined, None, true},
+		{arr, mixSN, 0, false},
+		{mixSN, arr, 0, false},
+		{nsA, mixAll, 0, false},
+		{mixAll, nsA, 0, false},
+		{mixSN, typemap.Unknown, 0, false},
 	}
 	for _, tt := range tests {
 		got, ok := typemap.Convert(tt.from, tt.to)
@@ -718,6 +756,7 @@ func TestConvert(t *testing.T) {
 func TestApply(t *testing.T) {
 	x := func() ast.Expr { return ast.NewIdent("x") }
 	optS := typemap.OptOf(typemap.String)
+	mixed := typemap.MixedOf(typemap.MixedNumber | typemap.MixedString)
 	tests := []struct {
 		conv typemap.Conversion
 		x    ast.Expr
@@ -741,6 +780,18 @@ func TestApply(t *testing.T) {
 		{typemap.NullishOpt, x(), typemap.NullOptOf(typemap.String), "x.Opt()"},
 		{typemap.NullishRef, x(), typemap.ArrayOf(typemap.Bool), "x.ValueOr(nil)"},
 		{typemap.AssertError, x(), typemap.Error, "rt.AsError(x)"},
+		{typemap.ToMixed, x(), mixed, "any(x)"},
+		{typemap.ToMixed, &ast.BasicLit{Kind: token.INT, Value: "1"}, mixed, "any(float64(1))"},
+		{typemap.ToMixed, &ast.UnaryExpr{Op: token.SUB, X: &ast.BasicLit{Kind: token.INT, Value: "1"}}, mixed, "any(float64(-1))"},
+		{typemap.ToMixed, &ast.BasicLit{Kind: token.FLOAT, Value: "1.5"}, mixed, "any(1.5)"},
+		{typemap.Nil, x(), mixed, "nil"},
+		{typemap.NullToMixed, x(), mixed, "rt.Null"},
+		{typemap.OptToMixed, x(), mixed, "rt.OptAny(x)"},
+		{typemap.NullOptToMixed, x(), mixed, "rt.NullOptAny(x)"},
+		{typemap.NullishToMixed, x(), mixed, "rt.NullishAny(x)"},
+		{typemap.Unbox, x(), typemap.Float64, "rt.Unbox[float64](x)"},
+		{typemap.UnboxOpt, x(), optS, "rt.UnboxOpt[string](x)"},
+		{typemap.UnboxNullish, x(), typemap.NullishOf(typemap.Bool), "rt.UnboxNullish[bool](x)"},
 	}
 	for _, tt := range tests {
 		if got := printed(t, tt.conv.Apply(tt.x, tt.to)); got != tt.want {
@@ -1438,5 +1489,39 @@ declare const maybe: Shape | undefined;
 	}
 	if got := printed(t, typemap.ToUnion.Apply(ast.NewIdent("c"), shape)); got != shape.Union().GoName()+"(c)" {
 		t.Errorf("ToUnion: %s", got)
+	}
+}
+
+// TestMixedShapes checks that the members of a mixed union are part of a
+// data shape's structure (WSL-T-0039), while every mixed union is the same
+// representation.
+func TestMixedShapes(t *testing.T) {
+	p := load(t, `
+type SN = { v: string | number };
+type NS = { v: number | string };
+type SB = { v: string | boolean };
+type SNU = { v?: string | number };
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	must := func(name string) typemap.Rep {
+		r, err := m.Of(c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0])))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r
+	}
+	sn, ns, sb, snu := must("SN"), must("NS"), must("SB"), must("SNU")
+	if !sn.Equal(ns) {
+		t.Errorf("SN and NS are different structs: %s, %s", sn.Describe(), ns.Describe())
+	}
+	if sn.Equal(sb) || sn.Equal(snu) {
+		t.Errorf("SN is the struct of SB or SNU; the members of a mixed union must be part of the structure")
+	}
+	fsn, _ := sn.Shape().Field("v")
+	fsb, _ := sb.Shape().Field("v")
+	fsnu, _ := snu.Shape().Field("v")
+	if !fsn.Rep.Equal(fsb.Rep) || fsn.Rep.Describe() != "any(number|string)" || fsnu.Rep.Describe() != "any(number|string|undefined)" {
+		t.Errorf("fields %s, %s, %s", fsn.Rep.Describe(), fsb.Rep.Describe(), fsnu.Rep.Describe())
 	}
 }

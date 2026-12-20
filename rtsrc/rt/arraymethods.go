@@ -494,6 +494,10 @@ func isUndefinedElem(v any, nulls bool) bool {
 	switch x := v.(type) {
 	case UndefinedType:
 		return true
+	case nil:
+		// A nil Go interface: undefined in a mixed union (whose null is
+		// Null), or an absent behavioural interface or union value.
+		return !nulls
 	case optional:
 		_, ok := x.get()
 		return !ok && !nulls

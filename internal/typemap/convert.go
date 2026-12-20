@@ -135,7 +135,32 @@ const (
 	// is wrong; asC(x) for a class of a hierarchy, also where the union's
 	// members are all subclasses of it (a value of Dog | Cat into an
 	// Animal slot).
-	FromUnion
+	FromUnion // ToMixed: a number, string or boolean to a mixed union of primitives
+	// (Go any), as any(x).
+	ToMixed
+	// NullToMixed: null to a mixed union, as rt.Null. (Undefined is Nil.)
+	NullToMixed
+	// OptToMixed: an rt.Opt for T | undefined to a mixed union, as
+	// rt.OptAny(x): nil where it is empty.
+	OptToMixed
+	// NullOptToMixed: an rt.Opt for T | null to a mixed union, as
+	// rt.NullOptAny(x): rt.Null where it is empty.
+	NullOptToMixed
+	// NullishToMixed: an rt.Nullish[T] to a mixed union, as
+	// rt.NullishAny(x).
+	NullishToMixed
+	// Unbox: a mixed union to one of its members, as rt.Unbox[T](x). Rule
+	// 0, after the checker has narrowed the value (typeof x === "string").
+	// It traps, rather than panic, if a narrowing that a call has
+	// invalidated (WSL-T-0026) is wrong.
+	Unbox
+	// UnboxOpt: a mixed union to an rt.Opt[T], as rt.UnboxOpt[T](x). Rule
+	// 0, after narrowing to T | undefined or T | null.
+	UnboxOpt
+	// UnboxNullish: a mixed union to an rt.Nullish[T], as
+	// rt.UnboxNullish[T](x). Rule 0, after narrowing to
+	// T | null | undefined.
+	UnboxNullish
 )
 
 var conversionNames = [...]string{
@@ -170,6 +195,14 @@ var conversionNames = [...]string{
 	SelfToUnion:         "self-to-union",
 	SelfToUnionNullable: "self-to-union-nullable",
 	FromUnion:           "from-union",
+	ToMixed:             "to-mixed",
+	NullToMixed:         "null-to-mixed",
+	OptToMixed:          "opt-to-mixed",
+	NullOptToMixed:      "null-opt-to-mixed",
+	NullishToMixed:      "nullish-to-mixed",
+	Unbox:               "unbox",
+	UnboxOpt:            "unbox-opt",
+	UnboxNullish:        "unbox-nullish",
 }
 
 func (c Conversion) String() string {
@@ -206,11 +239,15 @@ func Convert(from, to Rep) (Conversion, bool) {
 	case from.Equal(to):
 		return None, true
 	case to.Kind() == KindUndefined || to.Kind() == KindNull || to.Kind() == KindNullOrUndefined:
-		if from.Kind() == KindOpt || from.Kind() == KindNullish || from.IsReference() {
+		if from.Kind() == KindOpt || from.Kind() == KindNullish || from.IsReference() || from.Kind() == KindMixed {
 			return None, true
 		}
 	case from.Kind() == KindUndefined || from.Kind() == KindNull:
 		switch {
+		case to.Kind() == KindMixed && from.Kind() == KindNull:
+			return NullToMixed, true
+		case to.Kind() == KindMixed:
+			return Nil, true
 		case to.Kind() == KindNullish && from.Kind() == KindNull:
 			return NullishNull, true
 		case to.Kind() == KindNullish:
@@ -280,6 +317,31 @@ func Convert(from, to Rep) (Conversion, bool) {
 			return FromUnion, true
 		case from.union.Covers(to.present()):
 			return FromUnion, true
+		}
+	case to.Kind() == KindMixed:
+		switch from.Kind() {
+		case KindFloat64, KindString, KindBool:
+			return ToMixed, true
+		case KindOpt:
+			if from.absent == KindNull {
+				return NullOptToMixed, true
+			}
+			return OptToMixed, true
+		case KindNullish:
+			if from.Elem().IsValue() {
+				return NullishToMixed, true
+			}
+		}
+	case from.Kind() == KindMixed:
+		switch to.Kind() {
+		case KindFloat64, KindString, KindBool:
+			return Unbox, true
+		case KindOpt:
+			return UnboxOpt, true
+		case KindNullish:
+			if to.Elem().IsValue() {
+				return UnboxNullish, true
+			}
 		}
 	case from.Kind() == KindOpt && from.Elem().Equal(to):
 		return UnwrapOpt, true
@@ -374,6 +436,14 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 //	SelfToUnion       x.self.(U)
 //	SelfToUnionNullable func() U { if o := x; o != nil { return o.self.(U) }; return nil }()
 //	FromUnion         rt.Narrow[T](x), or asC(x)
+//	ToMixed           any(x)
+//	NullToMixed         rt.Null
+//	OptToMixed        rt.OptAny(x)
+//	NullOptToMixed    rt.NullOptAny(x)
+//	NullishToMixed    rt.NullishAny(x)
+//	Unbox             rt.Unbox[T](x)
+//	UnboxOpt          rt.UnboxOpt[T](x)
+//	UnboxNullish      rt.UnboxNullish[T](x)
 //
 // NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
 // absent value: the caller must not pass an x whose evaluation has side
@@ -429,6 +499,25 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return &ast.CallExpr{Fun: runtimeType("As", to.GoType()), Args: []ast.Expr{x}}
 	case ToUnion, SelfToUnion:
 		return toUnion(x, to, c == SelfToUnion)
+	case ToMixed:
+		if isIntLiteral(x) {
+			// An untyped integer constant would be an int in an any.
+			x = &ast.CallExpr{Fun: ast.NewIdent("float64"), Args: []ast.Expr{x}}
+		}
+		return &ast.CallExpr{Fun: ast.NewIdent("any"), Args: []ast.Expr{x}}
+	case NullToMixed:
+		return &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Null")}
+	case OptToMixed, NullOptToMixed, NullishToMixed:
+		name := map[Conversion]string{OptToMixed: "OptAny", NullOptToMixed: "NullOptAny", NullishToMixed: "NullishAny"}[c]
+		return &ast.CallExpr{Fun: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent(name)}, Args: []ast.Expr{x}}
+	case Unbox:
+		return &ast.CallExpr{Fun: runtimeType("Unbox", to.GoType()), Args: []ast.Expr{x}}
+	case UnboxOpt, UnboxNullish:
+		name := "UnboxOpt"
+		if c == UnboxNullish {
+			name = "UnboxNullish"
+		}
+		return &ast.CallExpr{Fun: runtimeType(name, to.Elem().GoType()), Args: []ast.Expr{x}}
 	case FromUnion:
 		if to.kind == KindClass && to.class.cast != "" {
 			return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{x}}
@@ -468,6 +557,15 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return &ast.CallExpr{Fun: &ast.FuncLit{Type: typ, Body: &ast.BlockStmt{List: body}}}
 	}
 	return nil
+}
+
+// isIntLiteral reports whether x is an integer literal, negated or not.
+func isIntLiteral(x ast.Expr) bool {
+	if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.SUB {
+		x = u.X
+	}
+	lit, ok := x.(*ast.BasicLit)
+	return ok && lit.Kind == token.INT
 }
 
 // toUnion returns x, a present object or a union value, as a value of the

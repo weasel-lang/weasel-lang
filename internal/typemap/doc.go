@@ -2,8 +2,8 @@
 // decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
 // the error types (WSL-T-0015), data shapes (WSL-T-0031), classes
-// (WSL-T-0034), behavioural interfaces (WSL-T-0037) and unions of object
-// types (WSL-T-0038).
+// (WSL-T-0034), behavioural interfaces (WSL-T-0037), unions of object
+// types (WSL-T-0038) and mixed unions of primitives (WSL-T-0039).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -19,6 +19,7 @@
 //	T | null, T' a reference                 T', with nil for null
 //	T | null | undefined                     rt.Nullish[T'] (value or reference T')
 //	literal unions of one primitive          that primitive (1 | 2 → float64)
+//	string | number, "a" | 1 | true | null, … any (see Mixed unions of primitives)
 //	Error, TypeError, RangeError             *rt.Error (and unions of them)
 //	(a: A, b: B) => R                        func(A', B') R'
 //	interface / type / { x: A; y?: B }       *S, a struct per structure (see Data shapes)
@@ -33,7 +34,8 @@
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
 // func, *rt.Error, the *S of a data shape, the *C of a class and the Go
-// interface of a behavioural interface. The error types are those of the standard library
+// interface of a behavioural interface. A mixed union of primitives (Go
+// any) is neither: it holds both absent values itself. The error types are those of the standard library
 // (lib.es5.d.ts and the later lib files that extend them), recognised by
 // the declarations of their symbol (ErrorName, IsErrorType), not by name; the
 // other error types of the library (SyntaxError, …) are not supported yet. tsc flattens unions, so boolean | undefined arrives as
@@ -65,7 +67,8 @@
 // way.
 //
 // Every other type (unknown outside ValueOf, any, never, bigint, symbol, other object types,
-// tuples, enums, intersections, type parameters, other unions, recursive
+// tuples, enums, intersections, type parameters, other unions (a primitive
+// with an object type, an array or a function among them), recursive
 // types other than data shapes, and void, undefined or null outside the places above) is not supported
 // yet: the Mapper returns an *Unsupported error naming the TypeScript type as
 // tsc writes it, and Mapper.At or Unsupported.Diagnostic turn it into a
@@ -216,6 +219,24 @@
 // it. A union of error types and subclasses of Error, without other
 // classes, is *rt.Error.
 //
+// # Mixed unions of primitives
+//
+// A union of at least two of number, string and boolean (their literal
+// types included), with or without null and undefined, maps to Mixed (Go
+// any, KindMixed; mixedMembers): the any holds a float64, a string or a
+// bool, nil for undefined and rt.Null for null, so it holds its absent
+// values itself (never in an rt.Opt or rt.Nullish) and WithUndefined adds
+// undefined to its members. Every mixed union has this one Go type and
+// encoding, which describes the value by itself: Rep.Equal ignores the
+// members (MixedMembers, shown by Describe), and values move between mixed
+// unions unchanged. The members are part of a data shape's structure, as
+// literal types are, so { v: string | number } and { v: string | boolean }
+// are different structs. Values convert in with ToMixed (any(x), an integer
+// constant typed float64 first), Nil, NullToMixed, OptToMixed,
+// NullOptToMixed and NullishToMixed, and out by Rule 0 with Unbox
+// (rt.Unbox[T](x)), UnboxOpt and UnboxNullish. A union of a primitive with
+// an object type, an array or a function has no representation.
+//
 // # Rule 0
 //
 // A variable is represented by its declared type, and each reference by its
@@ -232,7 +253,9 @@
 // Downcast (where the checker has narrowed a base's object to a subclass,
 // asD(x.self), see Class.SetCastName) and their variants for values that
 // may be nil, and for unions ToUnion (U(x), x.self.(U) for a class of a
-// hierarchy, nil-safe variants) and FromUnion (rt.Narrow[T](x), asC(x)). Mapper.Conversion does the same for two checker
+// hierarchy, nil-safe variants) and FromUnion (rt.Narrow[T](x), asC(x)),
+// and for mixed unions of primitives the conversions in and out above.
+// Mapper.Conversion does the same for two checker
 // types, and Conversion.Apply builds the Go expression.
 //
 // This package depends on the TypeScript compiler only through the

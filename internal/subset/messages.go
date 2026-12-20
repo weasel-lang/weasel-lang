@@ -39,7 +39,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindFunctionExpression:          "Function expressions are",
 	ast.KindClassExpression:             "Class expressions are",
 	ast.KindTaggedTemplateExpression:    "Tagged templates are",
-	ast.KindTypeOfExpression:            "'typeof' expressions are",
 	ast.KindDeleteExpression:            "'delete' expressions are",
 	ast.KindVoidExpression:              "'void' expressions are",
 	ast.KindAwaitExpression:             "'await' expressions are",

@@ -197,6 +197,8 @@ func (r Rep) key(b *strings.Builder) {
 		fmt.Fprintf(b, "%s[", r.kind)
 		r.elem.key(b)
 		b.WriteString("]")
+	case KindMixed:
+		b.WriteString("mixed(" + r.mixed.String() + ")")
 	case KindFunc:
 		b.WriteString("func(")
 		for i, p := range r.params {

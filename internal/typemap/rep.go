@@ -83,6 +83,14 @@ const (
 	// with a value. Its Go type is rt.Never, and the lowering never reads
 	// it.
 	KindNever
+	// KindMixed is Go any, for a mixed union of primitives (string |
+	// number, number | boolean | null, "a" | 1, …; WSL-A-0003 "Other
+	// unions"): the any holds each member's own representation, a float64,
+	// string or bool, with nil for undefined and rt.Null for null. Every
+	// mixed union has this one representation, whatever its members, so
+	// values move between mixed unions unchanged, and Go's == on two of
+	// them is JavaScript's ===.
+	KindMixed
 )
 
 var kindNames = [...]string{
@@ -106,6 +114,7 @@ var kindNames = [...]string{
 	KindIface:           "iface",
 	KindUnion:           "union",
 	KindNever:           "never",
+	KindMixed:           "mixed",
 }
 
 func (k Kind) String() string {
@@ -137,6 +146,9 @@ type Rep struct {
 	iface *Iface
 	// union is the union of a KindUnion.
 	union *Union
+	// mixed is the set of members of a KindMixed (see MixedOf). It is not
+	// part of the Go type.
+	mixed MixedMembers
 }
 
 // The representations without components.
@@ -159,6 +171,43 @@ var (
 	// Never is rt.Never, the representation of a parameter of type never.
 	Never = Rep{kind: KindNever}
 )
+
+// MixedMembers is a set of the members of a mixed union of primitives: the
+// primitive types, and the absent values, that its values can be.
+type MixedMembers uint8
+
+// The members of a mixed union.
+const (
+	MixedNumber MixedMembers = 1 << iota
+	MixedString
+	MixedBoolean
+	MixedUndefined
+	MixedNull
+)
+
+var mixedNames = [...]string{"number", "string", "boolean", "undefined", "null"}
+
+// String returns the members separated by "|", as "number|string|null".
+func (s MixedMembers) String() string {
+	var parts []string
+	for i, name := range mixedNames {
+		if s&(1<<i) != 0 {
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, "|")
+}
+
+// MixedOf returns the representation of a mixed union of primitives with
+// the members s: Go any. Every mixed union has the same Go type and the
+// same encoding of each member, so Equal does not compare the members;
+// they are part of a data shape's structure (see shapeKey), so that an
+// object is never seen through a type that leaves out a member it may
+// hold.
+func MixedOf(s MixedMembers) Rep { return Rep{kind: KindMixed, mixed: s} }
+
+// Members returns the members of a Mixed representation.
+func (r Rep) Members() MixedMembers { return r.mixed }
 
 // ArrayOf returns *rt.Array[elem].
 func ArrayOf(elem Rep) Rep { return Rep{kind: KindArray, elem: &elem} }
@@ -223,7 +272,8 @@ func (r Rep) HasRest() bool { return r.rest }
 // WithUndefined returns the representation of r | undefined: an Opt for a
 // plain value, an rt.Nullish for an Opt for null, a reference that may be
 // undefined for a reference that cannot be absent, an rt.Nullish for one
-// that may be null, and r itself if it can be undefined already. It is the
+// that may be null, a mixed union with undefined added for a mixed union,
+// and r itself if it can be undefined already. It is the
 // representation of an optional parameter as a caller sees it.
 func (r Rep) WithUndefined() Rep {
 	switch {
@@ -235,6 +285,8 @@ func (r Rep) WithUndefined() Rep {
 		return r.OrAbsent(Undefined)
 	case r.IsReference() && r.absent == KindNull:
 		return NullishOf(r)
+	case r.kind == KindMixed:
+		r.mixed |= MixedUndefined
 	}
 	return r
 }
@@ -312,7 +364,7 @@ func (r Rep) IsValue() bool {
 // HasGoType reports whether r has a Go type: every valid kind except Void,
 // Undefined, Null and NullOrUndefined.
 func (r Rep) HasGoType() bool {
-	return r.IsValue() || r.IsReference() || r.kind == KindUnknown || r.kind == KindNever
+	return r.IsValue() || r.IsReference() || r.kind == KindUnknown || r.kind == KindNever || r.kind == KindMixed
 }
 
 // Equal reports whether r and o are the same representation: the same Go
@@ -365,7 +417,7 @@ func (r Rep) GoType() ast.Expr {
 		return &ast.StarExpr{X: runtimeType("Array", r.elem.GoType())}
 	case KindError:
 		return &ast.StarExpr{X: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Error")}}
-	case KindUnknown:
+	case KindUnknown, KindMixed:
 		return ast.NewIdent("any")
 	case KindOpt:
 		return runtimeType("Opt", r.elem.GoType())
@@ -426,7 +478,7 @@ func (r Rep) write(b *strings.Builder) {
 		b.WriteString(RuntimePackage + ".Never")
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
-	case KindUnknown:
+	case KindUnknown, KindMixed:
 		b.WriteString("any")
 	case KindArray:
 		b.WriteString("*" + RuntimePackage + ".Array[")
@@ -486,6 +538,8 @@ func (r Rep) describe(b *strings.Builder) {
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:
 		b.WriteString("any")
+	case KindMixed:
+		b.WriteString("any(" + r.mixed.String() + ")")
 	case KindArray:
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.describe(b)

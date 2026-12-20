@@ -69,8 +69,9 @@
 //   - try statements (try.go, WSL-T-0016): try with catch, finally or both.
 //     The catch binding, if any, is a plain name, left without a type or
 //     annotated unknown (any is denied); unknown anywhere else is WSL2001.
-//     Unnarrowed, the binding may only be the left operand of instanceof or
-//     the operand of throw (rethrowing it), and it may not be assigned
+//     Unnarrowed, the binding may only be the left operand of instanceof,
+//     the operand of typeof (WSL-T-0039) or the operand of throw
+//     (rethrowing it), and it may not be assigned
 //     (catchBindingReference, WSL2002); narrowed by instanceof to an error,
 //     it is used as any error. instanceof takes Error, TypeError or
 //     RangeError on the right, and a catch binding or an error (which may
@@ -288,13 +289,17 @@
 //     than rely on the narrowing;
 //   - operand types: arithmetic and the bitwise and shift operators take
 //     numbers; comparison ('<', '<=', '>', '>=') two numbers or two strings;
-//     '+' adds numbers or concatenates a string with a primitive; console.log prints primitives, null, undefined, and
+//     '+' adds numbers or concatenates a string with a primitive or a mixed
+//     union of primitives (null and undefined included), as a template
+//     literal placeholder does; console.log prints primitives, mixed
+//     unions of them, null, undefined, and
 //     arrays and objects (data shapes and objects of classes) of these, nested in any way and
 //     possibly null or undefined, but not an object that holds a function
 //     or an error (WSL2003, isPrintable); '===' and '!==' compare values whose
 //     types agree apart from null and undefined (tsc also allows a
 //     'number | null' with a 'string | null', equal only as null, which is
-//     rejected), and functions only with null or undefined;
+//     rejected), a mixed union of primitives with any value whose type
+//     overlaps it, and functions only with null or undefined;
 //   - the type of a conditional expression, and of '??', must have a Go
 //     representation (or be void, for a conditional statement), unless the
 //     conditional's contextual type has one, in which it is lowered;
@@ -315,8 +320,9 @@
 //     into a call (f(...[1, 2])) has a tuple type, which is not supported
 //     yet (WSL2001);
 //   - a switch's value must be a number, a string or a boolean (or a
-//     literal type or union of literals of one), and each case must have
-//     the same representation, so that Go's == is JavaScript's ===: tsc
+//     literal type or union of literals of one), or a mixed union of these,
+//     and each case must have the same representation (for a mixed union,
+//     one that converts to it), so that Go's == is JavaScript's ===: tsc
 //     allows, say, a case of type 'number | undefined' in a switch on a
 //     number. A function declaration directly in a case clause is rejected:
 //     JavaScript creates it when the switch starts;
@@ -336,7 +342,15 @@
 //     a string literal and an object of a data shape or a union of them, of
 //     which some member declares p (else TypeScript narrows to an
 //     intersection); instanceof on a union takes a class related to a member
-//     class.
+//     class;
+//   - mixed unions of primitives (typemap, WSL-T-0039) are testable for
+//     truthiness, convert with String(x) and Number(x), and are compared,
+//     printed and switched on as above; a union of a primitive with an
+//     object, an array or a function has no representation (WSL2001);
+//   - typeof x (typeof.go) takes a value of any type that has a
+//     representation, or a catch binding of type unknown (which
+//     catchBindingReference allows there); typeof in a type position stays
+//     rejected (WSL2001).
 //
 // # Cascades
 //

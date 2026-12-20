@@ -17,6 +17,16 @@
 // two absent values apart (MapNullish converts its value). The values undefined and null passed on their own
 // are Undefined and Null.
 //
+// A mixed union of primitives (string | number, …, with null and undefined
+// too) is a Go any holding a float64, a string or a bool, nil for undefined
+// and Null for null (mixed.go). The value describes itself, so Go's == on
+// two of them is JavaScript's ===, and TypeOf, AnyToString, AnyToNumber,
+// TruthyAny and IsNullish need no other information; Unbox, UnboxOpt and
+// UnboxNullish take a narrowed value out, and OptAny, NullOptAny and
+// NullishAny put an optional value in. TypeOf is typeof for any value whose
+// representation cannot be absent, and TypeOfPresent and TypeOfNullish for
+// the others.
+//
 // A spread element ...xs copies the elements when it is evaluated (Spread,
 // SpreadMap, SpreadAny), and Concat joins the copies with the other elements
 // into the new array of an array literal or a rest parameter, or into the
@@ -147,7 +157,8 @@
 // CheckTDZ), where JavaScript throws a ReferenceError:
 // ReferenceError is not among the error types of the subset. Narrow (the
 // conversion of a union of object types to the member the checker has
-// narrowed it to) traps if the value is not of that member, and
+// narrowed it to) and Unbox (that of a mixed union of primitives) trap if
+// the value is not of that member, and
 // Unreachable where a value of type never is reached: both can happen only
 // where a call has invalidated a narrowing that the checker still trusts.
 //

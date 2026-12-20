@@ -47,7 +47,10 @@ data shapes and classes: discriminated unions narrowed by their
 discriminant in `if` and `switch`, with exhaustiveness checks through
 `never`, unions of shapes narrowed with `in`, and unions of classes
 narrowed with `instanceof`, created from literals, stored, passed,
-compared and printed as in Node.js), to
+compared and printed as in Node.js; and mixed unions of primitives such as
+`string | number`, with `null` and `undefined` too, narrowed by `typeof` in
+`if` and `switch`, compared with `===`, converted to strings and printed as
+in Node.js, and `typeof` as an expression for every value), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

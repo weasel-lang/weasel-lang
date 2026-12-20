@@ -147,7 +147,8 @@ func (v *validator) primitiveMember(n *ast.Node, member, kind string) bool {
 // Number.isInteger, …, or a toString or toFixed method), which its own
 // check validates.
 //
-//   - String(x) and Number(x) take a number, a string or a boolean, or no
+//   - String(x) and Number(x) take a number, a string or a boolean (or a
+//     mixed union of these, null and undefined included), or no
 //     argument;
 //   - Number.isInteger, isFinite, isNaN and isSafeInteger take a number
 //     (their declared parameter is unknown);
@@ -184,8 +185,8 @@ func (v *validator) numberLibraryCall(n, callee *ast.Node) (ok, handled bool) {
 	switch name {
 	case "String", "Number":
 		if len(args) == 1 && args[0].Kind != ast.KindSpreadElement {
-			if t := v.typeOf(args[0]); !v.isPrimitive(t) && !v.anyIn(t) {
-				v.report(diag.UnsupportedLibrary, args[0], "'%s(x)' with an argument of type '%s' is not supported yet: it converts a number, a string or a boolean.", name, v.str(t))
+			if t := v.typeOf(args[0]); !v.isPrimitive(t) && !v.isMixed(t) && !v.anyIn(t) {
+				v.report(diag.UnsupportedLibrary, args[0], "'%s(x)' with an argument of type '%s' is not supported yet: it converts a number, a string or a boolean, or a mixed union of these.", name, v.str(t))
 				return false, true
 			}
 		}

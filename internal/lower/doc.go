@@ -468,6 +468,29 @@
 // exhaustiveness checks) is code that never runs: rt.Unreachable(), lowered
 // as a call that does not return, and such a variable has no Go variable.
 //
+// # Mixed unions of primitives and typeof
+//
+// A mixed union (mixed.go, WSL-T-0039) is a Go any holding a float64, a
+// string or a bool, nil for undefined and rt.Null for null
+// (typemap.KindMixed). A value converts into it as any(x), an integer
+// constant first typed float64 (convert), and out of it by Rule 0 where the
+// checker has narrowed it, typeof x === "string" in an if, a switch
+// (typeof x), an early return, '&&', '||' or '?:', === against a member or
+// an absent value, or truthiness: rt.Unbox[string](x), which traps if a
+// narrowing that a call invalidated is wrong. The encoding describes the
+// value, so === is Go's == on two any values (the other operand converted
+// to one: different types are unequal, NaN is unequal to itself, -0 equals
+// 0); === undefined and === null are x == nil and x == rt.Null, and
+// x == null rt.IsNullish(x); a test of truthiness is rt.TruthyAny(x); a
+// template literal, + with a string and String(x) use rt.AnyToString, and
+// Number(x) rt.AnyToNumber; '??' tests rt.IsNullish; a switch on a mixed
+// value converts each case to any; printing passes the any itself; and a
+// destructuring default applies where the value is nil. typeof x is
+// rt.TypeOf(x) for a mixed union, a caught value and any value that cannot
+// be absent (a literal's is a constant); for a value that may be absent it
+// is decided by its presence from the representation's own typeof
+// (rt.TypeOfPresent, rt.TypeOfNullish), null giving "object" (typeofExpr).
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

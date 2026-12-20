@@ -148,6 +148,8 @@ func (l *lowerer) truthy(v value, e *tsast.Node, negate bool) ast.Expr {
 		return binary(v.x, eq, ident("nil"))
 	case typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return ident(boolName(negate))
+	case typemap.KindMixed:
+		return not(rtCall("TruthyAny", v.x))
 	}
 	l.internal(e, "testing the truthiness of a value of representation %s", v.rep)
 	return ident("false")

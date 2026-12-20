@@ -333,6 +333,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: the two have the same properties, but '%s' has the type '%s' in one and '%s' in the other. weasel-ts gives each literal type of a property its own Go struct, so that an object's struct says which member of a union it is and no value of a wider type can change it (WSL-A-0003 rule 5). Give the value the expected type from the start, or build a new object of the expected type.", src, dst, name, a, b)
 		return
 	}
+	if name, a, b, ok := mixedDifference(innerShape(from), innerShape(to)); ok {
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: the two have the same properties, but '%s' has the type '%s' in one and '%s' in the other. weasel-ts makes the members of a mixed union part of a data shape's Go struct, so that an object is never seen through a type that leaves out a member it may hold (WSL-A-0003 rule 5). Give the value the expected type from the start, or build a new object of the expected type.", src, dst, name, a, b)
+		return
+	}
 	if innerShape(from).Recursive() || innerShape(to).Recursive() {
 		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported yet: weasel-ts represents each recursive data shape (one that refers to itself) by a Go struct of its own, even where two of them have the same properties (WSL-A-0003 rule 5). Use one type for both.", src, dst)
 		return

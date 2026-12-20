@@ -16,7 +16,7 @@ import (
 // package math where Go's function gives JavaScript's result, and to the
 // functions of rtsrc/rt/number.go and math.go elsewhere:
 //
-//	String(x)                  rt.NumberToString(x), rt.BoolToString(b), s
+//	String(x)                  rt.NumberToString(x), rt.BoolToString(b), s, rt.AnyToString(m)
 //	n.toString()               rt.NumberToString(n)    (b.toString(): rt.BoolToString(b))
 //	n.toFixed(d)               rt.ToFixed(n, d)        (d omitted: 0)
 //	Number(s)                  rt.StringToNumber(s)    (Number(b): rt.BoolToNumber(b))
@@ -268,7 +268,7 @@ func (l *lowerer) optionalNumber(e *tsast.Node) value {
 	return l.convert(v, typemap.Float64, e)
 }
 
-// stringOf converts v, the lowered number, string or boolean e, to a string
+// stringOf converts v, the lowered number, string, boolean or mixed union e, to a string
 // as String(x) does. A string is itself; one that is not a literal is
 // wrapped in rt.Val, so that its read keeps its place in the order of
 // evaluation, as a call (see operands).
@@ -283,12 +283,14 @@ func (l *lowerer) stringOf(v value, e *tsast.Node) value {
 		return value{x: rtCall("NumberToString", v.x), rep: typemap.String}
 	case typemap.KindBool:
 		return value{x: rtCall("BoolToString", v.x), rep: typemap.String}
+	case typemap.KindMixed:
+		return value{x: rtCall("AnyToString", v.x), rep: typemap.String}
 	}
 	l.internal(e, "String of a value of representation %s", v.rep)
 	return bad(typemap.String)
 }
 
-// numberOf converts v, the lowered number, string or boolean e, to a number
+// numberOf converts v, the lowered number, string, boolean or mixed union e, to a number
 // as Number(x) does. A number is itself; one that is not a constant is
 // wrapped in rt.Num (see stringOf).
 func (l *lowerer) numberOf(v value, e *tsast.Node) value {
@@ -302,6 +304,8 @@ func (l *lowerer) numberOf(v value, e *tsast.Node) value {
 		return value{x: rtCall("StringToNumber", v.x), rep: typemap.Float64}
 	case typemap.KindBool:
 		return value{x: rtCall("BoolToNumber", v.x), rep: typemap.Float64}
+	case typemap.KindMixed:
+		return value{x: rtCall("AnyToNumber", v.x), rep: typemap.Float64}
 	}
 	l.internal(e, "Number of a value of representation %s", v.rep)
 	return bad(typemap.Float64)
