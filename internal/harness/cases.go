@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
 
 // StandardTSConfig is the tsconfig.json a single-file case is compiled with.
@@ -30,21 +32,25 @@ const StandardTSConfig = `{
 // its own, so that Node.js loads the emitted .js files as ES modules.
 const packageJSON = `{"type": "module"}` + "\n"
 
-// Case is a test program: a single TypeScript file or a directory.
+// Case is a test program: a single weasel source file or a directory.
 type Case struct {
-	// Name is the file name without .ts, or the directory name. It names
-	// the subtest.
+	// Name is the file name without .wsl.ts, or the directory name. It
+	// names the subtest.
 	Name string
-	// Path is the path of the .ts file or the directory.
+	// Path is the path of the .wsl.ts file or the directory.
 	Path string
 	// Dir reports whether the case is a directory, which holds its own
 	// tsconfig.json and source files.
 	Dir bool
 }
 
-// Cases returns the cases in dir, ordered by name: each name.ts file (not
-// .d.ts) and each subdirectory. Other files, such as golden files, and names
-// starting with "." or "_" are ignored. It is an error for dir not to exist.
+// Cases returns the cases in dir, ordered by name: each name.wsl.ts file
+// and each subdirectory. Other files, such as golden files and .d.ts files,
+// and names starting with "." or "_" are ignored. It is an error for dir not
+// to exist, and for it to hold a TypeScript file name.ts that is neither a
+// weasel source file nor a declaration file: weasel source files end in
+// .wsl.ts (WSL-A-0006), and such a file would otherwise be skipped without
+// a word.
 func Cases(dir string) ([]Case, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -60,8 +66,11 @@ func Cases(dir string) ([]Case, error) {
 		switch {
 		case e.IsDir():
 			cases = append(cases, Case{Name: name, Path: path, Dir: true})
+		case strings.HasSuffix(name, tsc.SourceSuffix):
+			cases = append(cases, Case{Name: strings.TrimSuffix(name, tsc.SourceSuffix), Path: path})
 		case strings.HasSuffix(name, ".ts") && !strings.HasSuffix(name, ".d.ts"):
-			cases = append(cases, Case{Name: strings.TrimSuffix(name, ".ts"), Path: path})
+			return nil, fmt.Errorf("%s is not a case: weasel source files end in %s; rename it to %s",
+				path, tsc.SourceSuffix, strings.TrimSuffix(name, ".ts")+tsc.SourceSuffix)
 		}
 	}
 	slices.SortFunc(cases, func(a, b Case) int { return strings.Compare(a.Name, b.Name) })

@@ -12,8 +12,8 @@ func TestFormat(t *testing.T) {
 		want string
 	}{
 		{
-			Diagnostic{File: "main.ts", Line: 2, Col: 7, Code: "TS2322", Category: Error, Message: "Type 'string' is not assignable to type 'number'."},
-			"main.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+			Diagnostic{File: "main.wsl.ts", Line: 2, Col: 7, Code: "TS2322", Category: Error, Message: "Type 'string' is not assignable to type 'number'."},
+			"main.wsl.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.",
 		},
 		{
 			RequiredOption.At("tsconfig.json", 3, 19, "Compiler option '%s' must be set to true.", "strict"),
@@ -57,12 +57,12 @@ func TestFormatAll(t *testing.T) {
 }
 
 func TestRelativeTo(t *testing.T) {
-	d := Diagnostic{File: "/work/proj/src/main.ts", Line: 1, Col: 1}
-	if got := d.RelativeTo("/work/proj").File; got != "src/main.ts" {
-		t.Errorf("got %q, want src/main.ts", got)
+	d := Diagnostic{File: "/work/proj/src/main.wsl.ts", Line: 1, Col: 1}
+	if got := d.RelativeTo("/work/proj").File; got != "src/main.wsl.ts" {
+		t.Errorf("got %q, want src/main.wsl.ts", got)
 	}
-	if got := d.RelativeTo("/work/other").File; got != "../proj/src/main.ts" {
-		t.Errorf("got %q, want ../proj/src/main.ts", got)
+	if got := d.RelativeTo("/work/other").File; got != "../proj/src/main.wsl.ts" {
+		t.Errorf("got %q, want ../proj/src/main.wsl.ts", got)
 	}
 	if got := (Diagnostic{}).RelativeTo("/work"); got.File != "" {
 		t.Errorf("a diagnostic without a file gained one: %q", got.File)

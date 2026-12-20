@@ -25,14 +25,15 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 func TestCases(t *testing.T) {
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
-		"b.ts":                   "",
+		"b.wsl.ts":               "",
 		"b.go":                   "",
 		"a/tsconfig.json":        "{}",
 		"types.d.ts":             "",
+		"types.wsl.d.ts":         "",
 		"notes.md":               "",
 		".hidden.ts":             "",
 		"_draft.ts":              "",
-		"c.ts":                   "",
+		"c.wsl.ts":               "",
 		".gitkeep":               "",
 		"a/main.ts":              "",
 		"_helpers/tsconfig.json": "",
@@ -53,6 +54,15 @@ func TestCases(t *testing.T) {
 	if _, err := harness.Cases(dir); err == nil || !strings.Contains(err.Error(), `two cases named "c"`) {
 		t.Errorf("duplicate names: %v", err)
 	}
+	if err := os.RemoveAll(filepath.Join(dir, "c")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A plain name.ts is an error, not a file skipped without a word.
+	writeTree(t, dir, map[string]string{"d.ts": ""})
+	if _, err := harness.Cases(dir); err == nil || !strings.Contains(err.Error(), "rename it to d.wsl.ts") {
+		t.Errorf("a plain .ts file: %v", err)
+	}
 	if _, err := harness.Cases(filepath.Join(dir, "missing")); err == nil {
 		t.Error("a missing directory: no error")
 	}
@@ -61,11 +71,11 @@ func TestCases(t *testing.T) {
 func TestPrepare(t *testing.T) {
 	src := t.TempDir()
 	writeTree(t, src, map[string]string{
-		"one.ts":            "console.log(1);\n",
-		"dir/tsconfig.json": `{"compilerOptions": {"strict": true}}`,
-		"dir/src/main.ts":   "console.log(2);\n",
-		"own/tsconfig.json": "{}",
-		"own/package.json":  `{"type": "commonjs"}`,
+		"one.wsl.ts":          "console.log(1);\n",
+		"dir/tsconfig.json":   `{"compilerOptions": {"strict": true}}`,
+		"dir/src/main.wsl.ts": "console.log(2);\n",
+		"own/tsconfig.json":   "{}",
+		"own/package.json":    `{"type": "commonjs"}`,
 	})
 	read := func(path string) string {
 		t.Helper()
@@ -77,14 +87,14 @@ func TestPrepare(t *testing.T) {
 	}
 	work := t.TempDir()
 
-	project, err := harness.Case{Name: "one", Path: filepath.Join(src, "one.ts")}.Prepare(work)
+	project, err := harness.Case{Name: "one", Path: filepath.Join(src, "one.wsl.ts")}.Prepare(work)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resolved, _ := filepath.EvalSymlinks(filepath.Join(work, "one")); project != resolved {
 		t.Errorf("project = %s, want %s", project, resolved)
 	}
-	if read(filepath.Join(project, "one.ts")) != "console.log(1);\n" || read(filepath.Join(project, "tsconfig.json")) != harness.StandardTSConfig ||
+	if read(filepath.Join(project, "one.wsl.ts")) != "console.log(1);\n" || read(filepath.Join(project, "tsconfig.json")) != harness.StandardTSConfig ||
 		!strings.Contains(read(filepath.Join(project, "package.json")), `"module"`) {
 		t.Error("a single-file case was not prepared as expected")
 	}
@@ -93,7 +103,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read(filepath.Join(project, "src", "main.ts")) != "console.log(2);\n" || !strings.Contains(read(filepath.Join(project, "tsconfig.json")), "strict") {
+	if read(filepath.Join(project, "src", "main.wsl.ts")) != "console.log(2);\n" || !strings.Contains(read(filepath.Join(project, "tsconfig.json")), "strict") {
 		t.Error("a directory case was not copied")
 	}
 
@@ -108,13 +118,13 @@ func TestPrepare(t *testing.T) {
 
 func TestParseExpectations(t *testing.T) {
 	src := "// @expect WSL1001\n  //@expect TS2322 @line 7\nconst x = 1;\n// a comment\n"
-	exps, err := harness.ParseExpectations("main.ts", []byte(src))
+	exps, err := harness.ParseExpectations("main.wsl.ts", []byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []harness.Expectation{
-		{Code: "WSL1001", File: "main.ts", DeclaredAt: 1},
-		{Code: "TS2322", File: "main.ts", Line: 7, DeclaredAt: 2},
+		{Code: "WSL1001", File: "main.wsl.ts", DeclaredAt: 1},
+		{Code: "TS2322", File: "main.wsl.ts", Line: 7, DeclaredAt: 2},
 	}
 	if len(exps) != len(want) || exps[0] != want[0] || exps[1] != want[1] {
 		t.Errorf("ParseExpectations = %+v, want %+v", exps, want)
@@ -131,7 +141,7 @@ func TestParseExpectations(t *testing.T) {
 		"/* @expect TS2322 */\n",
 		"// @expected TS2322\n",
 	} {
-		if _, err := harness.ParseExpectations("main.ts", []byte("\n"+bad)); err == nil || !strings.HasPrefix(err.Error(), "main.ts:2: ") {
+		if _, err := harness.ParseExpectations("main.wsl.ts", []byte("\n"+bad)); err == nil || !strings.HasPrefix(err.Error(), "main.wsl.ts:2: ") {
 			t.Errorf("%q: error %v", bad, err)
 		}
 	}

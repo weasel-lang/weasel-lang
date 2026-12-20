@@ -18,7 +18,7 @@ out). The latest results are in [results.md](results.md).
 
 ## What runs
 
-Each program in [`ts/`](ts) runs four ways:
+Each program in [`ts/`](ts), a weasel source file `name.wsl.ts`, runs four ways:
 
 | Version | What it is |
 |---|---|

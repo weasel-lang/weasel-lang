@@ -1,4 +1,4 @@
-// Command strings is the hand-written Go version of bench/ts/strings.ts. A
+// Command strings is the hand-written Go version of bench/ts/strings.wsl.ts. A
 // Go programmer builds each string with a strings.Builder: from pieces, with
 // fmt.Fprintf for the template literal, and from chunks built the same way.
 package main

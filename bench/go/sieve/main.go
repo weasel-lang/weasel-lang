@@ -1,4 +1,4 @@
-// Command sieve is the hand-written Go version of bench/ts/sieve.ts.
+// Command sieve is the hand-written Go version of bench/ts/sieve.wsl.ts.
 package main
 
 import "fmt"

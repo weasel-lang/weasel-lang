@@ -70,12 +70,12 @@ func file(decls ...ast.Decl) *ast.File {
 	return &ast.File{Name: ident("main"), Decls: decls}
 }
 
-// project returns the path of a TypeScript file main.ts in a fresh project
+// project returns the path of a TypeScript file main.wsl.ts in a fresh project
 // directory, and the project's default generation directory.
 func project(t *testing.T) (tsFile, genDir string) {
 	t.Helper()
 	dir := t.TempDir()
-	return filepath.Join(dir, "main.ts"), filepath.Join(dir, ".weasel", "gen")
+	return filepath.Join(dir, "main.wsl.ts"), filepath.Join(dir, ".weasel", "gen")
 }
 
 // helloUnit is console.log("hello") at line 1 of tsFile.
@@ -122,7 +122,7 @@ import "weaselgen/rt"
 
 func main() {
 	rt.Main(func() {
-		/*line ../../main.ts:1:1*/ rt.ConsoleLog("hello")
+		/*line ../../main.wsl.ts:1:1*/ rt.ConsoleLog("hello")
 	})
 }
 `
@@ -186,13 +186,13 @@ func TestDirectives(t *testing.T) {
 		t.Errorf("the output is not gofmt-clean (err %v)", err)
 	}
 	for _, want := range []string{
-		"//line ../../main.ts:2:1\nvar x = 1.0\n",
-		"//line ../../main.ts:4:1\nfunc g(n float64) {\n",
-		"\t/*line ../../main.ts:5:4*/ if n > 0 {\n",
-		"\t\t/*line ../../main.ts:6:8*/ rt.ConsoleLog(\"pos\")\n",
-		"} else /*line ../../main.ts:7:11*/ if n < 0 {\n",
-		"\t/*line ../../main.ts:10:4*/ y := n\n",
-		"\t\t/*line ../../main.ts:13:1*/ g(x)\n",
+		"//line ../../main.wsl.ts:2:1\nvar x = 1.0\n",
+		"//line ../../main.wsl.ts:4:1\nfunc g(n float64) {\n",
+		"\t/*line ../../main.wsl.ts:5:4*/ if n > 0 {\n",
+		"\t\t/*line ../../main.wsl.ts:6:8*/ rt.ConsoleLog(\"pos\")\n",
+		"} else /*line ../../main.wsl.ts:7:11*/ if n < 0 {\n",
+		"\t/*line ../../main.wsl.ts:10:4*/ y := n\n",
+		"\t\t/*line ../../main.wsl.ts:13:1*/ g(x)\n",
 	} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("output lacks %q", want)
@@ -210,7 +210,7 @@ func TestDirectives(t *testing.T) {
 		switch n.(type) {
 		case *ast.FuncDecl, *ast.IfStmt, *ast.AssignStmt, *ast.ExprStmt:
 			p := fset.Position(n.Pos())
-			if filepath.Base(p.Filename) == "main.ts" {
+			if filepath.Base(p.Filename) == "main.wsl.ts" {
 				got = append(got, strconv.Itoa(p.Line)+":"+strconv.Itoa(p.Column))
 			}
 		}
@@ -243,7 +243,7 @@ func TestSelfCheckReportsTypeErrors(t *testing.T) {
 		t.Fatalf("want one diagnostic, got:\n%s", diag.FormatAll(ds))
 	}
 	d := ds[0].RelativeTo(filepath.Dir(tsFile))
-	want := "main.ts(5,3): error WSL9002: The generated Go code does not type-check: undefined: undefinedFunction"
+	want := "main.wsl.ts(5,3): error WSL9002: The generated Go code does not type-check: undefined: undefinedFunction"
 	if d.String() != want {
 		t.Errorf("got  %s\nwant %s", d, want)
 	}
@@ -257,7 +257,7 @@ func TestSelfCheckReportsTypeErrors(t *testing.T) {
 	u = emit.NewUnit(file(importDecl(emit.RTImportPath), mainDecl(bad)))
 	u.SetPos(bad, emit.Pos{File: tsFile, Line: 3, Col: 1})
 	_, ds = emit.Generate(u, genDir)
-	want = "main.ts(3,15): error WSL9002: The generated Go code does not type-check: undefined: undefinedVariable"
+	want = "main.wsl.ts(3,15): error WSL9002: The generated Go code does not type-check: undefined: undefinedVariable"
 	if len(ds) != 1 || ds[0].RelativeTo(filepath.Dir(tsFile)).String() != want {
 		t.Errorf("got:\n%swant %s", diag.FormatAll(ds), want)
 	}
@@ -405,7 +405,7 @@ func TestPanicNamesTypeScriptLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tsFile = filepath.Join(dir, "main.ts")
+	tsFile = filepath.Join(dir, "main.wsl.ts")
 	if code != 2 || stdout != "" {
 		t.Errorf("exit %d, stdout %q; want exit 2 (a Go panic) and no output", code, stdout)
 	}
@@ -432,7 +432,7 @@ func TestTrap(t *testing.T) {
 	u.SetPos(trap, emit.Pos{File: tsFile, Line: 1, Col: 1})
 	code, stdout, stderr := run(t, buildUnit(t, u, genDir))
 	if code != 70 || stdout != "" || !strings.HasPrefix(stderr, "weasel: runtime error: boom\n    at ") ||
-		!strings.HasSuffix(stderr, "main.ts:1\n") || strings.Count(stderr, "\n") != 2 {
+		!strings.HasSuffix(stderr, "main.wsl.ts:1\n") || strings.Count(stderr, "\n") != 2 {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

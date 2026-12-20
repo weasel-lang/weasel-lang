@@ -1,4 +1,4 @@
-// Command hello is the hand-written Go version of bench/ts/hello.ts.
+// Command hello is the hand-written Go version of bench/ts/hello.wsl.ts.
 package main
 
 import "fmt"

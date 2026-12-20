@@ -22,7 +22,7 @@ decision records (WSL-A-*), which `vloom list` hides once they are Ready
 
 ## Tests
 
-- `testdata/conformance/*.ts`: built natively and run on Node.js 26; stdout,
+- `testdata/conformance/*.wsl.ts`: built natively and run on Node.js 26; stdout,
   stderr and exit code must match byte for byte. `testdata/reject`: must fail
   with the `// @expect CODE @line N` diagnostics. `testdata/golden`: generated
   Go compared with a checked-in file. See README.md "Test corpus".

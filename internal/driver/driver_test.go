@@ -26,12 +26,12 @@ const tsconfig = `{
 }
 `
 
-// writeProject writes a project with the given main.ts into a temporary
+// writeProject writes a project with the given main.wsl.ts into a temporary
 // directory and returns the directory.
 func writeProject(t *testing.T, mainTS string) string {
 	t.Helper()
 	dir := t.TempDir()
-	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": mainTS} {
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.wsl.ts": mainTS} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +66,7 @@ func TestCheck(t *testing.T) {
 		wantDiag   string
 	}{
 		{"clean", "console.log(1 + 2);\n", 0, ""},
-		{"type error", "const s: string = 42;\n", 1, "main.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'."},
+		{"type error", "const s: string = 42;\n", 1, "main.wsl.ts(1,7): error TS2322: Type 'number' is not assignable to type 'string'."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestBuildOutputUnusable(t *testing.T) {
 func TestDefaultValidates(t *testing.T) {
 	ctx := context.Background()
 	dir := writeProject(t, "var x = 1;\nconsole.log(x);\n")
-	want := "main.ts(1,1): error WSL2002: 'var' declarations are not supported yet: declare the variable with 'let' or 'const'."
+	want := "main.wsl.ts(1,1): error WSL2002: 'var' declarations are not supported yet: declare the variable with 'let' or 'const'."
 	ds := driver.Default.Check(ctx, dir)
 	if len(ds) != 1 || ds[0].RelativeTo(dir).String() != want || driver.ExitCode(ds) != 1 {
 		t.Errorf("Check: got\n%s\nwant %s", diag.FormatAll(ds), want)
@@ -190,7 +190,7 @@ func TestBuild(t *testing.T) {
 	if want := filepath.Join(dir, ".weasel", "gen"); res.GenDir != want {
 		t.Errorf("GenDir = %s, want %s", res.GenDir, want)
 	}
-	if want := filepath.Join(cwd, driver.ExeName("main.ts")); !sameFile(t, res.Exe, want) {
+	if want := filepath.Join(cwd, driver.ExeName("main.wsl.ts")); !sameFile(t, res.Exe, want) {
 		t.Errorf("Exe = %s, want %s", res.Exe, want)
 	}
 	out, err := exec.Command(res.Exe).Output()
@@ -225,7 +225,7 @@ func TestGenerate(t *testing.T) {
 	if len(ds) > 0 {
 		t.Fatalf("Generate:\n%s", diag.FormatAll(ds))
 	}
-	for _, want := range []string{"rt.ConsoleLog(\"hello\")", "/*line ../../main.ts:1:1*/"} {
+	for _, want := range []string{"rt.ConsoleLog(\"hello\")", "/*line ../../main.wsl.ts:1:1*/"} {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("main.go does not contain %q:\n%s", want, src)
 		}
@@ -234,7 +234,7 @@ func TestGenerate(t *testing.T) {
 		t.Error("Generate wrote the generation directory")
 	}
 	src, ds = pl.Generate(ctx, dir, filepath.Join(dir, "a", "b", "c"))
-	if len(ds) > 0 || !strings.Contains(string(src), "/*line ../../../main.ts:1:1*/") {
+	if len(ds) > 0 || !strings.Contains(string(src), "/*line ../../../main.wsl.ts:1:1*/") {
 		t.Errorf("Generate with a gen dir: %s\n%s", diag.FormatAll(ds), src)
 	}
 	if src, ds := driver.Default.Generate(ctx, dir, ""); len(ds) != 0 || !strings.Contains(string(src), `rt.ConsoleLog("hello")`) {
@@ -277,8 +277,13 @@ func TestExitCode(t *testing.T) {
 }
 
 func TestExeName(t *testing.T) {
-	got := strings.TrimSuffix(driver.ExeName("/p/src/server.ts"), ".exe")
-	if got != "server" {
-		t.Errorf("ExeName = %q, want server", got)
+	for _, tt := range []struct{ entry, want string }{
+		{"/p/src/server.wsl.ts", "server"},
+		{"/p/src/server.ts", "server"},
+		{"/p/src/a.b.ts", "a.b"},
+	} {
+		if got := strings.TrimSuffix(driver.ExeName(tt.entry), ".exe"); got != tt.want {
+			t.Errorf("ExeName(%q) = %q, want %q", tt.entry, got, tt.want)
+		}
 	}
 }

@@ -31,8 +31,8 @@ func TestIdentifiersAndPositions(t *testing.T) {
 		t.Fatalf("Identifiers(total): got %d, want %d", len(got), len(want))
 	}
 	for i, pos := range got {
-		if !strings.HasSuffix(pos.File, "/testdata/clean/main.ts") || pos.Line != want[i][0] || pos.Col != want[i][1] {
-			t.Errorf("identifier %d: got %+v, want main.ts(%d,%d)", i, pos, want[i][0], want[i][1])
+		if !strings.HasSuffix(pos.File, "/testdata/clean/main.wsl.ts") || pos.Line != want[i][0] || pos.Col != want[i][1] {
+			t.Errorf("identifier %d: got %+v, want main.wsl.ts(%d,%d)", i, pos, want[i][0], want[i][1])
 		}
 	}
 	if ids := p.Identifiers("missing"); ids != nil {

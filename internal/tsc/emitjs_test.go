@@ -24,15 +24,15 @@ func TestEmitJS(t *testing.T) {
 		t.Fatalf("EmitJS: want 1 file, got %d: %+v", len(files), files)
 	}
 	f := files[0]
-	if !strings.HasSuffix(f.Path, "/testdata/sum/main.js") || !strings.HasSuffix(f.Source, "/testdata/sum/main.ts") {
+	if !strings.HasSuffix(f.Path, "/testdata/sum/main.wsl.js") || !strings.HasSuffix(f.Source, "/testdata/sum/main.wsl.ts") {
 		t.Errorf("Path = %q, Source = %q", f.Path, f.Source)
 	}
 	// The types are erased; the module syntax is kept (ES module output).
 	if !strings.Contains(f.Text, "export function sum(xs) {") || strings.Contains(f.Text, "number") {
 		t.Errorf("unexpected JavaScript:\n%s", f.Text)
 	}
-	if _, err := os.Stat(filepath.Join("testdata", "sum", "main.js")); err == nil {
-		t.Error("EmitJS wrote main.js to disk")
+	if _, err := os.Stat(filepath.Join("testdata", "sum", "main.wsl.js")); err == nil {
+		t.Error("EmitJS wrote main.wsl.js to disk")
 	}
 }
 
@@ -47,7 +47,7 @@ func TestEmitJSOptions(t *testing.T) {
 	}
 	write("tsconfig.json", `{"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true,
 		"target": "es2022", "module": "esnext", "outDir": "out", "noEmit": true, "sourceMap": true}}`)
-	write("main.ts", "enum E { A = 1 }\nconsole.log(E.A as number);\n")
+	write("main.wsl.ts", "enum E { A = 1 }\nconsole.log(E.A as number);\n")
 	p, ds := tsc.Load(context.Background(), dir)
 	if p == nil || len(ds) > 0 {
 		t.Fatalf("Load:\n%s", diag.FormatAll(ds))
@@ -61,8 +61,8 @@ func TestEmitJSOptions(t *testing.T) {
 	for _, f := range files {
 		names = append(names, strings.TrimPrefix(f.Path, filepath.ToSlash(dir)+"/"))
 	}
-	if strings.Join(names, " ") != "out/main.js out/main.js.map" {
-		t.Fatalf("emitted %v, want out/main.js and its source map", names)
+	if strings.Join(names, " ") != "out/main.wsl.js out/main.wsl.js.map" {
+		t.Fatalf("emitted %v, want out/main.wsl.js and its source map", names)
 	}
 	if !strings.Contains(files[0].Text, "var E;") {
 		t.Errorf("the enum was not emitted as JavaScript:\n%s", files[0].Text)

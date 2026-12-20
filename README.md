@@ -95,13 +95,16 @@ Every case is compiled in-process through the same pipeline as `weasel build`,
 on a copy in a temporary directory, so nothing is written into the
 repository.
 
-A case is either a single file `name.ts`, compiled with the harness's standard
-`tsconfig.json` (`strict`, `noUncheckedIndexedAccess`,
+A case is either a single file `name.wsl.ts`, compiled with the harness's
+standard `tsconfig.json` (`strict`, `noUncheckedIndexedAccess`,
 `exactOptionalPropertyTypes`, `target` and `module` `esnext`), or a directory
 `name/` with its own `tsconfig.json` and source files. Either is given a `package.json` with `"type": "module"` unless it has
-one, so Node.js runs the emitted JavaScript as an ES module. The subtest is
-named after the file or directory, without `.ts`. Names starting with `.` or
-`_` are ignored.
+one, so Node.js runs the emitted JavaScript as an ES module (`name.wsl.ts`
+emits `name.wsl.js`). The subtest is named after the file or directory,
+without `.wsl.ts`. Names starting with `.` or `_` are ignored, and so are
+other files, such as golden files and `.d.ts` files; a plain `name.ts` is an
+error of the harness, so that a file without the suffix cannot be skipped
+unnoticed.
 
 - **Conformance** (`testdata/conformance/`): the program is built natively and
   also emitted to JavaScript by the same pinned tsc, in-process, and run with
@@ -121,8 +124,8 @@ named after the file or directory, without `.ts`. Names starting with `.` or
   generated Go module must also pass `go vet`. A case runs as a script, not
   a module, unless it has an `export`, so its top-level names share the scope
   of the DOM library's globals (`name`, `length`, …): choose other names.
-  To add a case, write `testdata/conformance/name.ts` that prints its results
-  with `console.log`/`console.error`.
+  To add a case, write `testdata/conformance/name.wsl.ts` that prints its
+  results with `console.log`/`console.error`.
 - **Rejection** (`testdata/reject/`): the program must fail to compile with
   exactly the diagnostics it declares, and no executable may be produced.
   Declare each expected diagnostic in a comment on a line of its own:
@@ -134,15 +137,16 @@ named after the file or directory, without `.ts`. Names starting with `.` or
 
   Any code may be expected (`WSLnnnn` or tsc's `TSnnnn`); each expectation
   matches one diagnostic, so expect a code twice for two diagnostics. The
-  comments are read from every `.ts` file of the case and from its
+  comments are read from every `.ts` file of the case (`.wsl.ts` or not, see
+  `testdata/reject/untagged_root/`) and from its
   `tsconfig.json` (which allows comments), so a directory case declares a
   compiler-option diagnostic, with its line, in its `tsconfig.json` (see
   `testdata/reject/missing_strict/`). A malformed `@expect` comment, or a
   case with none, fails.
-- **Golden** (`testdata/golden/`): `name.ts` (or `name/`) with `name.go`, the
-  expected generated `main.go`. Its `//line` directives name the source as
-  `../../name.ts`. To add a case, write `name.ts` and create `name.go` with
-  `-update`; review the generated Go before committing it.
+- **Golden** (`testdata/golden/`): `name.wsl.ts` (or `name/`) with `name.go`,
+  the expected generated `main.go`. Its `//line` directives name the source
+  as `../../name.wsl.ts`. To add a case, write `name.wsl.ts` and create
+  `name.go` with `-update`; review the generated Go before committing it.
 
 Running cases:
 
@@ -170,13 +174,21 @@ The project is a `tsconfig.json` or a directory that contains one (default:
 the current directory). It must set `strict`, `noUncheckedIndexedAccess` and
 `exactOptionalPropertyTypes`, and have a single source file.
 
+Every weasel source file ends in `.wsl.ts` (`main.wsl.ts`), as decided in
+[`WSL-A-0006`](.vloom/WSL-A-0006.md). The file's real extension is still `.ts`,
+so tsc, Node.js and editors treat it as ordinary TypeScript, while the name
+says that the file is in weasel's subset. A file of the project without the
+suffix is rejected (`WSL1005`), and so is a declaration file of the project
+(`.d.ts`, `.wsl.d.ts`), which weasel programs do not support yet; the lib files
+and `@types` packages in `node_modules` are not affected.
+
 - `build` writes a self-contained Go module (`go.mod`, `main.go` and the
   runtime package in `rt/`) to the generation directory, by default
   `.weasel/gen` next to the `tsconfig.json`. The directory is replaced on
   every build; weasel refuses to replace a non-empty directory it did not
   write. It then runs `go build` (Go 1.27 or later on `PATH`) with
   `CGO_ENABLED=0` and `GOPROXY=off`. The executable goes to `-o`, by default
-  the entry file's name without its extension, in the current directory.
+  the entry file's name without `.wsl.ts`, in the current directory.
 - `run` builds into a temporary directory, runs the program with the arguments
   after `--` and its standard input, output and error, and exits with its
   exit code.

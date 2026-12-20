@@ -4,55 +4,55 @@ package main
 
 import "weaselgen/rt"
 
-//line ../../try_exits.ts:4:17
+//line ../../try_exits.wsl.ts:4:17
 func FirstNegative(xs *rt.Array[float64]) rt.Opt[float64] {
-	/*line ../../try_exits.ts:5:4*/ for x := range xs.Values() {
-		/*line ../../try_exits.ts:6:8*/ var result rt.Opt[float64]
-		/*line ../../try_exits.ts:6:8*/ if exit := rt.TryC(func() rt.Completion {
-			/*line ../../try_exits.ts:7:12*/ if x < 0 {
-				/*line ../../try_exits.ts:8:23*/ result = rt.Some[float64](x)
-				/*line ../../try_exits.ts:8:16*/ return 1
+	/*line ../../try_exits.wsl.ts:5:4*/ for x := range xs.Values() {
+		/*line ../../try_exits.wsl.ts:6:8*/ var result rt.Opt[float64]
+		/*line ../../try_exits.wsl.ts:6:8*/ if exit := rt.TryC(func() rt.Completion {
+			/*line ../../try_exits.wsl.ts:7:12*/ if x < 0 {
+				/*line ../../try_exits.wsl.ts:8:23*/ result = rt.Some[float64](x)
+				/*line ../../try_exits.wsl.ts:8:16*/ return 1
 			}
-			/*line ../../try_exits.ts:10:12*/ if x == 0 {
-				/*line ../../try_exits.ts:11:16*/ return 2
+			/*line ../../try_exits.wsl.ts:10:12*/ if x == 0 {
+				/*line ../../try_exits.wsl.ts:11:16*/ return 2
 			}
-			/*line ../../try_exits.ts:13:12*/ if x > 100 {
-				/*line ../../try_exits.ts:14:16*/ return 3
+			/*line ../../try_exits.wsl.ts:13:12*/ if x > 100 {
+				/*line ../../try_exits.wsl.ts:14:16*/ return 3
 			}
-			/*line ../../try_exits.ts:16:12*/ rt.ConsoleLog("checked", x)
-			/*line ../../try_exits.ts:6:12*/ return rt.Normal
+			/*line ../../try_exits.wsl.ts:16:12*/ rt.ConsoleLog("checked", x)
+			/*line ../../try_exits.wsl.ts:6:12*/ return rt.Normal
 		}, nil, func() {
-			/*line ../../try_exits.ts:18:12*/ rt.ConsoleLog("finally", x)
+			/*line ../../try_exits.wsl.ts:18:12*/ rt.ConsoleLog("finally", x)
 		}); exit == 1 {
-			/*line ../../try_exits.ts:8:16*/ return result
+			/*line ../../try_exits.wsl.ts:8:16*/ return result
 		} else if exit == 2 {
-			/*line ../../try_exits.ts:11:16*/ continue
+			/*line ../../try_exits.wsl.ts:11:16*/ continue
 		} else if exit == 3 {
-			/*line ../../try_exits.ts:14:16*/ break
+			/*line ../../try_exits.wsl.ts:14:16*/ break
 		}
 	}
-	/*line ../../try_exits.ts:21:4*/ return rt.None[float64]()
+	/*line ../../try_exits.wsl.ts:21:4*/ return rt.None[float64]()
 }
 
-//line ../../try_exits.ts:24:17
+//line ../../try_exits.wsl.ts:24:17
 func Parse(s string) float64 {
-	/*line ../../try_exits.ts:25:8*/ var n float64 = 0
-	/*line ../../try_exits.ts:26:4*/ rt.Try(func() {
-		/*line ../../try_exits.ts:27:8*/ if s == "" {
-			/*line ../../try_exits.ts:28:12*/ rt.Throw(rt.NewRangeError("empty"))
+	/*line ../../try_exits.wsl.ts:25:8*/ var n float64 = 0
+	/*line ../../try_exits.wsl.ts:26:4*/ rt.Try(func() {
+		/*line ../../try_exits.wsl.ts:27:8*/ if s == "" {
+			/*line ../../try_exits.wsl.ts:28:12*/ rt.Throw(rt.NewRangeError("empty"))
 		}
-		/*line ../../try_exits.ts:30:8*/ n = 1
+		/*line ../../try_exits.wsl.ts:30:8*/ n = 1
 	}, func(e any) {
-		/*line ../../try_exits.ts:32:8*/ if rt.InstanceOfRangeError(e) {
-			/*line ../../try_exits.ts:33:12*/ rt.ConsoleLog(rt.AsError(e).Message)
+		/*line ../../try_exits.wsl.ts:32:8*/ if rt.InstanceOfRangeError(e) {
+			/*line ../../try_exits.wsl.ts:33:12*/ rt.ConsoleLog(rt.AsError(e).Message)
 		}
 	}, nil)
-	/*line ../../try_exits.ts:36:4*/ return n
+	/*line ../../try_exits.wsl.ts:36:4*/ return n
 }
 
-//line ../../try_exits.ts:1:1
+//line ../../try_exits.wsl.ts:1:1
 func main() {
-	/*line ../../try_exits.ts:4:1*/ rt.Main(func() {
-		/*line ../../try_exits.ts:39:1*/ rt.ConsoleLog(FirstNegative(rt.NewArray[float64](1, 0, -2, 3)), Parse(""))
+	/*line ../../try_exits.wsl.ts:4:1*/ rt.Main(func() {
+		/*line ../../try_exits.wsl.ts:39:1*/ rt.ConsoleLog(FirstNegative(rt.NewArray[float64](1, 0, -2, 3)), Parse(""))
 	})
 }

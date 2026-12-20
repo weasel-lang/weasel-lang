@@ -37,11 +37,11 @@ func lowerTo(body string) func(*tsc.Program) (*emit.Unit, []diag.Diagnostic) {
 	}
 }
 
-// writeCase writes a single-file case name.ts with the given source to a
+// writeCase writes a single-file case name.wsl.ts with the given source to a
 // fresh directory.
 func writeCase(t *testing.T, name, src string) harness.Case {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), name+".ts")
+	path := filepath.Join(t.TempDir(), name+".wsl.ts")
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestConformanceStub(t *testing.T) {
 		{
 			name: "type error", ts: "const s: string = 1;\nconsole.log(s);\n", body: helloGo,
 			want:    []harness.ProblemKind{harness.ReferenceFailed, harness.BuildFailed},
-			details: []string{"tsc reports errors, so the program is not valid TypeScript:\ntype error.ts(1,7): error TS2322"},
+			details: []string{"tsc reports errors, so the program is not valid TypeScript:\ntype error.wsl.ts(1,7): error TS2322"},
 		},
 	}
 	for _, tt := range tests {
@@ -271,7 +271,7 @@ func TestConformanceWorkDir(t *testing.T) {
 	}
 	entries, err := os.ReadDir(filepath.Dir(c.Path))
 	if err != nil || len(entries) != 1 {
-		t.Errorf("the case's directory holds %v (%v), want only hello.ts", entries, err)
+		t.Errorf("the case's directory holds %v (%v), want only hello.wsl.ts", entries, err)
 	}
 }
 
@@ -337,7 +337,7 @@ func TestRejectStub(t *testing.T) {
 		{
 			name: "missing", ts: rejectTS, validate: validateWith("WSL1002", 0),
 			want:    []harness.ProblemKind{harness.MissingDiagnostic},
-			details: []string{"missing diagnostic: WSL2001 at missing.ts line 4 (declared at missing.ts:1)"},
+			details: []string{"missing diagnostic: WSL2001 at missing.wsl.ts line 4 (declared at missing.wsl.ts:1)"},
 		},
 		{
 			// Nothing reported: the program compiles.
@@ -347,12 +347,12 @@ func TestRejectStub(t *testing.T) {
 		{
 			name: "wrong line", ts: rejectTS, validate: validateWith("WSL1002", 0, "WSL2001", 3),
 			want:    []harness.ProblemKind{harness.MissingDiagnostic, harness.UnexpectedDiagnostic},
-			details: []string{"unexpected diagnostic: wrong line.ts(3,1): error WSL2001: stub"},
+			details: []string{"unexpected diagnostic: wrong line.wsl.ts(3,1): error WSL2001: stub"},
 		},
 		{
 			name: "extra", ts: rejectTS, validate: validateWith("WSL1002", 0, "WSL2001", 4, "WSL2002", 2),
 			want:    []harness.ProblemKind{harness.UnexpectedDiagnostic},
-			details: []string{"extra.ts(2,1): error WSL2002: stub"},
+			details: []string{"extra.wsl.ts(2,1): error WSL2002: stub"},
 		},
 		{
 			name: "no expectations", ts: "console.log(1);\n", validate: validateWith("WSL2001", 1),
@@ -361,7 +361,7 @@ func TestRejectStub(t *testing.T) {
 		{
 			name: "malformed", ts: "// @expect WSL2001 line 1\nconsole.log(1);\n",
 			want:    []harness.ProblemKind{harness.BadCase},
-			details: []string{"malformed.ts:1: malformed @line"},
+			details: []string{"malformed.wsl.ts:1: malformed @line"},
 		},
 	}
 	for _, tt := range tests {

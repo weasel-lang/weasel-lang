@@ -25,13 +25,13 @@ const tsconfig = `{
 }
 `
 
-// validate writes a project with main.ts (source) into a temporary
+// validate writes a project with main.wsl.ts (source) into a temporary
 // directory, loads it, fails the test on any load diagnostic (every snippet
 // must be valid TypeScript), and returns the validator's diagnostics.
 func validate(t *testing.T, source string) []diag.Diagnostic {
 	t.Helper()
 	dir := t.TempDir()
-	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": source} {
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.wsl.ts": source} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func TestAllowed(t *testing.T) {
 // compiles end to end.
 func TestSum(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile(filepath.Join("..", "tsc", "testdata", "sum", "main.ts"))
+	src, err := os.ReadFile(filepath.Join("..", "tsc", "testdata", "sum", "main.wsl.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ const n: number = (1 as number)!;
 		t.Errorf("got %q, want %q:\n%s", got, want, diag.FormatAll(ds))
 	}
 	for _, d := range ds {
-		if !strings.HasSuffix(d.File, "/main.ts") || d.Category != diag.Error {
+		if !strings.HasSuffix(d.File, "/main.wsl.ts") || d.Category != diag.Error {
 			t.Errorf("unexpected file or category: %s", diag.Format(d))
 		}
 		if _, ok := diag.Lookup(d.Code); !ok {

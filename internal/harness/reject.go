@@ -23,7 +23,8 @@ import (
 //
 // Without @line, the diagnostic may be anywhere, or have no location. With
 // @line N, it must be at line N of the file that holds the comment. Comments
-// are read from the case's .ts files and its tsconfig.json (which allows
+// are read from the case's .ts files (its .wsl.ts files, and any other, such
+// as the untagged file of a WSL1005 case) and its tsconfig.json (which allows
 // comments), so a diagnostic about a compiler option is declared, with its
 // line, in the tsconfig.json of a directory case.
 type Expectation struct {

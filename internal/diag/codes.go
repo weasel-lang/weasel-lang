@@ -38,6 +38,16 @@ var (
 	// bug in weasel-ts.
 	OutputUnusable = register("WSL1004", "The generation directory or output cannot be written, or the go command cannot be run.")
 
+	// NotWeaselSource: a file of the project, such as a root file from the
+	// tsconfig's "files" or "include", is not a weasel source file. weasel
+	// source files end in '.wsl.ts' (WSL-A-0006); a file of the project that
+	// does not (main.ts, a .js file) is rejected, and so is a declaration
+	// file of the project (.d.ts, .wsl.d.ts), which weasel programs do not
+	// support yet. Declaration files of the standard library and of
+	// node_modules (@types) are not affected. The diagnostic is at the start
+	// of the file, and the message names it.
+	NotWeaselSource = register("WSL1005", "A file of the program is not a weasel source file: weasel source files end in '.wsl.ts'.")
+
 	// UnsupportedType: a type that has no Go representation yet (see
 	// internal/typemap and WSL-A-0003). The diagnostic points at the use
 	// site, and the message names the TypeScript type as tsc writes it.

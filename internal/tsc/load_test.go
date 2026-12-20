@@ -2,6 +2,7 @@ package tsc_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,8 +44,8 @@ func TestLoadClean(t *testing.T) {
 		t.Fatal("Load returned a nil Program")
 	}
 	files := p.UserFiles()
-	if len(files) != 1 || filepath.Base(files[0].FileName().AsString()) != "main.ts" {
-		t.Fatalf("UserFiles: want [main.ts], got %d files", len(files))
+	if len(files) != 1 || filepath.Base(files[0].FileName().AsString()) != "main.wsl.ts" {
+		t.Fatalf("UserFiles: want [main.wsl.ts], got %d files", len(files))
 	}
 	if !strings.HasSuffix(p.ConfigPath(), "/testdata/clean/tsconfig.json") {
 		t.Errorf("ConfigPath = %q", p.ConfigPath())
@@ -65,7 +66,7 @@ func TestLoadTypeError(t *testing.T) {
 		t.Fatal("a program with type errors must still be returned")
 	}
 	want := diag.Diagnostic{
-		File: "main.ts", Line: 2, Col: 7, Code: "TS2322", Category: diag.Error,
+		File: "main.wsl.ts", Line: 2, Col: 7, Code: "TS2322", Category: diag.Error,
 		Message: "Type 'number | undefined' is not assignable to type 'number'.\n  Type 'undefined' is not assignable to type 'number'.",
 	}
 	if len(ds) == 0 || ds[0] != want {
@@ -158,7 +159,7 @@ func TestMultipleSourceFiles(t *testing.T) {
 	if p == nil {
 		t.Fatal("Load returned a nil Program")
 	}
-	want := "error WSL1002: The program has 2 source files (main.ts, other.ts), but weasel-ts supports only single-file programs."
+	want := "error WSL1002: The program has 2 source files (main.wsl.ts, other.wsl.ts), but weasel-ts supports only single-file programs."
 	if len(ds) != 1 || diag.Format(ds[0]) != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", formatted(ds), want)
 	}
@@ -355,4 +356,60 @@ func function(t *testing.T, file *ast.SourceFile, name string) *ast.Node {
 	}
 	t.Fatalf("no function %s", name)
 	return nil
+}
+
+// writeProject writes files (relative paths, '/' separators) into a fresh
+// directory with a tsconfig.json that sets the required options and the
+// given "types", loads it, and returns the diagnostics relative to the
+// directory.
+func writeProject(t *testing.T, types string, files map[string]string) []diag.Diagnostic {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["tsconfig.json"] = `{"compilerOptions": {"strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true, "types": [` + types + `]}}`
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, ds := tsc.Load(context.Background(), dir)
+	if p != nil {
+		p.Close()
+	}
+	for i := range ds {
+		ds[i] = ds[i].RelativeTo(dir)
+	}
+	return ds
+}
+
+// TestSourceFileNames checks WSL1005: the project's files must be weasel
+// source files, named *.wsl.ts, but the lib files and declaration files from
+// node_modules (@types) are not the project's.
+func TestSourceFileNames(t *testing.T) {
+	ds := writeProject(t, "", map[string]string{"main.ts": "console.log(1);\n"})
+	want := "main.ts(1,1): error WSL1005: 'main.ts' is not a weasel source file: weasel source files end in '.wsl.ts'. Rename it to 'main.wsl.ts'.\n"
+	if got := formatted(ds); got != want {
+		t.Errorf("an untagged root file:\n got %s\nwant %s", got, want)
+	}
+
+	ds = writeProject(t, `"thing"`, map[string]string{
+		"src/main.wsl.ts":                        "console.log(thing);\n",
+		"node_modules/@types/thing/index.d.ts":   "declare const thing: number;\n",
+		"node_modules/@types/thing/package.json": `{"name": "@types/thing", "version": "1.0.0", "types": "index.d.ts"}`,
+	})
+	if len(ds) != 0 {
+		t.Errorf("an @types package: want no diagnostics, got:\n%s", formatted(ds))
+	}
+
+	ds = writeProject(t, "", map[string]string{"main.wsl.ts": "console.log(thing);\n", "types/thing.d.ts": "declare const thing: number;\n"})
+	want = "types/thing.d.ts(1,1): error WSL1005: 'types/thing.d.ts' is a declaration file, which weasel programs do not support yet: declare the types in a weasel source file, whose name ends in '.wsl.ts'.\n"
+	if got := formatted(ds); got != want {
+		t.Errorf("a declaration file of the project:\n got %s\nwant %s", got, want)
+	}
 }

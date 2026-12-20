@@ -107,7 +107,7 @@ console.log(grid.reduce((acc, r) => acc.concat(r), flat));
 console.log(xs.reduce((acc, x) => { acc.push(x * 3); return acc; }, empty));
 
 // reduce without an initial value starts from the first element (an empty
-// array throws, see reduce_empty.ts); the length is read once.
+// array throws, see reduce_empty.wsl.ts); the length is read once.
 console.log(xs.reduce((sum, x) => sum + x), [7].reduce((a, x) => a * x), ["a", "b", "c"].reduce((acc, w, i) => `${acc}${i}${w}`));
 console.log(xs.reduce((best, x) => (x > best ? x : best)), [[1], [2, 3]].reduce((acc, r) => acc.concat(r)));
 const shrinking = [1, 2, 3, 4];

@@ -45,8 +45,8 @@ func TestRunTrap(t *testing.T) {
 // line of its own.
 func TestRunTrapPosition(t *testing.T) {
 	_, stderr := captureOutput(t)
-	code := run(func() { panic(&Trap{Msg: "boom", Pos: "main.ts:7"}) })
-	if want := "weasel: runtime error: boom\n    at main.ts:7\n"; code != TrapExitCode || stderr.String() != want {
+	code := run(func() { panic(&Trap{Msg: "boom", Pos: "main.wsl.ts:7"}) })
+	if want := "weasel: runtime error: boom\n    at main.wsl.ts:7\n"; code != TrapExitCode || stderr.String() != want {
 		t.Errorf("exit code %d, stderr %q; want %d, %q", code, stderr, TrapExitCode, want)
 	}
 }
@@ -57,13 +57,13 @@ func TestRunUncaught(t *testing.T) {
 		body   func()
 		stderr string
 	}{
-		{"with a message", func() { panic(&Thrown{Value: NewTypeError("boom"), Pos: "main.ts:3"}) }, "Uncaught TypeError: boom\n    at main.ts:3\n"},
-		{"empty message", func() { panic(&Thrown{Value: NewError(), Pos: "main.ts:1"}) }, "Uncaught Error\n    at main.ts:1\n"},
+		{"with a message", func() { panic(&Thrown{Value: NewTypeError("boom"), Pos: "main.wsl.ts:3"}) }, "Uncaught TypeError: boom\n    at main.wsl.ts:3\n"},
+		{"empty message", func() { panic(&Thrown{Value: NewError(), Pos: "main.wsl.ts:1"}) }, "Uncaught Error\n    at main.wsl.ts:1\n"},
 		{"empty message given", func() { panic(&Thrown{Value: NewRangeError("")}) }, "Uncaught RangeError\n"},
 		{"multi-line message", func() { panic(&Thrown{Value: NewError("a\nb")}) }, "Uncaught Error: a\nb\n"},
 		{"through try and finally", func() {
-			Try(func() { panic(&Thrown{Value: NewRangeError("x"), Pos: "main.ts:9"}) }, nil, func() { ConsoleLog("finally") })
-		}, "Uncaught RangeError: x\n    at main.ts:9\n"},
+			Try(func() { panic(&Thrown{Value: NewRangeError("x"), Pos: "main.wsl.ts:9"}) }, nil, func() { ConsoleLog("finally") })
+		}, "Uncaught RangeError: x\n    at main.wsl.ts:9\n"},
 	} {
 		stdout, stderr := captureOutput(t)
 		code := run(func() {
@@ -89,11 +89,11 @@ func TestRunUncaught(t *testing.T) {
 func TestRunTrapThroughTry(t *testing.T) {
 	stdout, stderr := captureOutput(t)
 	code := run(func() {
-		Try(func() { panic(&Trap{Msg: "boom", Pos: "main.ts:2"}) },
+		Try(func() { panic(&Trap{Msg: "boom", Pos: "main.wsl.ts:2"}) },
 			func(any) { ConsoleLog("caught") },
 			func() { ConsoleLog("finally"); Throw(NewError("lost")) })
 	})
-	if want := "weasel: runtime error: boom\n    at main.ts:2\n"; code != TrapExitCode || stdout.String() != "finally\n" || stderr.String() != want {
+	if want := "weasel: runtime error: boom\n    at main.wsl.ts:2\n"; code != TrapExitCode || stdout.String() != "finally\n" || stderr.String() != want {
 		t.Errorf("exit code %d, stdout %q, stderr %q; want %d, %q, %q", code, stdout, stderr, TrapExitCode, "finally\n", want)
 	}
 }

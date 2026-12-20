@@ -27,12 +27,12 @@ const tsconfig = `{
 }
 `
 
-// writeProject writes a project with the given main.ts into a temporary
+// writeProject writes a project with the given main.wsl.ts into a temporary
 // directory and returns the directory.
 func writeProject(t *testing.T, mainTS string) string {
 	t.Helper()
 	dir := t.TempDir()
-	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": mainTS} {
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.wsl.ts": mainTS} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestCheckExitCodes(t *testing.T) {
 	}{
 		{"clean", []string{"check", "-p", clean}, 0, ""},
 		{"clean tsconfig.json", []string{"check", "--p", filepath.Join(clean, "tsconfig.json")}, 0, ""},
-		{"type error", []string{"check", "-p", typeError}, 1, "main.ts(2,7): error TS2322: Type 'number' is not assignable to type 'string'.\n"},
+		{"type error", []string{"check", "-p", typeError}, 1, "main.wsl.ts(2,7): error TS2322: Type 'number' is not assignable to type 'string'.\n"},
 		{"missing project", []string{"check", "-p", filepath.Join(clean, "nope", "tsconfig.json")}, 1, "error TS5083: Cannot read file"},
 		{"bad flag", []string{"check", "-x"}, 2, "flag provided but not defined: -x"},
 		{"extra argument", []string{"check", "-p", clean, "extra"}, 2, `unexpected argument "extra"`},
@@ -153,7 +153,7 @@ func TestSelfCheckFailure(t *testing.T) {
 	exe := filepath.Join(dir, "prog")
 	for _, args := range [][]string{{"build", "-p", dir, "-o", exe}, {"run", "-p", dir}} {
 		code, stdout, stderr := invoke(t, driver.Pipeline{Lower: lowerBroken}, "", args...)
-		want := "main.ts(2,5): error WSL9002: The generated Go code does not type-check: undefined: undefinedFunction\n"
+		want := "main.wsl.ts(2,5): error WSL9002: The generated Go code does not type-check: undefined: undefinedFunction\n"
 		if code != 2 || stdout != "" || !strings.HasSuffix(stderr, want) {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 2 and %q", args[0], code, stdout, stderr, want)
 		}
@@ -171,7 +171,7 @@ func TestRunDefault(t *testing.T) {
 	dir := writeProject(t, "const xs = [1, 2];\nconsole.log(xs.length);\nxs[5] = 1;\n")
 	code, stdout, stderr := invoke(t, driver.Default, "", "run", "-p", dir)
 	if code != 70 || stdout != "2\n" || !strings.Contains(stderr, "weasel: runtime error: array index 5 out of range for a write (length 2)") ||
-		!strings.Contains(stderr, "main.ts:3") {
+		!strings.Contains(stderr, "main.wsl.ts:3") {
 		t.Errorf("exit %d, stdout %q, stderr:\n%s", code, stdout, stderr)
 	}
 }
@@ -232,14 +232,14 @@ func TestRun(t *testing.T) {
 }
 
 // TestSumWithoutNode builds the sum program of the conformance corpus
-// (testdata/conformance/sum.ts, the example of WSL-A-0002 with top-level
+// (testdata/conformance/sum.wsl.ts, the example of WSL-A-0002 with top-level
 // code that logs its results) with weasel build, then runs the executable
 // with a PATH on which there is no node, nor any other command: the
 // executable must not need Node.js. TestConformance checks the same output
 // against Node.js.
 func TestSumWithoutNode(t *testing.T) {
 	buildsGo(t)
-	src, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "sum.ts"))
+	src, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "sum.wsl.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}

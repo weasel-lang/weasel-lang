@@ -30,11 +30,11 @@ const tsconfig = `{
 }
 `
 
-// project writes a project with main.ts (source) and returns its directory.
+// project writes a project with main.wsl.ts (source) and returns its directory.
 func project(t *testing.T, source string) string {
 	t.Helper()
 	dir := t.TempDir()
-	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": source} {
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.wsl.ts": source} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +390,7 @@ func TestTrapPosition(t *testing.T) {
 	stdout, stderr, code := run(t, "const xs = [1, 2];\nconsole.log(xs.length);\nxs[5] = 1;\nconsole.log(\"not reached\");\n")
 	if code != 70 || stdout != "2\n" ||
 		!strings.HasPrefix(stderr, "weasel: runtime error: array index 5 out of range for a write (length 2)\n    at ") ||
-		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		!strings.HasSuffix(stderr, "main.wsl.ts:3\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -796,7 +796,7 @@ f(2);
 	stdout, stderr, code := run(t, source)
 	if code != 70 || stdout != "one 1\ntwo\n2\ntwo\n" ||
 		!strings.HasPrefix(stderr, "weasel: runtime error: ReferenceError: Cannot access 'y' before initialization\n    at ") ||
-		!strings.HasSuffix(stderr, "main.ts:8\n") {
+		!strings.HasSuffix(stderr, "main.wsl.ts:8\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -970,7 +970,7 @@ console.log(s < t, s >= "b", "\uFF61" > t, t < "\uFF61");
 	wantOutput(t, source, "true true false  a,b  a,b   aa,b   a;b \n[ ' a', 'b ' ] a,b a,b   a,b\n😀\né\ntrue false true true\n")
 	stdout, stderr, code := run(t, "const e: string = \"\";\nconsole.log(\"ab\".split(e));\nconsole.log(\"a😀\".split(e));\n")
 	if code != 70 || stdout != "[ 'a', 'b' ]\n" || !strings.HasPrefix(stderr, "weasel: runtime error: split with an empty separator would split the character U+1F600") ||
-		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		!strings.HasSuffix(stderr, "main.wsl.ts:3\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -996,7 +996,7 @@ console.log(Math.PI, Math.SQRT1_2, 2 * Math.PI, Number.MAX_VALUE * 2, Number.MAX
 		"3.141592653589793 0.7071067811865476 6.283185307179586 Infinity 9007199254740992 -Infinity Infinity\n")
 	stdout, stderr, code := run(t, "const n = 1.5;\nconsole.log(n.toFixed(100));\nconsole.log(n.toFixed(101));\n")
 	if code != 1 || !strings.HasPrefix(stdout, "1.5000") || !strings.HasPrefix(stderr, "Uncaught RangeError: toFixed() digits argument must be between 0 and 100") ||
-		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		!strings.HasSuffix(stderr, "main.wsl.ts:3\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -1038,7 +1038,7 @@ check(1);
 		`rt.ConsoleLog(e.Name, "["+e.String()+"]", e.Message == "")`,
 	)
 	stdout, stderr, code := run(t, source)
-	if code != 1 || stdout != "TypeError [TypeError] true\n" || stderr != "Uncaught Error: n is 2\n    at main.ts:11\n" {
+	if code != 1 || stdout != "TypeError [TypeError] true\n" || stderr != "Uncaught Error: n is 2\n    at main.wsl.ts:11\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -1083,7 +1083,7 @@ console.log(empty.reduce((a, x) => a + x));
 		"rt.NewArray[float64](3, 4).Reduce(func(a, x, _ float64, _ *rt.Array[float64]) float64 {",
 	)
 	stdout, stderr, code := run(t, source)
-	if code != 1 || stdout != "10 2 12\n" || stderr != "Uncaught TypeError: Reduce of empty array with no initial value\n    at main.ts:22\n" {
+	if code != 1 || stdout != "10 2 12\n" || stderr != "Uncaught TypeError: Reduce of empty array with no initial value\n    at main.wsl.ts:22\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -1184,7 +1184,7 @@ console.log("after");
 	stdout, stderr, code := run(t, source)
 	if code != 70 || stdout != "before\ninner finally\nouter finally\n" ||
 		!strings.HasPrefix(stderr, "weasel: runtime error: array index 5 out of range for a write (length 2)\n    at ") ||
-		!strings.HasSuffix(stderr, "main.ts:5\n") {
+		!strings.HasSuffix(stderr, "main.wsl.ts:5\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }

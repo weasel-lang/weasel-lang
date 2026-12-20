@@ -4,20 +4,20 @@ package main
 
 import "weaselgen/rt"
 
-//line ../../object_print.ts:5:11
+//line ../../object_print.wsl.ts:5:11
 type Point struct {
 	x float64
 	y float64
 }
 
-//line ../../object_print.ts:6:11
+//line ../../object_print.wsl.ts:6:11
 type Item struct {
 	name    string
 	count   rt.Opt[float64]
 	jsOrder rt.Order
 }
 
-//line ../../object_print.ts:7:11
+//line ../../object_print.wsl.ts:7:11
 type Link struct {
 	value float64
 	next  *Link
@@ -84,15 +84,15 @@ func (o *Link) JSProp(i int) any {
 	return nil
 }
 
-//line ../../object_print.ts:1:1
+//line ../../object_print.wsl.ts:1:1
 func main() {
-	/*line ../../object_print.ts:5:1*/ rt.Main(func() {
-		/*line ../../object_print.ts:9:6*/ p := &Point{y: 2.0, x: 1.0}
-		/*line ../../object_print.ts:10:6*/ item := &Item{name: "a", jsOrder: "\x00"}
-		/*line ../../object_print.ts:11:1*/ item.count = rt.Some[float64](1)
-		/*line ../../object_print.ts:11:1*/ item.jsOrder.Add(1)
-		/*line ../../object_print.ts:12:6*/ link := &Link{value: 1.0, next: (*Link)(nil)}
-		/*line ../../object_print.ts:13:1*/ link.next = link
-		/*line ../../object_print.ts:14:1*/ rt.ConsoleLog(p, item, link)
+	/*line ../../object_print.wsl.ts:5:1*/ rt.Main(func() {
+		/*line ../../object_print.wsl.ts:9:6*/ p := &Point{y: 2.0, x: 1.0}
+		/*line ../../object_print.wsl.ts:10:6*/ item := &Item{name: "a", jsOrder: "\x00"}
+		/*line ../../object_print.wsl.ts:11:1*/ item.count = rt.Some[float64](1)
+		/*line ../../object_print.wsl.ts:11:1*/ item.jsOrder.Add(1)
+		/*line ../../object_print.wsl.ts:12:6*/ link := &Link{value: 1.0, next: (*Link)(nil)}
+		/*line ../../object_print.wsl.ts:13:1*/ link.next = link
+		/*line ../../object_print.wsl.ts:14:1*/ rt.ConsoleLog(p, item, link)
 	})
 }

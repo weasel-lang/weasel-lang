@@ -49,12 +49,12 @@ func TestMedian(t *testing.T) {
 // Every benchmark program has a hand-written Go version, and the two agree
 // on whether they have a size.
 func TestEveryProgramHasAGoVersion(t *testing.T) {
-	ts, err := filepath.Glob("../ts/*.ts")
+	ts, err := filepath.Glob("../ts/*.wsl.ts")
 	if err != nil || len(ts) == 0 {
 		t.Fatalf("no programs: %v", err)
 	}
 	for _, path := range ts {
-		name := filepath.Base(path[:len(path)-len(".ts")])
+		name := filepath.Base(path[:len(path)-len(".wsl.ts")])
 		src, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

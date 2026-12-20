@@ -9,15 +9,16 @@
 //	weasel help
 //
 // The project is a tsconfig.json, or a directory that contains one; it
-// defaults to the current directory. Flags may be written with one dash or
+// defaults to the current directory. Its source file is a weasel source
+// file, whose name ends in .wsl.ts. Flags may be written with one dash or
 // two (-gen-dir or --gen-dir).
 //
 // check type-checks the program with tsc and validates it against the
 // supported subset of TypeScript. build also compiles it: it writes a Go
 // module to the generation directory (default .weasel/gen in the project's
 // directory, replaced on every build) and runs go build, which writes the
-// executable to -o (default: the entry file's name without its extension, in
-// the current directory, as go build names its output). run builds the
+// executable to -o (default: the entry file's name without .wsl.ts, in the
+// current directory, as go build names its output). run builds the
 // program into a temporary directory, runs it with the arguments after --,
 // passing standard input, output and error through, and exits with the
 // program's exit code.
@@ -153,7 +154,7 @@ func build(ctx context.Context, args []string, e *env) int {
 			"and runs go build on it.")
 	project := fs.String("p", ".", projectHelp)
 	genDir := fs.String("gen-dir", "", "the generation directory (default "+driver.DefaultGenDir+" in the project's directory)")
-	out := fs.String("o", "", "the executable (default: the entry file's name without its extension, in the current directory)")
+	out := fs.String("o", "", "the executable (default: the entry file's name without .wsl.ts, in the current directory)")
 	if code := parse(fs, args, false); code >= 0 {
 		return code
 	}

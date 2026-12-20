@@ -1,4 +1,4 @@
-// Command closures is the hand-written Go version of bench/ts/closures.ts.
+// Command closures is the hand-written Go version of bench/ts/closures.wsl.ts.
 package main
 
 import (

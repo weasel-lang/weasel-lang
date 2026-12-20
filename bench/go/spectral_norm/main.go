@@ -1,5 +1,5 @@
 // Command spectral_norm is the hand-written Go version of
-// bench/ts/spectral_norm.ts. Products are converted with float64(...) where
+// bench/ts/spectral_norm.wsl.ts. Products are converted with float64(...) where
 // a sum follows, so that Go does not fuse them into one multiply-add, which
 // JavaScript never does.
 package main

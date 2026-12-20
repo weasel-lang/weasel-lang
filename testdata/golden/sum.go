@@ -4,18 +4,18 @@ package main
 
 import "weaselgen/rt"
 
-//line ../../sum.ts:1:17
+//line ../../sum.wsl.ts:1:17
 func Sum(xs *rt.Array[float64]) float64 {
-	/*line ../../sum.ts:2:8*/ var total float64 = 0
-	/*line ../../sum.ts:3:4*/ for x := range xs.Values() {
-		/*line ../../sum.ts:4:8*/ total += x
+	/*line ../../sum.wsl.ts:2:8*/ var total float64 = 0
+	/*line ../../sum.wsl.ts:3:4*/ for x := range xs.Values() {
+		/*line ../../sum.wsl.ts:4:8*/ total += x
 	}
-	/*line ../../sum.ts:6:4*/ return total
+	/*line ../../sum.wsl.ts:6:4*/ return total
 }
 
-//line ../../sum.ts:1:1
+//line ../../sum.wsl.ts:1:1
 func main() {
-	/*line ../../sum.ts:1:1*/ rt.Main(func() {
-		/*line ../../sum.ts:9:1*/ rt.ConsoleLog(Sum(rt.NewArray[float64](1, 2, 3)))
+	/*line ../../sum.wsl.ts:1:1*/ rt.Main(func() {
+		/*line ../../sum.wsl.ts:9:1*/ rt.ConsoleLog(Sum(rt.NewArray[float64](1, 2, 3)))
 	})
 }

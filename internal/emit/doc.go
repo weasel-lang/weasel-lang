@@ -24,9 +24,9 @@
 // Go's line directives make panics, stack traces and compile errors name the
 // TypeScript file and line. A node at the start of a line (a top-level
 // declaration) gets a //line comment on the line before it. Any other node
-// gets the block form, /*line file.ts:L:C*/, directly before it: the //line
-// form is only recognized at the start of a line, and gofmt indents comments
-// inside blocks.
+// gets the block form, /*line file.wsl.ts:L:C*/, directly before it: the
+// //line form is only recognized at the start of a line, and gofmt indents
+// comments inside blocks.
 //
 // gofmt always puts a blank between a block comment and the token after it,
 // and the block form's column applies to the character right after the

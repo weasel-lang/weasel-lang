@@ -21,7 +21,7 @@
 //   - Golden (RunGolden): the generated main.go must equal a checked-in
 //     snapshot.
 //
-// A case is a single file, name.ts, compiled with StandardTSConfig, or a
+// A case is a single file, name.wsl.ts, compiled with StandardTSConfig, or a
 // directory, name/, holding its own tsconfig.json and files. Each case runs
 // on a copy in a work directory of its own, so nothing is written next to the
 // test data. The corpus lives in testdata/conformance, testdata/reject and

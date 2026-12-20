@@ -27,12 +27,12 @@ const tsconfig = `{
 }
 `
 
-// load writes a project with tsconfig.json and main.ts (source) into a
+// load writes a project with tsconfig.json and main.wsl.ts (source) into a
 // temporary directory, loads it, and fails the test on any diagnostic.
 func load(t *testing.T, source string) *tsc.Program {
 	t.Helper()
 	dir := t.TempDir()
-	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": source} {
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.wsl.ts": source} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -298,8 +298,8 @@ func TestOf(t *testing.T) {
 			if d == nil || !r.IsZero() {
 				t.Fatalf("At(%s): no diagnostic", tc.ts)
 			}
-			if !strings.HasSuffix(pos.File, "/main.ts") {
-				t.Fatalf("PositionOf: file %q, want main.ts", pos.File)
+			if !strings.HasSuffix(pos.File, "/main.wsl.ts") {
+				t.Fatalf("PositionOf: file %q, want main.wsl.ts", pos.File)
 			}
 			wantDiag := diag.Diagnostic{
 				File:     pos.File,

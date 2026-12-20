@@ -45,6 +45,8 @@ type Program struct {
 //     those either, semantic;
 //   - WSL1001 for each compiler option the subset requires that is not
 //     enabled;
+//   - WSL1005 for each file of the project that is not a weasel source file
+//     (see checkSourceFileNames);
 //   - WSL1002 if the program has more than one user source file.
 //
 // The Program is nil only when no program could be built at all, for example
@@ -82,6 +84,7 @@ func Load(ctx context.Context, configPath string) (*Program, []diag.Diagnostic) 
 		return nil, []diag.Diagnostic{diag.Internal.Global("Compilation of '%s' was cancelled: %v", configFile.AsString(), err)}
 	}
 	ds = append(ds, p.checkRequiredOptions()...)
+	ds = append(ds, p.checkSourceFileNames()...)
 	ds = append(ds, p.checkSingleFile()...)
 	return p, ds
 }
@@ -227,6 +230,50 @@ func (p *Program) optionDiagnostic(option string, format string, args ...any) di
 		}
 	}
 	return diag.RequiredOption.At(p.ConfigPath(), line, col, format, args...)
+}
+
+// SourceSuffix is the suffix of every weasel source file (WSL-A-0006). The
+// file's real extension stays .ts, so tsc, Node.js and editors treat it as
+// ordinary TypeScript.
+const SourceSuffix = ".wsl.ts"
+
+// checkSourceFileNames reports WSL1005 for each file of the project that is
+// not a weasel source file: every source file of the program, the root files
+// from the tsconfig's "files" and "include" and the files they import alike,
+// except the lib files bundled with the compiler and the files found in
+// node_modules (such as @types packages). Such a file is rejected if its name
+// does not end in SourceSuffix, or if it is a declaration file (.d.ts, and
+// .wsl.d.ts too): weasel programs do not have declaration files of their own
+// yet, so one is rejected until it is needed (WSL-T-0041). The diagnostic is
+// at the start of the file.
+func (p *Program) checkSourceFileNames() []diag.Diagnostic {
+	dir := p.Dir()
+	var ds []diag.Diagnostic
+	for _, f := range p.program.GetSourceFiles() {
+		if p.program.IsLibFile(f) || p.program.IsSourceFileFromExternalLibrary(f) {
+			continue
+		}
+		path := f.FileName().AsString()
+		if strings.Contains(path, "/node_modules/") {
+			continue
+		}
+		name := diag.Diagnostic{File: path}.RelativeTo(dir).File
+		switch {
+		case f.IsDeclarationFile:
+			ds = append(ds, diag.NotWeaselSource.At(path, 1, 1,
+				"'%s' is a declaration file, which weasel programs do not support yet: declare the types in a weasel source file, whose name ends in '%s'.",
+				name, SourceSuffix))
+		case !strings.HasSuffix(path, SourceSuffix) && strings.HasSuffix(path, ".ts"):
+			ds = append(ds, diag.NotWeaselSource.At(path, 1, 1,
+				"'%s' is not a weasel source file: weasel source files end in '%s'. Rename it to '%s'.",
+				name, SourceSuffix, strings.TrimSuffix(name, ".ts")+SourceSuffix))
+		case !strings.HasSuffix(path, SourceSuffix):
+			ds = append(ds, diag.NotWeaselSource.At(path, 1, 1,
+				"'%s' is not a weasel source file: weasel source files end in '%s'.",
+				name, SourceSuffix))
+		}
+	}
+	return ds
 }
 
 // checkSingleFile reports WSL1002 if the program has more than one user

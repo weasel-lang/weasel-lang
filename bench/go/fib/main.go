@@ -1,4 +1,4 @@
-// Command fib is the hand-written Go version of bench/ts/fib.ts.
+// Command fib is the hand-written Go version of bench/ts/fib.wsl.ts.
 package main
 
 import (

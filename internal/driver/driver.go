@@ -209,10 +209,14 @@ func outputs(p *tsc.Program, opts BuildOptions) (Result, error) {
 }
 
 // ExeName returns the default executable name for an entry file: its base
-// name without the extension, with .exe added on Windows.
+// name without the .wsl.ts suffix (or, for another name, without the
+// extension), with .exe added on Windows.
 func ExeName(entry string) string {
 	base := filepath.Base(filepath.FromSlash(entry))
-	name := strings.TrimSuffix(base, filepath.Ext(base))
+	name, ok := strings.CutSuffix(base, tsc.SourceSuffix)
+	if !ok {
+		name = strings.TrimSuffix(base, filepath.Ext(base))
+	}
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}

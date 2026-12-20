@@ -12,7 +12,7 @@ import (
 )
 
 // GoldenPath returns the golden file of a case in dir: name.go, next to
-// name.ts (or the directory name/).
+// name.wsl.ts (or the directory name/).
 func GoldenPath(dir string, c Case) string {
 	return filepath.Join(dir, c.Name+".go")
 }
@@ -20,8 +20,9 @@ func GoldenPath(dir string, c Case) string {
 // RunGolden runs a golden case in workDir, a fresh directory: it generates
 // the main.go that `weasel build` would write for the program (through the
 // pipeline, with the default generation directory, so that the //line
-// directives read ../../name.ts) and compares it with the golden file. With
-// update, it writes the golden file instead, if it differs or is missing.
+// directives read ../../name.wsl.ts) and compares it with the golden file.
+// With update, it writes the golden file instead, if it differs or is
+// missing.
 func (cfg Config) RunGolden(ctx context.Context, c Case, workDir, golden string, update bool) (*Result, error) {
 	project, err := c.Prepare(workDir)
 	if err != nil {
