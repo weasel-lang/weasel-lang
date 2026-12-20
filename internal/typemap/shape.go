@@ -177,6 +177,8 @@ func (r Rep) key(b *strings.Builder) {
 		fmt.Fprintf(b, "#%d", r.shape.id)
 	case KindClass:
 		fmt.Fprintf(b, "class#%d", r.class.id)
+	case KindIface:
+		fmt.Fprintf(b, "iface#%d", r.iface.id)
 	case KindArray, KindOpt, KindNullish:
 		fmt.Fprintf(b, "%s[", r.kind)
 		r.elem.key(b)
@@ -336,8 +338,8 @@ func withoutUndefined(c *tsc.Checker, t tsc.Type) tsc.Type {
 }
 
 // DeclareShape maps t, the declared type of an interface or type alias
-// named name, and if it is a data shape that no declaration names yet, names
-// it name and records decl as its declaration. The lowering calls it for
+// named name, and if it is a data shape or a behavioural interface that no
+// declaration names yet, names it name and records decl as its declaration. The lowering calls it for
 // every interface and type alias in source order before it maps anything
 // else, so that a struct is named after the first named declaration of its
 // structure (WSL-I-0005 decision A). It returns the error of mapping t, if
@@ -353,6 +355,12 @@ func (m *Mapper) DeclareShape(t tsc.Type, name string, decl any) error {
 			s.name = m.namer(name)
 		}
 	}
+	if i := r.rep.iface; r.rep.kind == KindIface && !i.named {
+		i.hint, i.named, i.Decl = name, true, decl
+		if m.namer != nil {
+			i.name = m.namer(name)
+		}
+	}
 	return nil
 }
 
@@ -365,6 +373,9 @@ func (m *Mapper) NameShapes(namer func(hint string) string) {
 	// Classes first, so that a class keeps its own name where it can.
 	for _, c := range m.classes {
 		m.nameClass(c)
+	}
+	for _, i := range m.ifaces {
+		i.name = namer(i.hint)
 	}
 	for _, s := range m.order {
 		s.name = namer(s.hint)

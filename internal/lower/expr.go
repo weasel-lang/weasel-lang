@@ -61,6 +61,9 @@ func (l *lowerer) expr(n *tsast.Node) value {
 	case tsast.KindArrayLiteralExpression:
 		return l.arrayLiteral(n)
 	case tsast.KindObjectLiteralExpression:
+		if info := l.lits[n]; info != nil {
+			return l.ifaceLiteral(n, info)
+		}
 		if hasSpreadAssignment(n) {
 			return l.spreadLiteral(n)
 		}
@@ -177,6 +180,9 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 		if v, ok := l.convertError(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
 			return v
 		}
+		if v, ok := l.convertIface(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
+			return v
+		}
 		l.internal(id, "no conversion from the declared %s to the narrowed %s", declared, narrowed)
 		return bad(narrowed)
 	}
@@ -205,7 +211,10 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 		if w, ok := l.convertError(v, to, node); ok {
 			return w
 		}
-		if involvesShape(to) || involvesClass(v.rep) {
+		if w, ok := l.convertIface(v, to, node); ok {
+			return w
+		}
+		if involvesShape(to) || involvesClass(v.rep) || involvesIface(v.rep) {
 			l.rule5(node, v.rep, to)
 			return bad(to)
 		}
@@ -529,6 +538,24 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 	} else if yc != nil && yc.IsError() && isErrorRep(x.rep) {
 		y = l.convert(y, asError(y.rep), b.Right)
 	}
+	// A value of a behavioural interface holds the most-derived object:
+	// an object of a class compares as one of the interface, and values
+	// of two interfaces as Go any (the same dynamic type and pointer).
+	if xi, yi := presentIface(x.rep), presentIface(y.rep); xi != nil || yi != nil {
+		switch {
+		case xi != nil && presentClass(y.rep) != nil:
+			y = l.convert(y, asIface(y.rep, xi), b.Right)
+		case yi != nil && presentClass(x.rep) != nil:
+			x = l.convert(x, asIface(x.rep, yi), b.Left)
+		case xi != nil && yi != nil && xi != yi && xi.Implements(yi):
+			x = l.convert(x, asIface(x.rep, yi), b.Left)
+		case xi != nil && yi != nil && xi != yi && yi.Implements(xi):
+			y = l.convert(y, asIface(y.rep, xi), b.Right)
+		case xi != nil && yi != nil && xi != yi && x.rep.Kind() != typemap.KindNullish && y.rep.Kind() != typemap.KindNullish && !differentAbsent(x.rep, y.rep):
+			anyOf := func(v value) ast.Expr { return &ast.CallExpr{Fun: ident("any"), Args: []ast.Expr{v.x}} }
+			return value{x: binary(anyOf(x), tok, anyOf(y)), rep: typemap.Bool, pure: x.pure && y.pure}
+		}
+	}
 	switch {
 	case xLit && yLit:
 		same := loose || x.rep.Kind() == y.rep.Kind()
@@ -832,6 +859,9 @@ func (l *lowerer) call(n *tsast.Node) value {
 		if l.baseKind(recv) == tsc.KindString {
 			return l.stringMethod(n, recv, member, args)
 		}
+		if v, ok := l.ifaceCall(n, callee, args); ok {
+			return v
+		}
 		if v, ok := l.classCall(n, callee, args); ok {
 			return v
 		}
@@ -896,6 +926,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 		return v
 	}
 	if v, ok := l.classProperty(n); ok {
+		return v
+	}
+	if v, ok := l.ifaceProperty(n); ok {
 		return v
 	}
 	if l.isShapeAccess(n) {

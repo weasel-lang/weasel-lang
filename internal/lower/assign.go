@@ -256,8 +256,11 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 				stmts, v := l.assignVariable(n, op, t, rhs, asValue)
 				return append(pre, stmts...), v
 			case mem.IsAccessor():
-				return l.accessorAssign(n, op, lhs, rhs, info, mem, asValue)
+				return l.accessorAssign(n, op, lhs, rhs, l.classAccessor(info, mem), asValue)
 			}
+		}
+		if acc, ok := l.ifaceAccessor(lhs); ok {
+			return l.accessorAssign(n, op, lhs, rhs, acc, asValue)
 		}
 		return l.assignProperty(n, op, lhs, rhs, asValue)
 	}
@@ -500,7 +503,10 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 		t, stmts, ok = l.elementTarget(operand, nil)
 	case tsast.KindPropertyAccessExpression:
 		if info, mem, static, isClass := l.classMember(operand); isClass && !static && mem.IsAccessor() {
-			return l.accessorInc(n, operand, info, mem, asValue)
+			return l.accessorInc(n, operand, l.classAccessor(info, mem), asValue)
+		}
+		if acc, ok := l.ifaceAccessor(operand); ok {
+			return l.accessorInc(n, operand, acc, asValue)
 		}
 		t, stmts, ok = l.propertyTarget(operand, nil)
 	default:

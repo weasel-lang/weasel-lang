@@ -1,8 +1,8 @@
 // Package typemap maps TypeScript types to their Go representations, as
 // decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
-// the error types (WSL-T-0015), data shapes (WSL-T-0031) and classes
-// (WSL-T-0034).
+// the error types (WSL-T-0015), data shapes (WSL-T-0031), classes
+// (WSL-T-0034) and behavioural interfaces (WSL-T-0037).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -22,13 +22,15 @@
 //	(a: A, b: B) => R                        func(A', B') R'
 //	interface / type / { x: A; y?: B }       *S, a struct per structure (see Data shapes)
 //	class C (its instance type, and this)     *C, a struct per class (see Classes)
+//	interface / type / { m(): R; x: A }       I, a Go interface (see Behavioural interfaces)
 //	(a?: A, ...bs: B[]) => R                 func((A | undefined)', *rt.Array[B']) R'
 //	void, as a function's return type        no result
 //	never, as a function's return type       no result (the function never returns)
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
-// func, *rt.Error, the *S of a data shape and the *C of a class. The error types are those of the standard library
+// func, *rt.Error, the *S of a data shape, the *C of a class and the Go
+// interface of a behavioural interface. The error types are those of the standard library
 // (lib.es5.d.ts and the later lib files that extend them), recognised by
 // the declarations of their symbol (ErrorName, IsErrorType), not by name; the
 // other error types of the library (SyntaxError, …) are not supported yet. tsc flattens unions, so boolean | undefined arrives as
@@ -170,6 +172,27 @@
 // has narrowed an error to the class (ErrorDowncast, asC(x.Self())) or a
 // catch binding (AssertClass, asC(x)). A union of library error types and
 // such classes, at least one of the former, is *rt.Error.
+//
+// # Behavioural interfaces
+//
+// An object type of the program with a method signature (IsBehavioural:
+// an interface, a type alias of an object type, an object type literal, or
+// the type of an object literal with a method) maps to an Iface, a Go
+// interface I (KindIface), one per declaring symbol, registered before its
+// members are mapped so that they may refer to it. Each method signature
+// is a Go method with its Func; each data property (one holding a function
+// included) a getter get_x() T and, unless readonly, a setter set_x(v T),
+// with T the representation of the property's type, undefined added for
+// an optional property. The Go names come from a scope that reserves the
+// names generated code uses (JSObject, self, Error, …) as a class's does,
+// the methods first, so that a class's member of the same name normally
+// has the same Go name. Generic interfaces, optional methods, overloads,
+// accessors, and call, construct or index signatures are not supported
+// yet. Iface.Implements says whether a value of one interface is one of
+// another in Go (an implicit conversion, Convert's None); a value narrowed
+// to a class converts with IfaceToClass. Whether a class's objects can be
+// values of an interface is the lowering's decision, which adds the
+// methods it needs (see package lower).
 //
 // # Rule 0
 //

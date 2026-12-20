@@ -117,6 +117,15 @@ type lowerer struct {
 	// constructor, method or accessor, and the arrow functions inside
 	// them), else "".
 	this string
+	// lits holds the object literals whose type is a behavioural
+	// interface, litOrder them in source order, and satisfied the
+	// classes decided to satisfy an interface or not (see ifaces.go).
+	lits      map[*tsast.Node]*litInfo
+	litOrder  []*litInfo
+	satisfied map[satKey]string
+	// writes holds the properties the program assigns through values of
+	// behavioural interfaces, with the interfaces (see assignedThrough).
+	ifaceWritten map[string][]tsc.Type
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -334,8 +343,12 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	l.unit.SetPos(mainDecl, emit.Pos{File: l.file.FileName().AsString(), Line: 1, Col: 1})
 
 	// The classes' methods are lowered here, before the imports are
-	// decided: they may use package math or strings too.
+	// decided: they may use package math or strings too. Then the
+	// structs of the object literals of behavioural interfaces, and the
+	// getters and setters that the conversions of classes to them added.
 	classes := l.classDecls()
+	classes = append(classes, l.litDecls()...)
+	classes = append(classes, l.synthDecls()...)
 	imports := &ast.GenDecl{Tok: token.IMPORT}
 	if l.usesMath {
 		imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit("math")})

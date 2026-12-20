@@ -1,7 +1,7 @@
-// Data shapes are supported: interfaces and type aliases with only
-// properties (recursive ones included), object type literals, and object
-// literals with plain and shorthand properties. What stays outside the
-// subset around them is reported.
+// Data shapes and behavioural interfaces are supported: interfaces and
+// type aliases (recursive ones included), object type literals, and object
+// literals with plain and shorthand properties and methods. What stays
+// outside the subset around them is reported.
 // @expect WSL2002 @line 29
 // @expect WSL2002 @line 30
 // @expect WSL2002 @line 31
@@ -26,15 +26,15 @@ interface Point {
 }
 const p: Point = { x: 1, y: 2 };
 const key = "x";
-const method = { area() { return 0; } };
+const method = { area() { return this; } };
 const getter = { get size() { return 1; } };
 const computed = { [key]: 1 };
 const quoted = { "x": 1, "y": 2 };
 
 // Declarations outside the subset.
 interface Box<T> { value: T }
-interface Point3 extends Point { z: number }
-interface Repo { get(): number }
+interface Point3 extends Box<number> { z: number }
+interface Repo { get?(): number }
 interface Maybe { value?: number | undefined }
 interface Empty {}
 type Nest = Nest[];

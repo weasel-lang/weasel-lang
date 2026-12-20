@@ -84,6 +84,9 @@ func TestGoTypesCheck(t *testing.T) {
 	for _, s := range m.Shapes() {
 		decls = append(decls, s.GoDecl())
 	}
+	for _, i := range m.Ifaces() {
+		decls = append(decls, i.GoDecl())
+	}
 	main := &ast.FuncDecl{Name: ast.NewIdent("main"), Type: &ast.FuncType{}, Body: &ast.BlockStmt{}}
 	imp := &ast.GenDecl{Tok: token.IMPORT, Specs: []ast.Spec{&ast.ImportSpec{Path: &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(emit.RTImportPath)}}}}
 	file := &ast.File{Name: ast.NewIdent("main"), Decls: append(append([]ast.Decl{imp}, decls...), main)}

@@ -199,6 +199,17 @@ func (s *Scope) unique(candidate string, o owner) string {
 	return name
 }
 
+// Taken reports whether the Go name goName is taken in s or an enclosing
+// scope: declared, reserved or fresh.
+func (s *Scope) Taken(goName string) bool {
+	for sc := s; sc != nil; sc = sc.parent {
+		if _, ok := sc.used[goName]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // taken reports whether goName is unavailable to o in s.
 func (s *Scope) taken(goName string, o owner) bool {
 	if _, ok := s.used[goName]; ok {

@@ -25,6 +25,8 @@ func Validate(p *tsc.Program) []diag.Diagnostic {
 		unassigned:   map[*ast.Node][]string{},
 	}
 	v.collectSubclasses(p.UserFiles())
+	v.files = p.UserFiles()
+	v.collectLiterals(p.UserFiles())
 	for _, f := range p.UserFiles() {
 		v.walkChildren(f.AsNode())
 	}
@@ -57,6 +59,16 @@ type validator struct {
 	// subclasses holds, for each class of the program, the classes that
 	// extend it directly (see collectSubclasses).
 	subclasses map[tsc.Symbol][]tsc.Symbol
+	// classes holds the program's classes, and literals its object
+	// literals whose type is a behavioural interface (see
+	// collectLiterals).
+	classes  []tsc.Symbol
+	literals []ifaceLiteral
+	// files are the program's files; writes holds the properties it
+	// assigns through behavioural interfaces, with the interfaces (see
+	// assignedThrough).
+	files  []*ast.SourceFile
+	writes map[string][]tsc.Type
 }
 
 // walk validates n and, unless it is rejected, its subtree. Deny rules come
@@ -201,6 +213,8 @@ func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 			}
 		}
 		return true
+	case typemap.KindIface:
+		return v.ifacePrintable(r.Iface(), seen) == ""
 	}
 	return printableRep(r)
 }

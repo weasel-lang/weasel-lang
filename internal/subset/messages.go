@@ -76,7 +76,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindConstructorType:     "Constructor types are",
 	ast.KindInferType:           "'infer' types are",
 	ast.KindTypeParameter:       "Type parameters are",
-	ast.KindMethodSignature:     "Method signatures (interfaces with methods) are",
 	ast.KindIndexSignature:      "Index signatures are",
 	ast.KindCallSignature:       "Call signatures in object types are",
 	ast.KindConstructSignature:  "Construct signatures are",

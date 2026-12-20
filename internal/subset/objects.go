@@ -18,10 +18,12 @@ import (
 // (WSL-A-0003 rule 5) is reported by the lowering, which sees every place a
 // value flows into a slot of another representation.
 
-// interfaceDeclaration allows an interface with property signatures only:
-// no type parameters and no extends clause (members other than property
-// signatures are reported when walked). If its members are supported, its
-// type must map (an interface without properties does not).
+// interfaceDeclaration allows an interface with property and method
+// signatures: no type parameters, and an extends clause only of the
+// program's interfaces and type aliases (see heritage). If its members are
+// supported, its type must map (an interface without properties does
+// not): a data shape, or with a method a behavioural interface (see
+// ifaces.go).
 func (v *validator) interfaceDeclaration(n *ast.Node) bool {
 	d := n.AsInterfaceDeclaration()
 	if v.c.SymbolAtLocation(n.Name()).IsClass() {
@@ -31,8 +33,8 @@ func (v *validator) interfaceDeclaration(n *ast.Node) bool {
 	switch {
 	case len(n.TypeParameters()) > 0:
 		return v.reject(n.Name(), "Generic interfaces are not supported yet.")
-	case d.HeritageClauses != nil && len(d.HeritageClauses.Nodes) > 0:
-		return v.reject(d.HeritageClauses.Nodes[0], "Interfaces that extend other types are not supported yet: declare all the properties in the interface.")
+	case !v.heritage(n):
+		return false
 	}
 	if mods := n.Modifiers(); mods != nil {
 		v.walkAll(mods.Nodes)
@@ -177,6 +179,14 @@ func (v *validator) objectLiteral(n *ast.Node) bool {
 	m := v.mark()
 	v.walkChildren(n)
 	if v.since(m) {
+		return false
+	}
+	if _, ok := v.literalIface(n); ok {
+		for _, p := range n.AsObjectLiteralExpression().Properties.Nodes {
+			if p.Kind == ast.KindSpreadAssignment {
+				return v.reject(p, "Spreading into an object literal whose type is a behavioural interface (one with methods) is not supported yet: write its properties.")
+			}
+		}
 		return false
 	}
 	if p := n.Parent; p != nil && p.Kind == ast.KindVariableDeclaration && p.Initializer() == n {

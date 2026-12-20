@@ -418,8 +418,8 @@ func (w *jsonWriter) value(v any) bool {
 			if i > 0 {
 				w.b.WriteByte(',')
 			}
-			// An undefined element is null.
-			if e := v.elem(i); e == Undefined {
+			// An undefined element, and a function, is null.
+			if e := v.elem(i); e == Undefined || isFunction(e) {
 				w.b.WriteString("null")
 			} else if !w.value(e) {
 				return false
@@ -434,8 +434,8 @@ func (w *jsonWriter) value(v any) bool {
 		w.b.WriteByte('{')
 		first := true
 		for _, p := range v.props() {
-			// A property holding undefined is left out.
-			if p.value == Undefined {
+			// A property holding undefined or a function is left out.
+			if p.value == Undefined || isFunction(p.value) {
 				continue
 			}
 			if !first {
@@ -454,6 +454,12 @@ func (w *jsonWriter) value(v any) bool {
 		badArg(v)
 	}
 	return true
+}
+
+// isFunction reports whether v is a function value (see Function).
+func isFunction(v any) bool {
+	_, ok := v.(Function)
+	return ok
 }
 
 // push enters the array or object id, unless it is already being written.

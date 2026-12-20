@@ -360,3 +360,45 @@ func TestMapNullish(t *testing.T) {
 		t.Errorf("undefined: %v", got)
 	}
 }
+
+// TestConsoleFunction checks that a Function, the method of an object
+// literal (WSL-T-0037), prints as Node.js prints a method or an arrow
+// function, that JSON leaves it out, and that a nil interface value prints
+// as undefined.
+func TestConsoleFunction(t *testing.T) {
+	typ := &ObjectType{Props: []Prop{{Name: "f"}, {Name: "n"}, {Name: "g"}}}
+	o := &testObject{t: typ, vals: []any{Function{Name: "f", Length: 2}, 1.0, Function{Name: "g"}}}
+	nest := func(name string, v any) *testObject {
+		return &testObject{t: &ObjectType{Props: []Prop{{Name: name}}}, vals: []any{v}}
+	}
+	deep := nest("a", nest("b", nest("c", nest("o", o))))
+	var none Object
+	stdout, _ := captureOutput(t)
+	ConsoleLog(o)
+	ConsoleLog("%o", o)
+	ConsoleLog("%j", o)
+	ConsoleLog("%o", deep)
+	ConsoleLog(none)
+	stdio.flush()
+	want := "{ f: [Function: f], n: 1, g: [Function: g] }\n" +
+		"{\n  f: [Function: f] { [length]: 2, [name]: 'f' },\n  n: 1,\n  g: [Function: g] { [length]: 0, [name]: 'g' }\n}\n" +
+		"{\"n\":1}\n" +
+		"{\n  a: {\n    b: { c: { o: { f: [Function], n: 1, g: [Function] } } }\n  }\n}\n" +
+		"undefined\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// TestAs checks that As converts an interface value to the concrete type
+// it holds, and gives the zero value for another type or nil.
+func TestAs(t *testing.T) {
+	o := &testObject{}
+	var x any = o
+	if As[*testObject](x) != o {
+		t.Errorf("As of the held type")
+	}
+	if As[*testDerived](x) != nil || As[*testObject](nil) != nil {
+		t.Errorf("As of another type, or nil")
+	}
+}

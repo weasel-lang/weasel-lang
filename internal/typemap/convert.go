@@ -102,6 +102,13 @@ const (
 	// with e instanceof D: the thrown value is the object itself (see
 	// rt.Throw).
 	AssertClass
+	// IfaceToClass: a value of a behavioural interface to an object of a
+	// class, as asD(x) for a class with a cast function (a class of a
+	// hierarchy, see Class.SetCastName), else rt.As[*D](x). Rule 0, after
+	// the checker has narrowed the value with x instanceof D: the interface
+	// value holds the most-derived object (WSL-T-0037). Both are nil for
+	// a nil x.
+	IfaceToClass
 )
 
 var conversionNames = [...]string{
@@ -130,6 +137,7 @@ var conversionNames = [...]string{
 	ErrorUpcastNullable: "error-upcast-nullable",
 	ErrorDowncast:       "error-downcast",
 	AssertClass:         "assert-class",
+	IfaceToClass:        "iface-to-class",
 }
 
 func (c Conversion) String() string {
@@ -203,6 +211,12 @@ func Convert(from, to Rep) (Conversion, bool) {
 		case to.class.Inherits(from.class):
 			return Downcast, true
 		}
+	case from.Kind() == KindIface && to.Kind() == KindIface:
+		if from.iface.Implements(to.iface) {
+			return None, true
+		}
+	case from.Kind() == KindIface && to.Kind() == KindClass:
+		return IfaceToClass, true
 	case from.Kind() == KindOpt && from.Elem().Equal(to):
 		return UnwrapOpt, true
 	case to.Kind() == KindOpt && to.Elem().Equal(from):
@@ -290,6 +304,7 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 //	ErrorUpcastNullable func() *rt.Error { if o := x; o != nil { return &o.Error }; return nil }()
 //	ErrorDowncast     asD(x.Self())
 //	AssertClass       asD(x)
+//	IfaceToClass      asD(x), or rt.As[*D](x)
 //
 // NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
 // absent value: the caller must not pass an x whose evaluation has side
@@ -338,6 +353,11 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{method(x, "Self")}}
 	case AssertClass:
 		return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{x}}
+	case IfaceToClass:
+		if to.class.cast != "" {
+			return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{x}}
+		}
+		return &ast.CallExpr{Fun: runtimeType("As", to.GoType()), Args: []ast.Expr{x}}
 	case UpcastNullable, DowncastNullable, ErrorUpcastNullable:
 		o := ast.NewIdent("o")
 		var conv ast.Expr

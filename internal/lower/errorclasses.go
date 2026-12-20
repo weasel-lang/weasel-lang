@@ -272,6 +272,25 @@ func (l *lowerer) reportableRep(r typemap.Rep, seen map[any]bool) bool {
 			}
 		}
 		return true
+	case typemap.KindIface:
+		if seen[r.Iface()] {
+			return true
+		}
+		seen[r.Iface()] = true
+		classes, lits := l.implementers(r.Iface())
+		for _, info := range classes {
+			if !l.reportableRep(typemap.ClassRep(info.cls), seen) {
+				return false
+			}
+		}
+		for _, lit := range lits {
+			for _, f := range lit.fields {
+				if f.holdsFunction() && !l.printsFunction(lit, f) || !f.holdsFunction() && !l.reportableRep(f.member.Rep, seen) {
+					return false
+				}
+			}
+		}
+		return true
 	case typemap.KindClass:
 		c := r.Class()
 		if c.IsError() {

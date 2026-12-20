@@ -65,6 +65,13 @@ type Mapper struct {
 	// Class; classes lists them in the order they were mapped.
 	classTypes map[tsc.Type]*Class
 	classes    []*Class
+	// ifaceSyms maps the symbol of each behavioural interface mapped so
+	// far to its Iface, and ifaceTypes each of its types (an object
+	// literal's fresh and regular types share a symbol); ifaces lists
+	// them in the order they were mapped.
+	ifaceSyms  map[tsc.Symbol]*Iface
+	ifaceTypes map[tsc.Type]*Iface
+	ifaces     []*Iface
 	// namer names the shapes, once NameShapes has been called.
 	namer func(string) string
 }
@@ -76,7 +83,8 @@ type result struct {
 
 // New returns a Mapper for the types of c.
 func New(c *tsc.Checker) *Mapper {
-	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}, classTypes: map[tsc.Type]*Class{}}
+	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}, classTypes: map[tsc.Type]*Class{},
+		ifaceSyms: map[tsc.Symbol]*Iface{}, ifaceTypes: map[tsc.Type]*Iface{}}
 }
 
 // Of returns the representation of a stored value of type t: a variable,
@@ -167,6 +175,11 @@ func (m *Mapper) of(t tsc.Type) result {
 		// it (class Node { next: Node | null }).
 		return classResult(c)
 	}
+	if i := m.ifaceTypes[t]; i != nil {
+		// A behavioural interface, also one whose members are being
+		// mapped and refer to it (interface B { add(x: number): B }).
+		return ifaceResult(i)
+	}
 	if t.IsThisType() {
 		// The type of 'this' in a class's instance members: the class,
 		// which may be being mapped (a method returning this).
@@ -177,9 +190,16 @@ func (m *Mapper) of(t tsc.Type) result {
 		// null } does, directly or through other types.
 		return result{rep: Rep{kind: KindStruct, shape: m.recursive(s)}}
 	}
-	if m.pending[t] {
+	if m.pending[t] && t.Kind() != tsc.KindUnion {
 		// A recursive type such as type A = A[] or type F = (f: F) => void.
 		// It is not cached: the outer call reports it with its own subject.
+		//
+		// A union is mapped again instead: it can only refer to itself
+		// through one of its members, an object type, which this guards
+		// (tsc flattens unions), and a data shape that refers to itself
+		// through the union, as interface L { next: L | null } does, is
+		// supported (see building), whichever is mapped first: the union
+		// (from an object literal of type { next: L | null }) or L.
 		return result{err: &Unsupported{Subject: m.c.TypeToString(t), Reason: "recursive types are not supported yet"}}
 	}
 	m.pending[t] = true
@@ -314,9 +334,10 @@ func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
 	return rep, true
 }
 
-// object maps arrays, function types, the error types of ErrorName, and
-// data shapes (see shape); every other object type (tuples, classes,
-// behavioural interfaces, Map, …) is not supported yet.
+// object maps arrays, function types, the error types of ErrorName, the
+// program's classes, behavioural interfaces (see iface) and data shapes
+// (see shape); every other object type (tuples, Map, …) is not supported
+// yet.
 func (m *Mapper) object(t tsc.Type) result {
 	if IsErrorType(t) {
 		return result{rep: Error}
@@ -333,6 +354,9 @@ func (m *Mapper) object(t tsc.Type) result {
 			return m.because(t, elem.err)
 		}
 		return result{rep: ArrayOf(elem.rep)}
+	}
+	if IsBehavioural(m.c, t) {
+		return m.iface(t)
 	}
 	calls := m.c.CallSignatures(t)
 	if len(calls) == 0 && len(m.c.ConstructSignatures(t)) == 0 && !m.c.HasIndexSignatures(t) && t.Symbol().IsObjectShape() {

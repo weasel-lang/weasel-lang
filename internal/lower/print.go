@@ -73,6 +73,12 @@ type objectFacts struct {
 	// family returns the classes of the hierarchy of a class, or the class
 	// alone.
 	family func(*typemap.Class) []*typemap.Class
+	// printedIfaces holds the behavioural interfaces whose values the
+	// program may print, and printedLits the object literals whose
+	// objects it may print: those of a printed interface (see
+	// collectImplementers).
+	printedIfaces map[*typemap.Iface]bool
+	printedLits   map[*litInfo]bool
 	// orders holds, per shape, the property order of each of its object
 	// literals (field indices).
 	orders map[*typemap.Shape][][]int
@@ -111,6 +117,8 @@ func (l *lowerer) analyzeObjects() {
 	f := &objectFacts{
 		printed:        map[*typemap.Shape]bool{},
 		printedClasses: map[*typemap.Class]bool{},
+		printedIfaces:  map[*typemap.Iface]bool{},
+		printedLits:    map[*litInfo]bool{},
 		orders:         map[*typemap.Shape][][]int{},
 		sites:          map[*typemap.Shape][]spreadSite{},
 		adds:           map[*typemap.Shape]bool{},
@@ -157,6 +165,7 @@ func (l *lowerer) analyzeObjects() {
 				}
 				return
 			}
+			l.registerLit(n)
 			s := l.literalShape(n)
 			if s == nil {
 				return // reported by objectLiteral
@@ -194,7 +203,49 @@ func (l *lowerer) analyzeObjects() {
 		}
 	})
 	l.reportErrorClasses()
+	l.collectImplementers()
 	l.decideOrders()
+}
+
+// collectImplementers adds the objects that a value of each printed
+// behavioural interface may hold to the printed ones: every class whose
+// objects TypeScript lets be assigned to the interface (and its
+// subclasses), and every object literal whose type does. That is more
+// than flows into it, but never less: every value that does has such a
+// type. Their properties are printed too, which may print more
+// interfaces, hence the fixed point.
+func (l *lowerer) collectImplementers() {
+	f := l.objs
+	done := map[*typemap.Iface]bool{}
+	for {
+		var todo []*typemap.Iface
+		for _, i := range l.m.Ifaces() {
+			if f.printedIfaces[i] && !done[i] {
+				todo = append(todo, i)
+			}
+		}
+		if len(todo) == 0 {
+			return
+		}
+		for _, i := range todo {
+			done[i] = true
+			classes, lits := l.implementers(i)
+			for _, info := range classes {
+				f.collectPrinted(typemap.ClassRep(info.cls))
+			}
+			for _, lit := range lits {
+				if f.printedLits[lit] {
+					continue
+				}
+				f.printedLits[lit] = true
+				for _, fld := range lit.fields {
+					if !fld.holdsFunction() {
+						f.collectPrinted(fld.member.Rep)
+					}
+				}
+			}
+		}
+	}
 }
 
 // spreadSiteOf returns the site of the spread literal n, which builds
@@ -489,6 +540,8 @@ func (f *objectFacts) collectPrinted(r typemap.Rep) {
 		for _, fld := range s.Fields() {
 			f.collectPrinted(fld.Rep)
 		}
+	case typemap.KindIface:
+		f.printedIfaces[r.Iface()] = true // see collectImplementers
 	case typemap.KindClass:
 		if f.printedClasses[r.Class()] {
 			return
@@ -602,6 +655,10 @@ func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 		}
 	case typemap.KindClass:
 		if !l.objs.printedClasses[r.Class()] {
+			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
+		}
+	case typemap.KindIface:
+		if !l.objs.printedIfaces[r.Iface()] {
 			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
 		}
 	}
@@ -733,6 +790,12 @@ func printedAccessors(info *classInfo) []typemap.Member {
 // extra) and its methods JSObject, JSProp and, if ordered, JSOrder (see
 // printDecls).
 func (l *lowerer) objectDecls(goName, name string, fields []typemap.Field, extra []ast.Expr, ordered bool) []ast.Decl {
+	return l.objectDeclsWith(goName, name, fields, extra, ordered, nil)
+}
+
+// objectDeclsWith is objectDecls, with the values that JSProp returns for
+// the properties in values instead of their fields.
+func (l *lowerer) objectDeclsWith(goName, name string, fields []typemap.Field, extra []ast.Expr, ordered bool, values map[int]ast.Expr) []ast.Decl {
 	var out []ast.Decl
 	table := l.pkg.Fresh(goName + "_js")
 	var props []ast.Expr
@@ -778,9 +841,13 @@ func (l *lowerer) objectDecls(goName, name string, fields []typemap.Field, extra
 		if f.Hidden {
 			continue // never read: the runtime skips a hidden property
 		}
+		var v ast.Expr = &ast.SelectorExpr{X: ident("o"), Sel: ident(f.GoName)}
+		if x, ok := values[i]; ok {
+			v = x
+		}
 		cases = append(cases, &ast.CaseClause{
 			List: []ast.Expr{intLit(int64(i))},
-			Body: []ast.Stmt{ret(&ast.SelectorExpr{X: ident("o"), Sel: ident(f.GoName)})},
+			Body: []ast.Stmt{ret(v)},
 		})
 	}
 	out = append(out, method(typemap.PropMethod, []*ast.Field{{Names: []*ast.Ident{ident("i")}, Type: ident("int")}}, ident("any"),

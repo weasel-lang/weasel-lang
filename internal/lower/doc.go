@@ -421,6 +421,27 @@
 // uncaught object with its properties as Node.js does
 // (reportErrorClasses).
 //
+// # Behavioural interfaces
+//
+// An interface with methods (ifaces.go, WSL-T-0037) is a Go interface: a
+// method per method signature, a getter and (unless readonly) a setter per
+// data property (typemap.Iface). Its values hold the most-derived object:
+// a class's object converts as x.self.(I) in a hierarchy and I(x)
+// otherwise, nil-safe, once the class is known to satisfy the interface
+// (satisfies: the same Go names and representations for its methods and
+// accessors; a field gets a synthesized getter and setter on the class
+// that declares it, fieldAccessor; a missing optional property a getter
+// giving undefined, absentMember). An object literal whose type is a
+// behavioural interface is a struct per literal (litInfo), its methods
+// closures in fields that its Go methods call. Property reads call the
+// getter, writes and compound assignments go through accessorAssign as for
+// a class's accessors, calls call the Go method, instanceof and Rule 0
+// test and convert the held object (asC, rt.As), and === compares the
+// interface values (or, between unrelated interfaces, Go any). Printing
+// prints the held object; the objects a printed interface may hold are
+// every class and literal whose type is assignable to it
+// (collectImplementers), and a literal's method prints as rt.Function.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

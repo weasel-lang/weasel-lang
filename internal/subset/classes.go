@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/scanner"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
@@ -178,8 +179,11 @@ func (v *validator) constructorDeclaration(n *ast.Node) bool {
 // not optional, and then as a function (no overloads, async, generators or
 // type parameters).
 func (v *validator) methodDeclaration(n *ast.Node) bool {
+	if n.Parent != nil && n.Parent.Kind == ast.KindObjectLiteralExpression {
+		return v.literalMethod(n)
+	}
 	if n.Parent == nil || n.Parent.Kind != ast.KindClassDeclaration {
-		return v.reject(n, "Methods in object literals are not supported yet.")
+		return v.reject(n, "Methods are supported only in classes and object literals.")
 	}
 	if !v.memberName(n, true) {
 		return false
@@ -196,6 +200,9 @@ func (v *validator) methodDeclaration(n *ast.Node) bool {
 // accessorDeclaration checks a getter or setter: an instance member with a
 // plain name, checked as a function.
 func (v *validator) accessorDeclaration(n *ast.Node) bool {
+	if p := n.Parent; p != nil && (p.Kind == ast.KindInterfaceDeclaration || p.Kind == ast.KindTypeLiteral) {
+		return v.reject(n, "Getters and setters in interfaces and object types are not supported yet: declare a property instead, as in 'readonly %s: …'.", scanner.GetTextOfNode(n.Name()))
+	}
 	if n.Parent == nil || n.Parent.Kind != ast.KindClassDeclaration {
 		return v.reject(n, "Getters and setters in object literals are not supported yet.")
 	}
@@ -233,7 +240,9 @@ func (v *validator) memberModifier(n *ast.Node) bool {
 // constructor of a class.
 func isClassMember(n *ast.Node) bool {
 	switch n.Kind {
-	case ast.KindPropertyDeclaration, ast.KindMethodDeclaration, ast.KindGetAccessor, ast.KindSetAccessor, ast.KindConstructor:
+	case ast.KindMethodDeclaration:
+		return n.Parent == nil || n.Parent.Kind != ast.KindObjectLiteralExpression
+	case ast.KindPropertyDeclaration, ast.KindGetAccessor, ast.KindSetAccessor, ast.KindConstructor:
 		return true
 	}
 	return false
@@ -420,6 +429,15 @@ func (v *validator) instanceOfClass(n *ast.Node, cls tsc.Symbol) bool {
 		r.Kind() == typemap.KindNullish && r.Elem().Kind() == typemap.KindError) {
 		return false // an error, which may be an object of the subclass
 	}
+	if _, ok := v.ifaceOf(t); ok {
+		// A value of a behavioural interface, which may hold an object of
+		// the class if the class's objects are values of the interface;
+		// otherwise TypeScript narrows it to an intersection.
+		if !v.c.IsTypeAssignableTo(v.c.DeclaredTypeOfSymbol(cls), v.c.NonNullableType(t)) {
+			v.report(diag.UnsupportedSyntax, b.Left, "'instanceof %s' on a value of type '%s' is not supported yet: an object of '%s' is not a value of '%s', so TypeScript narrows the value to an intersection of the two, which weasel-ts does not support.", cls.Name(), v.str(t), cls.Name(), v.str(v.c.NonNullableType(t)))
+		}
+		return false
+	}
 	if c, ok := v.classOf(t); !ok || !c.Inherits(want.Class()) && !want.Class().Inherits(c) {
 		v.report(diag.UnsupportedSyntax, b.Left, "'instanceof %s' on a value of type '%s' is not supported: it is never an instance of '%s'. 'instanceof' with a class is supported on a value of that class, of one of its base classes or of one of its subclasses, which may be null or undefined, and on a caught exception.", cls.Name(), v.str(t), cls.Name())
 	}
@@ -466,7 +484,15 @@ func (v *validator) thisKeyword(n *ast.Node) bool {
 			continue
 		case ast.KindFunctionDeclaration, ast.KindFunctionExpression, ast.KindSourceFile:
 			return v.reject(n, "'this' is supported only in a class's constructor, methods, accessors and field initializers, and in arrow functions inside them.")
-		case ast.KindPropertyDeclaration, ast.KindMethodDeclaration, ast.KindGetAccessor, ast.KindSetAccessor, ast.KindConstructor:
+		case ast.KindMethodDeclaration, ast.KindGetAccessor, ast.KindSetAccessor:
+			if p.Parent != nil && p.Parent.Kind == ast.KindObjectLiteralExpression {
+				return v.reject(n, "'this' in a method of an object literal is not supported: weasel-ts compiles the method to a Go closure, which does not see the object (and JavaScript would call it with another 'this' where the method is read without being called). Use a variable that holds the object, or a class.")
+			}
+			if !isClassMember(p) {
+				break
+			}
+			fallthrough
+		case ast.KindPropertyDeclaration, ast.KindConstructor:
 			if ast.HasStaticModifier(p) {
 				return v.reject(n, "'this' in a static member is not supported yet: name the class instead.")
 			}

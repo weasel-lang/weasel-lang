@@ -545,3 +545,18 @@ func (m *Mapper) nameStatics(c *Class) {
 
 // Classes returns the classes mapped so far, in the order they were mapped.
 func (m *Mapper) Classes() []*Class { return slices.Clone(m.classes) }
+
+// NameTaken reports whether the Go name goName is taken among the method
+// and field names of c's struct: by a member of c or of one of its bases,
+// by a name generated code gives (self, JSObject, …), or by ReserveName.
+func (c *Class) NameTaken(goName string) bool { return c.scope != nil && c.scope.Taken(goName) }
+
+// ReserveName takes the Go name goName among the names of c's struct, for
+// a method that the lowering adds to it (the getter or setter through which
+// a behavioural interface reaches a field, WSL-T-0037), so that no
+// subclass mapped later takes it.
+func (c *Class) ReserveName(goName string) {
+	if c.scope != nil {
+		c.scope.Reserve(goName)
+	}
+}

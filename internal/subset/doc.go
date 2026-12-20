@@ -41,8 +41,8 @@
 // blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
 // property access, WSL-T-0031, printing objects, WSL-T-0032,
 // destructuring, object spread and optional chaining, WSL-T-0033,
-// classes, WSL-T-0034, single inheritance, WSL-T-0035, and subclasses of
-// Error, WSL-T-0036).
+// classes, WSL-T-0034, single inheritance, WSL-T-0035, subclasses of
+// Error, WSL-T-0036, and behavioural interfaces, WSL-T-0037).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -198,6 +198,28 @@
 //     those of new Error(…) (errorArguments). Printing an object of such a
 //     class, alone or inside an array or object, is rejected as for errors
 //     (WSL2003);
+//   - behavioural interfaces (ifaces.go, WSL-T-0037): interfaces and object
+//     types may declare method signatures (methodSignature: a plain name,
+//     not optional, not generic, not toString, valueOf or toJSON), and an
+//     interface may extend the program's interfaces and type aliases
+//     (heritage; not a class, a library type or a generic one). Object
+//     literals may have methods (literalMethod), checked as functions,
+//     without 'this' (thisKeyword) or 'super'; a literal whose type is a
+//     behavioural interface may not spread. On a value of such an
+//     interface, a method is only called (decision D: neither read nor
+//     assigned), a data property is read and assigned, but not as the
+//     target of a destructuring assignment (ifaceMember), and 'x
+//     instanceof C' is allowed where C's objects are values of the
+//     interface (else TypeScript narrows to an intersection). Printing such
+//     a value is allowed where every object it may hold can be printed
+//     (ifacePrintable): every class, and every object literal, whose type
+//     TypeScript lets be assigned to the interface; a literal's method
+//     prints as [Function: m] where its name is known
+//     (tsc.Checker.StaticFunctionName), and so does a property holding a
+//     function that the program never assigns through an interface the
+//     literal could flow into (assignedThrough). Whether a class's object
+//     can be a value of the interface, and assignments between interfaces
+//     and data shapes, are the lowering's to report;
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the

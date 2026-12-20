@@ -449,3 +449,16 @@ func (s Symbol) IsInDeclarationFile() bool {
 	}
 	return false
 }
+
+// IsReadonlySymbol reports whether s is a readonly property (readonly p: T,
+// a property of a Readonly<T>, a getter without a setter, …), which
+// TypeScript does not let the program assign.
+func (c *Checker) IsReadonlySymbol(s Symbol) bool {
+	return !s.IsZero() && c.c.IsReadonlySymbol(s.s)
+}
+
+// IsTypeAssignableTo reports whether a value of type source may be
+// assigned where type target is expected, as tsc checks an assignment.
+func (c *Checker) IsTypeAssignableTo(source, target Type) bool {
+	return !source.IsZero() && !target.IsZero() && c.c.IsTypeAssignableTo(source.t, target.t)
+}

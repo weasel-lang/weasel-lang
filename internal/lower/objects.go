@@ -64,14 +64,16 @@ func (l *lowerer) registerShapes() {
 	l.analyzeObjects()
 }
 
-// shapeDecls returns the struct declarations of the shapes that the
-// generated code uses, in the order the shapes were mapped, followed by the
-// declarations that let the runtime print the objects of those that the
-// program may print (printDecls). Declaring one struct can use another (a
-// field's type), hence the fixed point.
+// shapeDecls returns the declarations of the Go interfaces of the
+// behavioural interfaces and the structs of the shapes that the generated
+// code uses, in the order they were mapped, followed by the declarations
+// that let the runtime print the objects of the shapes that the program may
+// print (printDecls). Declaring one struct or interface can use another (a
+// field's or method's type), hence the fixed point.
 func (l *lowerer) shapeDecls() []ast.Decl {
-	shapes := l.m.Shapes()
+	shapes, ifaces := l.m.Shapes(), l.m.Ifaces()
 	done := make([]*ast.GenDecl, len(shapes))
+	idone := make([]*ast.GenDecl, len(ifaces))
 	for changed := true; changed; {
 		changed = false
 		for i, s := range shapes {
@@ -84,8 +86,23 @@ func (l *lowerer) shapeDecls() []ast.Decl {
 				changed = true
 			}
 		}
+		for i, f := range ifaces {
+			if idone[i] == nil && f.Used() {
+				d := f.GoDecl()
+				if n, ok := f.Decl.(*tsast.Node); ok {
+					d = at(l, d, n)
+				}
+				idone[i] = d
+				changed = true
+			}
+		}
 	}
 	var out []ast.Decl
+	for _, d := range idone {
+		if d != nil {
+			out = append(out, d)
+		}
+	}
 	var declared []*typemap.Shape
 	for i, d := range done {
 		if d != nil {
@@ -138,20 +155,10 @@ func (l *lowerer) objectLiteral(n *tsast.Node) value {
 	}
 	nodes := make([]*tsast.Node, len(props))
 	for i, p := range props {
-		if p.Kind == tsast.KindShorthandPropertyAssignment {
-			nodes[i] = p.Name()
-		} else {
-			nodes[i] = p.Initializer()
-		}
+		nodes[i] = propertyValueNode(p)
 	}
 	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
-		var v value
-		if props[i].Kind == tsast.KindShorthandPropertyAssignment {
-			v = l.referenceTo(l.c.ShorthandAssignmentValueSymbol(props[i]), e)
-		} else {
-			v = l.expr(e)
-		}
-		return l.convert(v, fields[i].Rep, e)
+		return l.propertyValue(props[i], e, fields[i].Rep)
 	})
 	lit := &ast.CompositeLit{Type: shape.TypeName()}
 	for i, f := range fields {
@@ -169,7 +176,7 @@ func (l *lowerer) objectLiteral(n *tsast.Node) value {
 // is a data shape, else that of the literal's own type.
 func (l *lowerer) literalRep(n *tsast.Node) typemap.Rep {
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
-		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindStruct {
+		if r, err := l.m.Of(ctx); err == nil && (present(r).Kind() == typemap.KindStruct || present(r).Kind() == typemap.KindIface) {
 			return present(r)
 		}
 	}
@@ -256,10 +263,11 @@ func isShapeType(c *tsc.Checker, t tsc.Type) bool {
 	return t.Kind() == tsc.KindObject && s.IsObjectShape() && !s.IsInDeclarationFile() && !c.IsArrayType(t) && len(c.CallSignatures(t)) == 0
 }
 
-// involvesShape reports whether r is or contains a Struct or a Class.
+// involvesShape reports whether r is or contains a Struct, a Class or an
+// Iface.
 func involvesShape(r typemap.Rep) bool {
 	switch r.Kind() {
-	case typemap.KindStruct, typemap.KindClass:
+	case typemap.KindStruct, typemap.KindClass, typemap.KindIface:
 		return true
 	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
 		return involvesShape(r.Elem())
@@ -290,6 +298,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
 	}
+	if involvesIface(from) || involvesIface(to) {
+		l.ifaceRule5(node, src, dst, from, to)
+		return
+	}
 	fn, tn := relatedClasses(from, to)
 	if fn != "" {
 		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: an object of the class '%s' can be used as one of '%s' (weasel-ts converts it to the part of its Go struct that is the other class's), but not inside an array or another value, which JavaScript shares as it is: its Go value holds the objects as '%s', which cannot also be the same value holding them as '%s'. Give the array (or value) the type it is used with from the start, such as '%s'.", src, dst, fn, tn, fn, tn, dst)
@@ -308,6 +320,42 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 		return
 	}
 	l.unsupported(node, "%s", rule5Message(src, dst, name, to))
+}
+
+// involvesIface reports whether r is or contains an Iface.
+func involvesIface(r typemap.Rep) bool {
+	switch r.Kind() {
+	case typemap.KindIface:
+		return true
+	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
+		return involvesIface(r.Elem())
+	case typemap.KindFunc:
+		for _, p := range r.Params() {
+			if involvesIface(p) {
+				return true
+			}
+		}
+		return involvesIface(r.Result())
+	}
+	return false
+}
+
+// ifaceRule5 reports the value node, of type src and representation from,
+// flowing into a slot of type dst and representation to, one of which is
+// or contains a behavioural interface, where weasel-ts has no conversion
+// (see rule5).
+func (l *lowerer) ifaceRule5(node *tsast.Node, src, dst string, from, to typemap.Rep) {
+	fi, ti := presentIface(from), presentIface(to)
+	switch {
+	case ti != nil && from.Kind() != typemap.KindArray && innerShape(from) != nil:
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: weasel-ts represents an object of a data shape by a Go struct without methods, which cannot be a value of a behavioural interface (WSL-A-0003 rule 5). Write the object literal where the interface is its type, as in 'const o: %s = { … }'.", src, dst, dst)
+	case fi != nil && ti != nil:
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported yet: weasel-ts represents each behavioural interface by a Go interface, and a value of the first is one of the second only where it has each member of the second with the same Go type (a readonly property where the second lets it be assigned, a property or method of another type, or a method returning 'this' are not). Give the interfaces the same members, or let one extend the other without redeclaring them.", src, dst)
+	case from.Kind() == typemap.KindArray || to.Kind() == typemap.KindArray || from.Kind() == typemap.KindFunc || to.Kind() == typemap.KindFunc:
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: an object can be used as a value of a behavioural interface (weasel-ts converts it to a Go interface value), but not inside an array, a function or another value, which JavaScript shares as it is: its Go value holds the objects in their own representation. Give the array (or value) the type it is used with from the start, such as '%s'.", src, dst, dst)
+	default:
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: weasel-ts represents a value of a behavioural interface by a Go interface, which does not convert to a data shape or a class other than by 'instanceof' (WSL-A-0003 rule 5).", src, dst)
+	}
 }
 
 // involvesClass reports whether r is or contains a Class.

@@ -52,7 +52,13 @@
 // by AddMapped where object spread copies another object's order). A
 // pointer to the part of an object that is its base class's (a subclass's
 // struct embeds its base's) is a SelfObject: it prints, and is identified
-// for circular references, as the object itself. Arrays of more than six entries are laid out in columns by
+// for circular references, as the object itself. A value of a behavioural
+// interface arrives as the object it holds, or as a nil interface, which
+// prints as undefined. A method of an object literal is a property that
+// holds a Function, its name and length, which prints as Node.js prints a
+// function ([Function: m], and its length and name with %o) and which
+// JSON.stringify leaves out. As converts a value of a behavioural
+// interface to an object of a class. Arrays of more than six entries are laid out in columns by
 // the display width of the entries, which the runtime knows only for ASCII
 // and the characters from U+00A0 to U+052F; another character traps there.
 //

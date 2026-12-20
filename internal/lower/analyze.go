@@ -294,6 +294,9 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
 	calls := false
 	walkExpr(n, func(e *tsast.Node) bool {
+		if isLiteralMethod(e) {
+			return false // defining a method runs none of it
+		}
 		switch e.Kind {
 		case tsast.KindArrowFunction:
 			return false // defining a function runs none of it
@@ -313,8 +316,8 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 			if write, _ := writeKind(e); write {
 				out[heap] = true
 			}
-			if classAccess(a.c, e) == accessAccessor {
-				calls = true // a getter or setter
+			if classAccess(a.c, e) == accessAccessor || isIfaceType(a.c, a.c.TypeAtLocation(e.Expression())) {
+				calls = true // a getter or setter (of a class, or of an interface's object)
 				out[heap] = true
 			}
 		case tsast.KindIdentifier:
@@ -347,6 +350,9 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
 	var visit func(e *tsast.Node) bool
 	visit = func(e *tsast.Node) bool {
+		if isLiteralMethod(e) {
+			return false
+		}
 		switch e.Kind {
 		case tsast.KindPropertyAccessExpression:
 			switch classAccess(a.c, e) {
@@ -433,7 +439,7 @@ func unreachable(n *tsast.Node) bool {
 		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
 			return false
 		}
-		if isFunctionMember(p) {
+		if isFunctionMember(p) || isLiteralMethod(p) {
 			return false
 		}
 	}
@@ -448,7 +454,7 @@ func container(n *tsast.Node) *tsast.Node {
 		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
 			return p
 		}
-		if isFunctionMember(p) {
+		if isFunctionMember(p) || isLiteralMethod(p) {
 			return p
 		}
 	}
@@ -461,12 +467,21 @@ func container(n *tsast.Node) *tsast.Node {
 // constructor. A static field's initializer runs in the top-level code.
 func isFunctionMember(n *tsast.Node) bool {
 	switch n.Kind {
-	case tsast.KindMethodDeclaration, tsast.KindConstructor, tsast.KindGetAccessor, tsast.KindSetAccessor:
+	case tsast.KindMethodDeclaration:
+		return !isLiteralMethod(n)
+	case tsast.KindConstructor, tsast.KindGetAccessor, tsast.KindSetAccessor:
 		return true
 	case tsast.KindPropertyDeclaration:
 		return !tsast.HasStaticModifier(n)
 	}
 	return false
+}
+
+// isLiteralMethod reports whether n is a method of an object literal
+// (o = { m() { … } }): a function value, created where the literal is
+// evaluated, as an arrow function is.
+func isLiteralMethod(n *tsast.Node) bool {
+	return n.Kind == tsast.KindMethodDeclaration && n.Parent != nil && n.Parent.Kind == tsast.KindObjectLiteralExpression
 }
 
 // memberAccess classifies a property access as classAccess does.

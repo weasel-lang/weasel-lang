@@ -71,6 +71,9 @@ const (
 	// KindClass is *C, for the instance type of a class the program
 	// declares (WSL-A-0003 Classes). Class says which class. A reference.
 	KindClass
+	// KindIface is the Go interface I of a behavioural interface
+	// (WSL-A-0003 rule 1). Iface says which. A reference: nil is absent.
+	KindIface
 )
 
 var kindNames = [...]string{
@@ -91,6 +94,7 @@ var kindNames = [...]string{
 	KindUnknown:         "unknown",
 	KindStruct:          "struct",
 	KindClass:           "class",
+	KindIface:           "iface",
 }
 
 func (k Kind) String() string {
@@ -118,6 +122,8 @@ type Rep struct {
 	shape *Shape
 	// class is the class of a KindClass.
 	class *Class
+	// iface is the interface of a KindIface.
+	iface *Iface
 }
 
 // The representations without components.
@@ -246,11 +252,12 @@ func (r Rep) Result() Rep {
 }
 
 // IsReference reports whether r is a reference representation, whose absent
-// value (undefined) is Go's nil: Array, Func, Error, Struct and Class. A
+// value (undefined) is Go's nil: Array, Func, Error, Struct, Class and
+// Iface. A
 // T | undefined over a reference representation is represented by the
 // reference itself.
 func (r Rep) IsReference() bool {
-	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError || r.kind == KindStruct || r.kind == KindClass
+	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError || r.kind == KindStruct || r.kind == KindClass || r.kind == KindIface
 }
 
 // Shape returns the struct of a Struct representation, or nil for other
@@ -291,6 +298,8 @@ func (r Rep) Equal(o Rep) bool {
 		return r.shape == o.shape
 	case KindClass:
 		return r.class == o.class
+	case KindIface:
+		return r.iface == o.iface
 	case KindFunc:
 		if len(r.params) != len(o.params) || r.rest != o.rest || !r.result.Equal(*o.result) {
 			return false
@@ -327,6 +336,8 @@ func (r Rep) GoType() ast.Expr {
 		return &ast.StarExpr{X: r.shape.TypeName()}
 	case KindClass:
 		return &ast.StarExpr{X: r.class.TypeName()}
+	case KindIface:
+		return r.iface.TypeName()
 	case KindFunc:
 		ft := &ast.FuncType{Params: &ast.FieldList{}}
 		for _, p := range r.params {
@@ -364,6 +375,8 @@ func (r Rep) write(b *strings.Builder) {
 		b.WriteString("*" + r.shape.GoName())
 	case KindClass:
 		b.WriteString("*" + r.class.GoName())
+	case KindIface:
+		b.WriteString(r.iface.GoName())
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:
@@ -416,6 +429,8 @@ func (r Rep) describe(b *strings.Builder) {
 		b.WriteString("*" + r.shape.GoName())
 	case KindClass:
 		b.WriteString("*" + r.class.GoName())
+	case KindIface:
+		b.WriteString(r.iface.GoName())
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:

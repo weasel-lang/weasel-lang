@@ -79,6 +79,9 @@ type classInfo struct {
 	// subclass overrides (elsewhere), or ""; virtual lists those members.
 	iface   string
 	virtual []typemap.Member
+	// synth holds the getters and setters through which behavioural
+	// interfaces reach the class's fields (see ifaces.go).
+	synth []synthAccessor
 }
 
 // thisName is the Go name of 'this' in a constructor, method or accessor.
@@ -692,6 +695,9 @@ func (l *lowerer) instanceOfClass(n *tsast.Node, info *classInfo) value {
 		e := l.errorRef(v, b.Left)
 		self := methodCall(operand(e.x, precPrimary), "Self")
 		return value{x: binary(&ast.CallExpr{Fun: ident(info.cls.CastName()), Args: []ast.Expr{self}}, token.NEQ, ident("nil")), rep: typemap.Bool}
+	case presentIface(v.rep) != nil:
+		v.x = x
+		return l.instanceOfIface(v, info)
 	case v.rep.Kind() == typemap.KindClass && v.rep.Class().Inherits(info.cls):
 		return value{x: binary(x, token.NEQ, ident("nil")), rep: typemap.Bool}
 	case v.rep.Kind() == typemap.KindNullish && v.rep.Elem().Kind() == typemap.KindClass && v.rep.Elem().Class().Inherits(info.cls):
@@ -717,56 +723,85 @@ func (l *lowerer) staticTarget(n *tsast.Node, info *classInfo, mem typemap.Membe
 	return &target{node: n, rep: mem.Rep, sym: heap, name: mem.GoName, static: true}, pre
 }
 
+// accessor is a property that is read and written through Go methods: an
+// accessor of a class (classAccessor), or a data property of a behavioural
+// interface (ifaceAccessor, see ifaces.go).
+type accessor struct {
+	// rep is the representation of the property's value: the getter's
+	// result and the setter's parameter.
+	rep typemap.Rep
+	// recv lowers the object of an access.
+	recv func(node *tsast.Node) value
+	// get and set return the callees of the getter and of the setter on
+	// obj, the lowered object of the access whose object is recvNode.
+	get, set func(obj ast.Expr, recvNode *tsast.Node) ast.Expr
+}
+
+// classAccessor returns the accessor of the member mem, an accessor of the
+// class info (calls dispatch as virtualSel decides).
+func (l *lowerer) classAccessor(info *classInfo, mem typemap.Member) accessor {
+	return accessor{
+		rep:  mem.Rep,
+		recv: func(node *tsast.Node) value { return l.classRecv(node, info) },
+		get: func(obj ast.Expr, recvNode *tsast.Node) ast.Expr {
+			return l.virtualSel(obj, recvNode, info, mem, mem.GoName)
+		},
+		set: func(obj ast.Expr, recvNode *tsast.Node) ast.Expr {
+			return l.virtualSel(obj, recvNode, info, mem, mem.SetGoName)
+		},
+	}
+}
+
 // accessorAssign lowers the assignment or compound assignment n of the
-// accessor lhs (o.x) of an object of a class: JavaScript evaluates o, then
-// (for a compound assignment) calls the getter, evaluates the right-hand
-// side, combines, and calls the setter. As a statement, o.x = v is
-// o.set_x(v), with o pinned if v may assign it (see operands); otherwise o
-// goes into a temporary unless it is a variable that the right-hand side
-// cannot assign, and the getter's value and the result into temporaries.
-// The assignment's value is the value given to the setter.
-func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, info *classInfo, mem typemap.Member, asValue bool) ([]ast.Stmt, value) {
+// accessor lhs (o.x): JavaScript evaluates o, then (for a compound
+// assignment) calls the getter, evaluates the right-hand side, combines,
+// and calls the setter. As a statement, o.x = v is o.set_x(v), with o
+// pinned if v may assign it (see operands); otherwise o goes into a
+// temporary unless it is a variable that the right-hand side cannot
+// assign, and the getter's value and the result into temporaries. The
+// assignment's value is the value given to the setter.
+func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, acc accessor, asValue bool) ([]ast.Stmt, value) {
 	if op == tsast.KindEqualsToken && !asValue {
 		vals := l.operands([]*tsast.Node{lhs.Expression(), rhs}, func(i int, x *tsast.Node) value {
 			if i == 0 {
-				return l.classRecv(x, info)
+				return acc.recv(x)
 			}
-			return l.convert(l.expr(x), mem.Rep, x)
+			return l.convert(l.expr(x), acc.rep, x)
 		})
-		call := &ast.CallExpr{Fun: l.virtualSel(vals[0].x, lhs.Expression(), info, mem, mem.SetGoName), Args: []ast.Expr{l.typed(vals[1], mem.Rep, rhs)}}
+		call := &ast.CallExpr{Fun: acc.set(vals[0].x, lhs.Expression()), Args: []ast.Expr{l.typed(vals[1], acc.rep, rhs)}}
 		return []ast.Stmt{at(l, &ast.ExprStmt{X: call}, n)}, value{}
 	}
-	obj, pre := l.accessorObject(lhs, rhs, info)
+	obj, pre := l.accessorObject(lhs, rhs, acc)
 	var v value
 	if op == tsast.KindEqualsToken {
-		v = l.convert(l.expr(rhs), mem.Rep, rhs)
+		v = l.convert(l.expr(rhs), acc.rep, rhs)
 	} else {
 		cur := l.scope.Fresh("cur")
-		get := &ast.CallExpr{Fun: l.virtualSel(obj, lhs.Expression(), info, mem, mem.GoName)}
-		pre = append(pre, at(l, assignStmt(ident(cur), token.DEFINE, l.narrowRead(lhs, get, mem.Rep, false).x), n))
+		get := &ast.CallExpr{Fun: acc.get(obj, lhs.Expression())}
+		pre = append(pre, at(l, assignStmt(ident(cur), token.DEFINE, l.narrowRead(lhs, get, acc.rep, false).x), n))
 		curRep := l.valueRepOf(l.typeAt(lhs), lhs)
-		v = l.convert(l.combine(op, value{x: ident(cur), rep: curRep, pure: true}, rhs), mem.Rep, n)
+		v = l.convert(l.combine(op, value{x: ident(cur), rep: curRep, pure: true}, rhs), acc.rep, n)
 	}
 	tmp := l.scope.Fresh("v")
-	pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, mem.Rep, n)), n))
-	pre = append(pre, at(l, &ast.ExprStmt{X: &ast.CallExpr{Fun: l.virtualSel(obj, lhs.Expression(), info, mem, mem.SetGoName), Args: []ast.Expr{ident(tmp)}}}, n))
+	pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, acc.rep, n)), n))
+	pre = append(pre, at(l, &ast.ExprStmt{X: &ast.CallExpr{Fun: acc.set(obj, lhs.Expression()), Args: []ast.Expr{ident(tmp)}}}, n))
 	if !asValue {
 		return []ast.Stmt{at(l, &ast.BlockStmt{List: pre}, n)}, value{}
 	}
-	return pre, value{x: ident(tmp), rep: mem.Rep}
+	return pre, value{x: ident(tmp), rep: acc.rep}
 }
 
 // accessorObject evaluates the object of the accessor access n (o.x), whose
 // accessor is used after rhs (if not nil) is evaluated, into an expression
 // that can be used more than once: the object's variable, unless rhs may
 // assign it, else a temporary.
-func (l *lowerer) accessorObject(n, rhs *tsast.Node, info *classInfo) (ast.Expr, []ast.Stmt) {
+func (l *lowerer) accessorObject(n, rhs *tsast.Node, acc accessor) (ast.Expr, []ast.Stmt) {
 	writes := map[tsc.Symbol]bool{}
 	if rhs != nil {
 		writes = l.a.mayWrite(rhs)
 	}
 	recvNode := n.Expression()
-	recv := l.classRecv(recvNode, info)
+	recv := acc.recv(recvNode)
 	if recv.pure && isIdent(recv.x) && !intersects(l.a.readsUnordered(recvNode), writes) || skipParens(recvNode).Kind == tsast.KindSuperKeyword {
 		// super is this.B, which nothing assigns (and copying it would
 		// copy the struct).
@@ -779,23 +814,23 @@ func (l *lowerer) accessorObject(n, rhs *tsast.Node, info *classInfo) (ast.Expr,
 // accessorInc lowers ++ or -- on the accessor operand (o.x): the object
 // once, the getter, then the setter with the value plus or minus one. With
 // asValue, the old value (postfix) or the new one (prefix) is the result.
-func (l *lowerer) accessorInc(n, operand *tsast.Node, info *classInfo, mem typemap.Member, asValue bool) ([]ast.Stmt, value) {
+func (l *lowerer) accessorInc(n, operand *tsast.Node, acc accessor, asValue bool) ([]ast.Stmt, value) {
 	op := unaryOperator(n)
 	arith := tsast.KindPlusToken
 	if op == tsast.KindMinusMinusToken {
 		arith = tsast.KindMinusToken
 	}
-	obj, stmts := l.accessorObject(operand, nil, info)
+	obj, stmts := l.accessorObject(operand, nil, acc)
 	old := l.scope.Fresh("old")
-	get := &ast.CallExpr{Fun: l.virtualSel(obj, operand.Expression(), info, mem, mem.GoName)}
-	cur := l.convert(l.narrowRead(operand, get, mem.Rep, false), typemap.Float64, operand)
+	get := &ast.CallExpr{Fun: acc.get(obj, operand.Expression())}
+	cur := l.convert(l.narrowRead(operand, get, acc.rep, false), typemap.Float64, operand)
 	stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, cur.x), n))
 	one := value{x: &ast.BasicLit{Kind: token.INT, Value: "1"}, rep: typemap.Float64, k: newNumConst(1), pure: true}
 	next := l.arith(arith, value{x: ident(old), rep: typemap.Float64}, one)
 	nv := l.scope.Fresh("next")
 	stmts = append(stmts, at(l, assignStmt(ident(nv), token.DEFINE, next.x), n))
-	set := l.virtualSel(obj, operand.Expression(), info, mem, mem.SetGoName)
-	stmts = append(stmts, at(l, &ast.ExprStmt{X: &ast.CallExpr{Fun: set, Args: []ast.Expr{l.convert(value{x: ident(nv), rep: typemap.Float64}, mem.Rep, n).x}}}, n))
+	set := acc.set(obj, operand.Expression())
+	stmts = append(stmts, at(l, &ast.ExprStmt{X: &ast.CallExpr{Fun: set, Args: []ast.Expr{l.convert(value{x: ident(nv), rep: typemap.Float64}, acc.rep, n).x}}}, n))
 	result := value{x: ident(nv), rep: typemap.Float64}
 	if n.Kind == tsast.KindPostfixUnaryExpression {
 		result = value{x: ident(old), rep: typemap.Float64}

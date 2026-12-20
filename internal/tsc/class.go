@@ -209,3 +209,65 @@ func (c *Checker) DeclarationSymbol(decl *ast.Node) Symbol {
 	}
 	return Symbol{c.c.GetSymbolAtLocation(name)}
 }
+
+// StaticFunctionName returns the name and length that JavaScript gives the
+// function value that the object literal property prop holds, where they
+// are known from the source alone: a method (m() {…}) and an arrow
+// function written as the property's value (m: () => …) are named after
+// the property, and a function declaration of the program (m: f, or the
+// shorthand { f }) has its own name. The length is the number of
+// parameters before the first one with a default value or a rest
+// parameter (an optional parameter, x?: T, counts: JavaScript does not
+// know it is optional). It reports false for any other value, whose
+// function's name depends on how the value was made.
+func (c *Checker) StaticFunctionName(prop *ast.Node) (name string, length int, ok bool) {
+	if prop == nil || prop.Name() == nil || !ast.IsIdentifier(prop.Name()) {
+		return "", 0, false
+	}
+	key := prop.Name().Text()
+	var fn *ast.Node
+	switch prop.Kind {
+	case ast.KindMethodDeclaration:
+		fn = prop
+	case ast.KindPropertyAssignment:
+		init := ast.SkipParentheses(prop.Initializer())
+		switch {
+		case init.Kind == ast.KindArrowFunction:
+			fn = init
+		case ast.IsIdentifier(init):
+			fn = c.SymbolAtLocation(init).functionDeclaration()
+			if fn != nil {
+				key = fn.Name().Text()
+			}
+		}
+	case ast.KindShorthandPropertyAssignment:
+		fn = c.ShorthandAssignmentValueSymbol(prop).functionDeclaration()
+	}
+	if fn == nil {
+		return "", 0, false
+	}
+	for _, p := range fn.Parameters() {
+		if p.Initializer() != nil || p.AsParameterDeclaration().DotDotDotToken != nil {
+			break
+		}
+		length++
+	}
+	return key, length, true
+}
+
+// functionDeclaration returns the function declaration (with a body, in a
+// source file of the program) that s declares, if s is a function with
+// exactly one.
+func (s Symbol) functionDeclaration() *ast.Node {
+	if s.IsZero() || s.s.Flags()&ast.SymbolFlagsFunction == 0 {
+		return nil
+	}
+	decls := s.Declarations()
+	if len(decls) != 1 || decls[0].Kind != ast.KindFunctionDeclaration || decls[0].Body() == nil || decls[0].Name() == nil {
+		return nil
+	}
+	if f := ast.GetSourceFileOfNode(decls[0]); f == nil || f.IsDeclarationFile {
+		return nil
+	}
+	return decls[0]
+}

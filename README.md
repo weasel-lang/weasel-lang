@@ -38,7 +38,11 @@ fields, getters and setters, static fields and methods, `#private` members,
 with `super`, overriding with virtual dispatch, abstract classes and
 methods, and JavaScript's construction order, and subclasses of `Error`,
 `TypeError` and `RangeError` that can be thrown, caught, narrowed with
-`instanceof` and reported uncaught as Node.js reports them), to
+`instanceof` and reported uncaught as Node.js reports them; and
+behavioural interfaces, with methods and properties, which classes satisfy
+with or without `implements` and object literals implement with methods
+and arrow functions, extending one another, called, assigned, compared,
+narrowed and printed through the interface as in Node.js), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

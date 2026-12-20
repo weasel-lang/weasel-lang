@@ -71,7 +71,10 @@ func toJS(v any, nulls uint64, depth int) any {
 		return Undefined
 	}
 	switch x := v.(type) {
-	case float64, string, bool, UndefinedType, NullType:
+	case nil:
+		// A nil Go interface: an absent value of a behavioural interface.
+		return absent()
+	case float64, string, bool, UndefinedType, NullType, Function:
 		return v
 	case optional:
 		if inner, ok := x.get(); ok {
@@ -171,6 +174,8 @@ func (c *inspector) value(v any, recurseTimes int) string {
 		return inspectString(v, c.indentation)
 	case bool, UndefinedType, NullType:
 		return toJSString(v)
+	case Function:
+		return c.function(v, recurseTimes)
 	}
 	badArg(v)
 	return ""

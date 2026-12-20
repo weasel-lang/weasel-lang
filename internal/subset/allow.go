@@ -183,12 +183,13 @@ func init() {
 
 		// Data shapes: interfaces and type aliases with only properties,
 		// object type literals, and object literals (see objects.go).
-		ast.KindInterfaceDeclaration:        {conformance: "objects.wsl.ts object_optional.wsl.ts object_circular.wsl.ts", check: (*validator).interfaceDeclaration},
+		ast.KindInterfaceDeclaration:        {conformance: "objects.wsl.ts object_optional.wsl.ts object_circular.wsl.ts iface_extends.wsl.ts", check: (*validator).interfaceDeclaration}, // extending the program's interfaces, see heritage
 		ast.KindTypeAliasDeclaration:        {conformance: "objects.wsl.ts object_nested.wsl.ts", check: (*validator).typeAliasDeclaration},
 		ast.KindTypeLiteral:                 {conformance: "objects.wsl.ts object_nested.wsl.ts object_functions.wsl.ts", check: (*validator).typeLiteral},
 		ast.KindPropertySignature:           {conformance: "objects.wsl.ts object_optional.wsl.ts object_nested.wsl.ts", check: (*validator).propertySignature},
-		ast.KindReadonlyKeyword:             {conformance: "objects.wsl.ts classes.wsl.ts", check: (*validator).readonlyModifier}, // on property signatures, fields and parameter properties
-		ast.KindObjectLiteralExpression:     {conformance: "objects.wsl.ts object_order.wsl.ts object_optional.wsl.ts object_nested.wsl.ts object_functions.wsl.ts object_print.wsl.ts object_print_order.wsl.ts", check: (*validator).objectLiteral},
+		ast.KindMethodSignature:             {conformance: "iface_repo.wsl.ts iface_extends.wsl.ts iface_props.wsl.ts", check: (*validator).methodSignature}, // of behavioural interfaces (see ifaces.go)
+		ast.KindReadonlyKeyword:             {conformance: "objects.wsl.ts classes.wsl.ts", check: (*validator).readonlyModifier},                            // on property signatures, fields and parameter properties
+		ast.KindObjectLiteralExpression:     {conformance: "objects.wsl.ts object_order.wsl.ts object_optional.wsl.ts object_nested.wsl.ts object_functions.wsl.ts object_print.wsl.ts object_print_order.wsl.ts iface_literals.wsl.ts", check: (*validator).objectLiteral},
 		ast.KindPropertyAssignment:          {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).propertyAssignment},
 		ast.KindShorthandPropertyAssignment: {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).shorthandPropertyAssignment},
 
@@ -206,7 +207,7 @@ func init() {
 		ast.KindClassDeclaration:      {conformance: "classes.wsl.ts class_order.wsl.ts class_types.wsl.ts class_print.wsl.ts class_inherit.wsl.ts class_inherit_types.wsl.ts error_subclass.wsl.ts", check: (*validator).classDeclaration},
 		ast.KindPropertyDeclaration:   {conformance: "classes.wsl.ts class_order.wsl.ts class_private.wsl.ts", check: (*validator).propertyDeclaration},
 		ast.KindConstructor:           {conformance: "classes.wsl.ts class_order.wsl.ts", check: (*validator).constructorDeclaration},
-		ast.KindMethodDeclaration:     {conformance: "classes.wsl.ts class_private.wsl.ts class_statics.wsl.ts", check: (*validator).methodDeclaration},
+		ast.KindMethodDeclaration:     {conformance: "classes.wsl.ts class_private.wsl.ts class_statics.wsl.ts iface_literals.wsl.ts", check: (*validator).methodDeclaration}, // in classes and object literals
 		ast.KindGetAccessor:           {conformance: "class_accessors.wsl.ts class_print.wsl.ts", check: (*validator).accessorDeclaration},
 		ast.KindSetAccessor:           {conformance: "class_accessors.wsl.ts class_print.wsl.ts", check: (*validator).accessorDeclaration},
 		ast.KindSemicolonClassElement: {conformance: "classes.wsl.ts"},

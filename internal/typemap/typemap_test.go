@@ -187,7 +187,9 @@ var mapCases = []struct {
 	{ts: "{ a: number; b: number; c: number; d: number; e: number }", want: "*Obj_a_b_c_d_etc"},
 	{ts: "{}", err: "Type '{}' is not supported yet: an object type without properties is not supported: '{}' also admits numbers, strings and booleans."},
 	{ts: "{ a?: number | undefined }", err: "Type '{ a?: number | undefined; }' is not supported yet: the optional property 'a?: number | undefined' is not supported yet: an optional property may not have undefined in its type, as it could then be both missing and present holding undefined; write 'a?: number'."},
-	{ts: "{ m(): void }", err: "Type '{ m(): void; }' is not supported yet: methods ('m') are not supported yet: a data shape has only properties."},
+	{ts: "{ m(): void }", want: "Iface_m"},
+	{ts: "{ m?(): void }", err: "Type '{ m?(): void; }' is not supported yet: optional methods ('m?(): …') are not supported yet: declare the method as required, or a property holding a function, 'm?: (…) => …'."},
+	{ts: "{ m(): void; m(x: number): void }", err: "Type '{ m(): void; m(x: number): void; }' is not supported yet: the method 'm' has overloads, which are not supported yet."},
 	{ts: "{ get a(): number }", err: "Type '{ readonly a: number; }' is not supported yet: the member 'a' is not supported yet: a data shape has only properties."},
 	{ts: "{ [k: string]: number }", err: "Type '{ [k: string]: number; }' is not supported yet."},
 	{ts: "{ a: Map<string, number> }", err: "Type '{ a: Map<string, number>; }' is not supported yet because of 'Map<string, number>'."},
@@ -1271,5 +1273,77 @@ declare const v: Gone | Bad;
 	}
 	if got := printed(t, typemap.ErrorUpcastNullable.Apply(ast.NewIdent("g"), typemap.Error.OrAbsent(typemap.Undefined))); !strings.Contains(got, "return &o.Error") {
 		t.Errorf("ErrorUpcastNullable: %s", got)
+	}
+}
+
+// TestIfaces checks the mapping of behavioural interfaces (WSL-T-0037): a
+// Go interface per declaring symbol, with a method per method signature
+// and accessors per data property (a setter unless readonly, undefined
+// added for an optional one), Go names kept apart from the names generated
+// code uses, a data shape extending a behavioural interface being one, an
+// interface referring to itself, the name of its declaration
+// (DeclareShape), and Implements between interfaces.
+func TestIfaces(t *testing.T) {
+	p := load(t, `
+interface Named { readonly name: string; label(): string }
+interface Greeter extends Named { greet(who: string): string; note?: number; self: number; next: Greeter | null }
+interface Data extends Named { x: number }
+type Twin = { readonly name: string; label(): string };
+interface Plain { x: number }
+declare const maybe: Named | undefined;
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	of := func(name string) typemap.Rep {
+		r, err := m.Of(typeOf(name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r
+	}
+	for _, name := range []string{"Named", "Greeter", "Data", "Twin", "Plain"} {
+		if err := m.DeclareShape(typeOf(name), name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	named, greeter, data, twin, plain := of("Named"), of("Greeter"), of("Data"), of("Twin"), of("Plain")
+	m.NameShapes(names.NewScope(nil).Fresh)
+	if r, err := m.Of(declaredType(t, p, "maybe")); err != nil || r.Describe() != "Named(undefined)" {
+		t.Errorf("maybe: %s, %v", r.Describe(), err)
+	}
+	if plain.Kind() == typemap.KindIface || typemap.IsBehavioural(c, typeOf("Plain")) {
+		t.Errorf("Plain maps to %s", plain.Describe())
+	}
+	for _, r := range []typemap.Rep{named, greeter, data, twin} {
+		if r.Kind() != typemap.KindIface || !r.IsReference() {
+			t.Errorf("%s maps to %s (%s)", r, r.Describe(), r.Kind())
+		}
+	}
+	var members []string
+	for _, mem := range greeter.Iface().Members() {
+		s := mem.Name + ":" + mem.GoName
+		if mem.SetGoName != "" {
+			s += "/" + mem.SetGoName
+		}
+		members = append(members, s+" "+mem.Rep.Describe())
+	}
+	want := "greet:greet func(string) string; note:get_note/set_note rt.Opt[float64](undefined); self:get_self/set_self float64; next:get_next/set_next Greeter(null); name:get_name string; label:label func() string"
+	if got := strings.Join(members, "; "); got != want {
+		t.Errorf("members:\n got %s\nwant %s", got, want)
+	}
+	if named.String() != "Named" || twin.String() != "Twin" || named.Equal(twin) {
+		t.Errorf("one interface per declaration: %s, %s", named, twin)
+	}
+	ni, gi, di, ti := named.Iface(), greeter.Iface(), data.Iface(), twin.Iface()
+	for _, c := range []struct {
+		i, j *typemap.Iface
+		want bool
+	}{{gi, ni, true}, {di, ni, true}, {ni, ti, true}, {ti, ni, true}, {ni, gi, false}, {gi, di, false}} {
+		if got := c.i.Implements(c.j); got != c.want {
+			t.Errorf("%s implements %s: got %v", c.i.Name(), c.j.Name(), got)
+		}
 	}
 }
