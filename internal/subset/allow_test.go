@@ -17,6 +17,13 @@ import (
 // allow-list names. Each must exist; a name that is not here is a typo.
 var plannedCases = []string{
 	"arith.wsl.ts",
+	"class_accessors.wsl.ts",
+	"class_order.wsl.ts",
+	"class_print.wsl.ts",
+	"class_private.wsl.ts",
+	"class_statics.wsl.ts",
+	"class_types.wsl.ts",
+	"classes.wsl.ts",
 	"array_callbacks.wsl.ts",
 	"array_methods.wsl.ts",
 	"array_sort.wsl.ts",
@@ -119,11 +126,12 @@ func TestAllowListNamesConformanceCases(t *testing.T) {
 // constructs that they leave out may slip in.
 func TestAllowListIsTheSlice(t *testing.T) {
 	for _, k := range []ast.Kind{
-		ast.KindClassDeclaration, ast.KindEnumDeclaration,
+		ast.KindEnumDeclaration, ast.KindClassExpression, ast.KindClassStaticBlockDeclaration,
 		ast.KindImportDeclaration, ast.KindExportDeclaration,
-		ast.KindMethodDeclaration, ast.KindMethodSignature, ast.KindIndexSignature,
-		ast.KindComputedPropertyName, ast.KindHeritageClause, ast.KindGetAccessor, ast.KindSetAccessor,
-		ast.KindFunctionExpression, ast.KindThisKeyword,
+		ast.KindMethodSignature, ast.KindIndexSignature, ast.KindSuperKeyword,
+		ast.KindComputedPropertyName, ast.KindHeritageClause, ast.KindDecorator,
+		ast.KindAbstractKeyword, ast.KindOverrideKeyword, ast.KindPrivateIdentifier,
+		ast.KindFunctionExpression,
 		ast.KindForInStatement,
 		ast.KindEmptyStatement,
 		ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken,

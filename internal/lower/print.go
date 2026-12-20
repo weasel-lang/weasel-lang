@@ -53,14 +53,20 @@ import (
 // null or undefined) is written again by a later part: its position then
 // depends on whether the source has it.
 //
-// Later constructions of objects (classes) must add their orders to the
-// analysis.
+// The objects of a class (classes.go) need none of this: every property
+// they can have is a field of the class, defined when the object is
+// constructed, in the class's definition order, which their table holds.
+// Only whether a class may be printed is collected (printedClasses), and
+// its table lists its accessors too, for %o.
 
 // objectFacts are the facts about the program's objects that printing them
 // needs (see above).
 type objectFacts struct {
 	// printed holds the shapes whose objects the program may print.
 	printed map[*typemap.Shape]bool
+	// printedClasses holds the classes whose objects the program may
+	// print.
+	printedClasses map[*typemap.Class]bool
 	// orders holds, per shape, the property order of each of its object
 	// literals (field indices).
 	orders map[*typemap.Shape][][]int
@@ -97,11 +103,12 @@ type sitePart struct {
 // anything is lowered.
 func (l *lowerer) analyzeObjects() {
 	f := &objectFacts{
-		printed: map[*typemap.Shape]bool{},
-		orders:  map[*typemap.Shape][][]int{},
-		sites:   map[*typemap.Shape][]spreadSite{},
-		adds:    map[*typemap.Shape]bool{},
-		order:   map[*typemap.Shape]string{},
+		printed:        map[*typemap.Shape]bool{},
+		printedClasses: map[*typemap.Class]bool{},
+		orders:         map[*typemap.Shape][][]int{},
+		sites:          map[*typemap.Shape][]spreadSite{},
+		adds:           map[*typemap.Shape]bool{},
+		order:          map[*typemap.Shape]string{},
 	}
 	l.objs = f
 	walk(l.file.AsNode(), func(n *tsast.Node) {
@@ -464,6 +471,17 @@ func (f *objectFacts) collectPrinted(r typemap.Rep) {
 		for _, fld := range s.Fields() {
 			f.collectPrinted(fld.Rep)
 		}
+	case typemap.KindClass:
+		c := r.Class()
+		if f.printedClasses[c] {
+			return
+		}
+		f.printedClasses[c] = true
+		for _, fld := range c.Fields() {
+			if !fld.Hidden {
+				f.collectPrinted(fld.Rep)
+			}
+		}
 	}
 }
 
@@ -560,6 +578,10 @@ func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 		if !l.objs.printed[r.Shape()] {
 			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
 		}
+	case typemap.KindClass:
+		if !l.objs.printedClasses[r.Class()] {
+			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
+		}
 	}
 }
 
@@ -592,60 +614,117 @@ func (l *lowerer) printDecls(shapes []*typemap.Shape) []ast.Decl {
 		if !l.objs.printed[s] {
 			continue
 		}
-		table := l.pkg.Fresh(s.GoName() + "_js")
-		var props []ast.Expr
-		for _, f := range s.Fields() {
-			p := &ast.CompositeLit{Elts: []ast.Expr{&ast.KeyValueExpr{Key: ident("Name"), Value: quote(f.Name)}}}
-			if f.Optional {
-				p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Optional"), Value: ident("true")})
-			}
-			if mask := nullMask(f.Rep, 0); mask != 0 {
-				p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Nulls"), Value: intLit(int64(mask))})
-			}
-			props = append(props, p)
-		}
-		typ := &ast.CompositeLit{Type: rtSel("ObjectType"), Elts: []ast.Expr{
-			&ast.KeyValueExpr{Key: ident("Props"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: rtSel("Prop")}, Elts: props}},
-		}}
+		var extra []ast.Expr
 		if order := l.objs.order[s]; order != "" {
-			typ.Elts = append(typ.Elts, &ast.KeyValueExpr{Key: ident("Order"), Value: &ast.BasicLit{Kind: token.STRING, Value: strconv.QuoteToASCII(order)}})
+			extra = append(extra, &ast.KeyValueExpr{Key: ident("Order"), Value: &ast.BasicLit{Kind: token.STRING, Value: strconv.QuoteToASCII(order)}})
 		}
 		if s.Ordered() {
-			typ.Elts = append(typ.Elts, &ast.KeyValueExpr{Key: ident("Ordered"), Value: ident("true")})
+			extra = append(extra, &ast.KeyValueExpr{Key: ident("Ordered"), Value: ident("true")})
 		}
-		out = append(out, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ident(table)}, Values: []ast.Expr{typ}}}})
+		out = append(out, l.objectDecls(s.GoName(), "", s.Fields(), extra, s.Ordered())...)
+	}
+	return out
+}
 
-		recv := func() *ast.FieldList {
-			return &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident("o")}, Type: &ast.StarExpr{X: ident(s.GoName())}}}}
+// classPrintDecls returns the declarations that describe the objects of
+// each class that the program may print to the runtime, as printDecls does
+// for data shapes: the class's name, its fields in definition order (its
+// private fields hidden) and its accessors (which %o lists).
+func (l *lowerer) classPrintDecls() []ast.Decl {
+	var out []ast.Decl
+	for _, s := range l.file.Statements.Nodes {
+		if s.Kind != tsast.KindClassDeclaration {
+			continue
 		}
-		method := func(name string, params []*ast.Field, result ast.Expr, body ...ast.Stmt) *ast.FuncDecl {
-			return &ast.FuncDecl{
-				Recv: recv(),
-				Name: ident(name),
-				Type: &ast.FuncType{Params: &ast.FieldList{List: params}, Results: &ast.FieldList{List: []*ast.Field{{Type: result}}}},
-				Body: &ast.BlockStmt{List: body},
+		info := l.classes[l.c.SymbolAtLocation(s.Name())]
+		if info == nil || !l.objs.printedClasses[info.cls] {
+			continue
+		}
+		var accessors []ast.Expr
+		for _, m := range info.cls.Members() {
+			if !m.IsAccessor() || m.Static {
+				continue
 			}
+			a := &ast.CompositeLit{Elts: []ast.Expr{&ast.KeyValueExpr{Key: ident("Name"), Value: quote(m.Name)}}}
+			if m.HasGet {
+				a.Elts = append(a.Elts, &ast.KeyValueExpr{Key: ident("Get"), Value: ident("true")})
+			}
+			if m.HasSet {
+				a.Elts = append(a.Elts, &ast.KeyValueExpr{Key: ident("Set"), Value: ident("true")})
+			}
+			accessors = append(accessors, a)
 		}
-		ret := func(x ast.Expr) ast.Stmt { return &ast.ReturnStmt{Results: []ast.Expr{x}} }
-		out = append(out, method(typemap.ObjectMethod, nil, &ast.StarExpr{X: rtSel("ObjectType")},
-			&ast.IfStmt{Cond: &ast.BinaryExpr{X: ident("o"), Op: token.EQL, Y: ident("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{ret(ident("nil"))}}},
-			ret(&ast.UnaryExpr{Op: token.AND, X: ident(table)}),
-		))
-		var cases []ast.Stmt
-		for i, f := range s.Fields() {
-			cases = append(cases, &ast.CaseClause{
-				List: []ast.Expr{intLit(int64(i))},
-				Body: []ast.Stmt{ret(&ast.SelectorExpr{X: ident("o"), Sel: ident(f.GoName)})},
-			})
+		var extra []ast.Expr
+		if len(accessors) > 0 {
+			extra = append(extra, &ast.KeyValueExpr{Key: ident("Accessors"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: rtSel("Accessor")}, Elts: accessors}})
 		}
-		out = append(out, method(typemap.PropMethod, []*ast.Field{{Names: []*ast.Ident{ident("i")}, Type: ident("int")}}, ident("any"),
-			&ast.SwitchStmt{Tag: ident("i"), Body: &ast.BlockStmt{List: cases}},
-			ret(ident("nil")),
-		))
-		if s.Ordered() {
-			out = append(out, method(typemap.OrderMethod, nil, rtSel("Order"),
-				ret(&ast.SelectorExpr{X: ident("o"), Sel: ident(typemap.OrderField)})))
+		out = append(out, l.objectDecls(info.cls.GoName(), info.cls.Name(), info.cls.Fields(), extra, false)...)
+	}
+	return out
+}
+
+// objectDecls returns the table of a struct named goName with the fields
+// fields (rt.ObjectType, with the class name name, or "", and the elements
+// extra) and its methods JSObject, JSProp and, if ordered, JSOrder (see
+// printDecls).
+func (l *lowerer) objectDecls(goName, name string, fields []typemap.Field, extra []ast.Expr, ordered bool) []ast.Decl {
+	var out []ast.Decl
+	table := l.pkg.Fresh(goName + "_js")
+	var props []ast.Expr
+	for _, f := range fields {
+		p := &ast.CompositeLit{Elts: []ast.Expr{&ast.KeyValueExpr{Key: ident("Name"), Value: quote(f.Name)}}}
+		if f.Optional {
+			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Optional"), Value: ident("true")})
 		}
+		if f.Hidden {
+			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Hidden"), Value: ident("true")})
+		}
+		if mask := nullMask(f.Rep, 0); mask != 0 {
+			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Nulls"), Value: intLit(int64(mask))})
+		}
+		props = append(props, p)
+	}
+	typ := &ast.CompositeLit{Type: rtSel("ObjectType")}
+	if name != "" {
+		typ.Elts = append(typ.Elts, &ast.KeyValueExpr{Key: ident("Name"), Value: quote(name)})
+	}
+	typ.Elts = append(typ.Elts, &ast.KeyValueExpr{Key: ident("Props"), Value: &ast.CompositeLit{Type: &ast.ArrayType{Elt: rtSel("Prop")}, Elts: props}})
+	typ.Elts = append(typ.Elts, extra...)
+	out = append(out, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ValueSpec{Names: []*ast.Ident{ident(table)}, Values: []ast.Expr{typ}}}})
+
+	recv := func() *ast.FieldList {
+		return &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident("o")}, Type: &ast.StarExpr{X: ident(goName)}}}}
+	}
+	method := func(name string, params []*ast.Field, result ast.Expr, body ...ast.Stmt) *ast.FuncDecl {
+		return &ast.FuncDecl{
+			Recv: recv(),
+			Name: ident(name),
+			Type: &ast.FuncType{Params: &ast.FieldList{List: params}, Results: &ast.FieldList{List: []*ast.Field{{Type: result}}}},
+			Body: &ast.BlockStmt{List: body},
+		}
+	}
+	ret := func(x ast.Expr) ast.Stmt { return &ast.ReturnStmt{Results: []ast.Expr{x}} }
+	out = append(out, method(typemap.ObjectMethod, nil, &ast.StarExpr{X: rtSel("ObjectType")},
+		&ast.IfStmt{Cond: &ast.BinaryExpr{X: ident("o"), Op: token.EQL, Y: ident("nil")}, Body: &ast.BlockStmt{List: []ast.Stmt{ret(ident("nil"))}}},
+		ret(&ast.UnaryExpr{Op: token.AND, X: ident(table)}),
+	))
+	var cases []ast.Stmt
+	for i, f := range fields {
+		if f.Hidden {
+			continue // never read: the runtime skips a hidden property
+		}
+		cases = append(cases, &ast.CaseClause{
+			List: []ast.Expr{intLit(int64(i))},
+			Body: []ast.Stmt{ret(&ast.SelectorExpr{X: ident("o"), Sel: ident(f.GoName)})},
+		})
+	}
+	out = append(out, method(typemap.PropMethod, []*ast.Field{{Names: []*ast.Ident{ident("i")}, Type: ident("int")}}, ident("any"),
+		&ast.SwitchStmt{Tag: ident("i"), Body: &ast.BlockStmt{List: cases}},
+		ret(ident("nil")),
+	))
+	if ordered {
+		out = append(out, method(typemap.OrderMethod, nil, rtSel("Order"),
+			ret(&ast.SelectorExpr{X: ident("o"), Sel: ident(typemap.OrderField)})))
 	}
 	return out
 }

@@ -38,6 +38,9 @@ func (v *validator) identifier(n *ast.Node) bool {
 		return v.catchBindingReference(n)
 	}
 	if !isLibrary(s) {
+		if s.IsClass() {
+			return v.classReference(n)
+		}
 		return true
 	}
 	switch n.Text() {
@@ -178,15 +181,15 @@ func (v *validator) parameter(n *ast.Node) bool {
 	return false
 }
 
-// export allows 'export' on top-level function declarations and variable
-// statements.
+// export allows 'export' on top-level function declarations, variable
+// statements and class declarations.
 func (v *validator) export(n *ast.Node) bool {
 	p := n.Parent
-	if p != nil && (p.Kind == ast.KindFunctionDeclaration || p.Kind == ast.KindVariableStatement) &&
+	if p != nil && (p.Kind == ast.KindFunctionDeclaration || p.Kind == ast.KindVariableStatement || p.Kind == ast.KindClassDeclaration) &&
 		p.Parent != nil && p.Parent.Kind == ast.KindSourceFile {
 		return true
 	}
-	return v.reject(n, "'export' is supported only on top-level function declarations and variable statements.")
+	return v.reject(n, "'export' is supported only on top-level function declarations, variable statements and classes.")
 }
 
 // checkType reports t, the type of what (such as "variable 'x'"), if the type
@@ -283,7 +286,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass:
 		return hasNullish(t)
 	}
 	return false
@@ -697,6 +700,9 @@ func (v *validator) templateSpan(n *ast.Node) bool {
 func (v *validator) binary(n *ast.Node) bool {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
+	if op == ast.KindInKeyword && ast.IsPrivateIdentifier(b.Left) {
+		return v.reject(n, "'%s in …' (a check that an object has a private field) is not supported yet.", b.Left.Text())
+	}
 	if _, ok := allowList[op]; !ok {
 		return true
 	}
@@ -745,8 +751,8 @@ func (v *validator) binary(n *ast.Node) bool {
 		case absentOnly(lt) || absentOnly(rt) || v.anyIn(lt, rt):
 		case v.isFunction(lt) || v.isFunction(rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
-		case (v.isShape(lt) || v.isShape(rt)) && !v.samePresent(lt, rt):
-			v.report(diag.UnsupportedSyntax, n, "Comparing an object of type '%s' with one of type '%s' is not supported: weasel-ts represents each data shape by a Go struct of its own, and an object can only ever have one, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
+		case (v.isShape(lt) || v.isShape(rt) || v.isClassInstance(lt) || v.isClassInstance(rt)) && !v.samePresent(lt, rt):
+			v.report(diag.UnsupportedSyntax, n, "Comparing an object of type '%s' with one of type '%s' is not supported: weasel-ts represents each data shape and each class by a Go struct of its own, and an object can only ever have one, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
 		}
@@ -877,6 +883,18 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 func (v *validator) propertyAccess(n *ast.Node) bool {
 	v.optionalChainValue(n)
 	recv, name := n.Expression(), n.Name()
+	if cls, ok := v.programClass(ast.SkipParentheses(recv)); ok {
+		// A static member, C.x.
+		r, err := v.m.Of(v.c.DeclaredTypeOfSymbol(cls))
+		if err != nil {
+			v.deferred++ // the class is reported at its declaration
+			return false
+		}
+		return v.classMember(n, r.Class(), true)
+	}
+	if c, ok := v.classOf(v.receiverType(n)); ok {
+		return v.classMember(n, c, false)
+	}
 	if !ast.IsIdentifier(name) {
 		return v.reject(n, "Private names are not supported yet.")
 	}

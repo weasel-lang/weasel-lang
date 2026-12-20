@@ -70,7 +70,12 @@ func (l *lowerer) expr(n *tsast.Node) value {
 	case tsast.KindConditionalExpression:
 		return l.conditional(n)
 	case tsast.KindNewExpression:
+		if info, ok := l.classOfIdent(n.Expression()); ok {
+			return l.newClassObject(n, info)
+		}
 		return l.newError(n)
+	case tsast.KindThisKeyword:
+		return l.thisValue(n)
 	}
 	l.internal(n, "unexpected expression %s", describeKind(n))
 	return bad(typemap.Float64)
@@ -789,6 +794,13 @@ func (l *lowerer) call(n *tsast.Node) value {
 		if l.baseKind(recv) == tsc.KindString {
 			return l.stringMethod(n, recv, member, args)
 		}
+		if v, ok := l.classCall(n, callee, args); ok {
+			return v
+		}
+		if _, _, _, ok := l.classMember(callee); ok {
+			// A field holding a function: a function value.
+			return l.callFunc(n, callee, args)
+		}
 		if l.isShapeAccess(callee) {
 			// A property of a function type: a function value.
 			return l.callFunc(n, callee, args)
@@ -843,6 +855,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 		return v
 	}
 	if v, ok := l.errorMember(n); ok {
+		return v
+	}
+	if v, ok := l.classProperty(n); ok {
 		return v
 	}
 	if l.isShapeAccess(n) {

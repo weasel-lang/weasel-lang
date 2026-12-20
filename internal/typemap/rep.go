@@ -68,6 +68,9 @@ const (
 	// object type literal with only properties, and the type of an object
 	// literal (WSL-A-0003 rule 2). Shape says which struct. A reference.
 	KindStruct
+	// KindClass is *C, for the instance type of a class the program
+	// declares (WSL-A-0003 Classes). Class says which class. A reference.
+	KindClass
 )
 
 var kindNames = [...]string{
@@ -87,6 +90,7 @@ var kindNames = [...]string{
 	KindError:           "error",
 	KindUnknown:         "unknown",
 	KindStruct:          "struct",
+	KindClass:           "class",
 }
 
 func (k Kind) String() string {
@@ -112,6 +116,8 @@ type Rep struct {
 	// shape is the struct of a KindStruct: one per structure, shared by
 	// every Rep of it (see Shape).
 	shape *Shape
+	// class is the class of a KindClass.
+	class *Class
 }
 
 // The representations without components.
@@ -240,11 +246,11 @@ func (r Rep) Result() Rep {
 }
 
 // IsReference reports whether r is a reference representation, whose absent
-// value (undefined) is Go's nil: Array, Func, Error and Struct. A
+// value (undefined) is Go's nil: Array, Func, Error, Struct and Class. A
 // T | undefined over a reference representation is represented by the
 // reference itself.
 func (r Rep) IsReference() bool {
-	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError || r.kind == KindStruct
+	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError || r.kind == KindStruct || r.kind == KindClass
 }
 
 // Shape returns the struct of a Struct representation, or nil for other
@@ -283,6 +289,8 @@ func (r Rep) Equal(o Rep) bool {
 		return r.elem.Equal(*o.elem)
 	case KindStruct:
 		return r.shape == o.shape
+	case KindClass:
+		return r.class == o.class
 	case KindFunc:
 		if len(r.params) != len(o.params) || r.rest != o.rest || !r.result.Equal(*o.result) {
 			return false
@@ -317,6 +325,8 @@ func (r Rep) GoType() ast.Expr {
 		return runtimeType("Nullish", r.elem.GoType())
 	case KindStruct:
 		return &ast.StarExpr{X: r.shape.TypeName()}
+	case KindClass:
+		return &ast.StarExpr{X: r.class.TypeName()}
 	case KindFunc:
 		ft := &ast.FuncType{Params: &ast.FieldList{}}
 		for _, p := range r.params {
@@ -352,6 +362,8 @@ func (r Rep) write(b *strings.Builder) {
 	switch r.kind {
 	case KindStruct:
 		b.WriteString("*" + r.shape.GoName())
+	case KindClass:
+		b.WriteString("*" + r.class.GoName())
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:
@@ -402,6 +414,8 @@ func (r Rep) describe(b *strings.Builder) {
 	switch r.kind {
 	case KindStruct:
 		b.WriteString("*" + r.shape.GoName())
+	case KindClass:
+		b.WriteString("*" + r.class.GoName())
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:

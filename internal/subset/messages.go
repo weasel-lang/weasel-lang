@@ -14,7 +14,6 @@ import (
 // the syntax kind.
 var unsupportedMessages = map[ast.Kind]string{
 	// Declarations and modules.
-	ast.KindClassDeclaration:        "Class declarations are",
 	ast.KindEnumDeclaration:         "Enum declarations are",
 	ast.KindModuleDeclaration:       "Namespace and module declarations are",
 	ast.KindImportDeclaration:       "Imports are",
@@ -24,15 +23,13 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindDecorator:               "Decorators are",
 
 	// Modifiers other than export.
-	ast.KindDefaultKeyword:   "Default exports are",
-	ast.KindDeclareKeyword:   "'declare' is",
-	ast.KindAsyncKeyword:     "Async functions are",
-	ast.KindConstKeyword:     "Const enums are",
-	ast.KindAbstractKeyword:  "'abstract' is",
-	ast.KindPublicKeyword:    "Accessibility modifiers are",
-	ast.KindPrivateKeyword:   "Accessibility modifiers are",
-	ast.KindProtectedKeyword: "Accessibility modifiers are",
-	ast.KindStaticKeyword:    "'static' is",
+	ast.KindDefaultKeyword:  "Default exports are",
+	ast.KindDeclareKeyword:  "'declare' is",
+	ast.KindAsyncKeyword:    "Async functions are",
+	ast.KindConstKeyword:    "Const enums are",
+	ast.KindAbstractKeyword: "'abstract' is",
+	ast.KindOverrideKeyword: "'override' is",
+	ast.KindAccessorKeyword: "'accessor' fields are",
 
 	// Statements.
 	ast.KindEmptyStatement:    "Empty statements are",
@@ -41,7 +38,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindDebuggerStatement: "'debugger' statements are",
 
 	// Expressions.
-	ast.KindThisKeyword:                 "'this' is",
 	ast.KindSuperKeyword:                "'super' is",
 	ast.KindFunctionExpression:          "Function expressions are",
 	ast.KindClassExpression:             "Class expressions are",
@@ -59,9 +55,7 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindExpressionWithTypeArguments: "Instantiation expressions are",
 	ast.KindPrivateIdentifier:           "Private names are",
 	ast.KindComputedPropertyName:        "Computed property names are",
-	ast.KindMethodDeclaration:           "Methods are",
-	ast.KindGetAccessor:                 "Getters are",
-	ast.KindSetAccessor:                 "Setters are",
+	ast.KindClassStaticBlockDeclaration: "Static blocks are",
 
 	// Operators that are not on the allow-list.
 	ast.KindAmpersandAmpersandEqualsToken: "The logical assignment '&&=' is",
@@ -83,7 +77,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindTemplateLiteralType: "Template literal types are",
 	ast.KindImportType:          "Import types are",
 	ast.KindConstructorType:     "Constructor types are",
-	ast.KindThisType:            "The type 'this' is",
 	ast.KindInferType:           "'infer' types are",
 	ast.KindTypeParameter:       "Type parameters are",
 	ast.KindMethodSignature:     "Method signatures (interfaces with methods) are",

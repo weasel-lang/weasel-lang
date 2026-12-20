@@ -356,6 +356,33 @@
 // chain is lowered on the receiver's present value, so nothing after an
 // absent receiver is evaluated.
 //
+// # Classes
+//
+// A class (classes.go, WSL-T-0034), declared at the top level, is the Go
+// struct of its instance fields (typemap.Class), used as *C, with a
+// constructor function, Go methods on *C for its methods, getters and
+// setters (receiver this), and package-level variables and functions for
+// its static fields and methods:
+//
+//	new Account("ada")       NewAccount("ada", rt.None[float64]())
+//	a.deposit(5)             a.deposit(5)
+//	a.last, a.last = v       a.get_last(), a.set_last(v)
+//	Account.opened++         Account_opened++
+//	a instanceof Account     a != nil
+//
+// The constructor (func NewC(…) (this *C)) allocates the object, runs the
+// field initializers in declaration order, applies the parameters' default
+// values, assigns the parameter properties and runs the body, as
+// JavaScript does with useDefineForClassFields. Static initializers run in
+// main where the class declaration is. A compound assignment or ++ of an
+// accessor evaluates the object once and calls the getter, then the
+// right-hand side, then the setter. Printing reads a table per class with
+// its name, its fields (private ones hidden) and its accessors (for %o).
+// A use of a class in a function that may run before the declaration
+// checks the class's initialization flag (rt.TDZ, a trap). Methods,
+// constructors, accessors and instance field initializers are functions of
+// their own for the analysis, which may run at any time.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an
@@ -364,10 +391,12 @@
 // operand that may assign that variable (directly, or by calling a function
 // that assigns variables of an enclosing function), is wrapped in rt.Num or
 // rt.Val, an identity call that Go evaluates in order (see
-// lowerer.operands). A property read (the field o.p) is a memory read
-// like a variable read: the analysis counts it as a read of heap, which any
-// call other than console.log and console.error, and any property
-// assignment, may write, so o.p + f() is rt.Num(o.p) + f().
+// lowerer.operands). A property read (the field o.p, also of an object of a
+// class, and a class's static field) is a memory read like a variable read:
+// the analysis counts it as a read of heap, which any call other than
+// console.log and console.error (methods, getters, setters and
+// constructors included), and any property assignment, may write, so
+// o.p + f() is rt.Num(o.p) + f().
 //
 // # Unused variables
 //

@@ -2,8 +2,8 @@ package rt
 
 import "strings"
 
-// Objects: the structs that generated code declares for data shapes (and,
-// later, classes) describe themselves to the console functions through
+// Objects: the structs that generated code declares for data shapes and
+// classes describe themselves to the console functions through
 // generated methods (Object) and a table per struct (ObjectType), without
 // reflection.
 //
@@ -29,6 +29,18 @@ type ObjectType struct {
 	// Ordered reports that each object carries its own property order: the
 	// objects are OrderedObjects.
 	Ordered bool
+	// Accessors are the accessors of a class (its getters and setters,
+	// in the order in which the class defines them), which util.inspect
+	// lists with showHidden (%o) after the properties, as
+	// [size]: [Getter/Setter]: they are properties of the class's
+	// prototype.
+	Accessors []Accessor
+}
+
+// Accessor describes an accessor of a class: a getter, a setter or both.
+type Accessor struct {
+	Name     string
+	Get, Set bool
 }
 
 // Prop describes a property of an ObjectType.
@@ -48,8 +60,8 @@ type Prop struct {
 	Nulls uint64
 }
 
-// Object is implemented by the struct pointer of every data shape that a
-// program may print.
+// Object is implemented by the struct pointer of every data shape and class
+// that a program may print.
 type Object interface {
 	// JSObject returns the description of the object's struct, or nil if
 	// the pointer is nil (the absent value).
@@ -140,4 +152,12 @@ func (o jsObject) props() []property {
 		add(int(r))
 	}
 	return out
+}
+
+// InstanceOf reports whether x, a caught value (Go any), is an object of
+// the class whose Go type is T (a pointer to the class's struct): x
+// instanceof C, where x has the type unknown.
+func InstanceOf[T any](x any) bool {
+	_, ok := x.(T)
+	return ok
 }

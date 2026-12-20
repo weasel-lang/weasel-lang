@@ -102,8 +102,11 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 			if name == nil || !tsast.IsIdentifier(name) {
 				return // a destructuring pattern: its binding elements declare the names
 			}
-			if s := c.SymbolAtLocation(name); !s.IsZero() {
+			if s := c.DeclarationSymbol(n); !s.IsZero() {
 				a.decls[s] = n
+				if n.Kind == tsast.KindParameter && tsast.IsParameterPropertyDeclaration(n, n.Parent) {
+					a.reads[s]++ // the constructor assigns it to its property
+				}
 			}
 			switch {
 			case n.Kind == tsast.KindFunctionDeclaration:
@@ -231,7 +234,7 @@ func declStatement(decl *tsast.Node) *tsast.Node {
 
 // symbolOf returns the symbol a declaration declares.
 func (a *analysis) symbolOf(decl *tsast.Node) tsc.Symbol {
-	return a.c.SymbolAtLocation(decl.Name())
+	return a.c.DeclarationSymbol(decl)
 }
 
 // usedBefore reports whether the symbol s, declared in block, has a
@@ -255,6 +258,11 @@ func (a *analysis) effectivePos(r, block *tsast.Node) int {
 	for n := r.Parent; n != nil && n != block; n = n.Parent {
 		if n.Kind == tsast.KindFunctionDeclaration && (a.hoisted[n] || isTopLevel(n)) {
 			pos = min(pos, n.Parent.Pos())
+		}
+		if isFunctionMember(n) && n.Parent != nil && n.Parent.Parent != nil {
+			// A Go method or function of a top-level class (see
+			// classes.go), which can run at any time.
+			pos = min(pos, n.Parent.Parent.Pos())
 		}
 	}
 	return pos
@@ -291,14 +299,22 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 			return false // defining a function runs none of it
 		case tsast.KindCallExpression:
 			callee := skipParens(e.Expression())
-			if callee.Kind != tsast.KindPropertyAccessExpression || isShapeType(a.c, a.c.TypeAtLocation(callee.Expression())) {
-				calls = true // push and console.log call no program code; a function property does
+			if callee.Kind != tsast.KindPropertyAccessExpression || isShapeType(a.c, a.c.TypeAtLocation(callee.Expression())) ||
+				classAccess(a.c, callee) != accessNone {
+				calls = true // push and console.log call no program code; a function property and a method do
 			}
 			if !a.isConsoleCallee(callee) {
 				out[heap] = true
 			}
+		case tsast.KindNewExpression:
+			calls = true // a constructor of the program, or of an error, which calls none but is harmless
+			out[heap] = true
 		case tsast.KindPropertyAccessExpression:
 			if write, _ := writeKind(e); write {
+				out[heap] = true
+			}
+			if classAccess(a.c, e) == accessAccessor {
+				calls = true // a getter or setter
 				out[heap] = true
 			}
 		case tsast.KindIdentifier:
@@ -333,7 +349,17 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	visit = func(e *tsast.Node) bool {
 		switch e.Kind {
 		case tsast.KindPropertyAccessExpression:
-			if isShapeType(a.c, a.c.TypeAtLocation(e.Expression())) {
+			switch classAccess(a.c, e) {
+			case accessNone:
+				if isShapeType(a.c, a.c.TypeAtLocation(e.Expression())) {
+					out[heap] = true
+					walkExpr(e.Expression(), visit)
+				}
+			case accessStatic:
+				out[heap] = true // a static field: a package-level variable
+			default:
+				// A field (o.x), or the receiver of a method or getter
+				// call, which a later argument may change.
 				out[heap] = true
 				walkExpr(e.Expression(), visit)
 			}
@@ -407,6 +433,9 @@ func unreachable(n *tsast.Node) bool {
 		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
 			return false
 		}
+		if isFunctionMember(p) {
+			return false
+		}
 	}
 	return false
 }
@@ -419,8 +448,81 @@ func container(n *tsast.Node) *tsast.Node {
 		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindSourceFile:
 			return p
 		}
+		if isFunctionMember(p) {
+			return p
+		}
 	}
 	return nil
+}
+
+// isFunctionMember reports whether n is a class member whose code is a Go
+// function of its own (see classes.go): a method, a constructor, an
+// accessor, or an instance field, whose initializer runs in the
+// constructor. A static field's initializer runs in the top-level code.
+func isFunctionMember(n *tsast.Node) bool {
+	switch n.Kind {
+	case tsast.KindMethodDeclaration, tsast.KindConstructor, tsast.KindGetAccessor, tsast.KindSetAccessor:
+		return true
+	case tsast.KindPropertyDeclaration:
+		return !tsast.HasStaticModifier(n)
+	}
+	return false
+}
+
+// memberAccess classifies a property access as classAccess does.
+type memberAccess int
+
+const (
+	accessNone     memberAccess = iota // not a member of a class
+	accessField                        // a field of an object
+	accessMethod                       // a method of an object
+	accessAccessor                     // a getter or setter of an object
+	accessStatic                       // a static field or method of a class
+)
+
+// classAccess classifies the property access n by what it reaches: a
+// member of an object of a class, a static member of a class (C.x), or
+// neither.
+func classAccess(c *tsc.Checker, n *tsast.Node) memberAccess {
+	if n.Kind != tsast.KindPropertyAccessExpression {
+		return accessNone
+	}
+	recv := skipParens(n.Expression())
+	if tsast.IsIdentifier(recv) && c.SymbolAtLocation(recv).IsClass() {
+		return accessStatic
+	}
+	if !isClassType(c, c.TypeAtLocation(recv)) {
+		return accessNone
+	}
+	switch s := c.SymbolAtLocation(n.Name()); {
+	case s.IsMethod():
+		return accessMethod
+	case s.IsAccessor():
+		return accessAccessor
+	}
+	return accessField
+}
+
+// isClassType reports whether t is the instance type of a class (or the
+// this type of one), possibly with null or undefined.
+func isClassType(c *tsc.Checker, t tsc.Type) bool {
+	if members := t.UnionMembers(); members != nil {
+		found := false
+		for _, m := range members {
+			switch k := m.Kind(); {
+			case k == tsc.KindUndefined || k == tsc.KindNull:
+			case isClassType(c, m):
+				found = true
+			default:
+				return false
+			}
+		}
+		return found
+	}
+	if t.IsThisType() {
+		return true
+	}
+	return t.Kind() == tsc.KindObject && t.Symbol().IsClass() && len(c.ConstructSignatures(t)) == 0
 }
 
 // declContainer returns the function or source file whose variable the

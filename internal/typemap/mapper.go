@@ -61,6 +61,10 @@ type Mapper struct {
 	// building holds the shape of each data shape type being mapped, for
 	// the references to it from its own properties (a recursive shape).
 	building map[tsc.Type]*Shape
+	// classTypes maps the instance type of each class mapped so far to its
+	// Class; classes lists them in the order they were mapped.
+	classTypes map[tsc.Type]*Class
+	classes    []*Class
 	// namer names the shapes, once NameShapes has been called.
 	namer func(string) string
 }
@@ -72,7 +76,7 @@ type result struct {
 
 // New returns a Mapper for the types of c.
 func New(c *tsc.Checker) *Mapper {
-	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}}
+	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}, classTypes: map[tsc.Type]*Class{}}
 }
 
 // Of returns the representation of a stored value of type t: a variable,
@@ -157,6 +161,16 @@ func unwrap(r result) (Rep, error) {
 func (m *Mapper) of(t tsc.Type) result {
 	if r, ok := m.cache[t]; ok {
 		return r
+	}
+	if c := m.classTypes[t]; c != nil {
+		// A class, also one whose members are being mapped and refer to
+		// it (class Node { next: Node | null }).
+		return classResult(c)
+	}
+	if t.IsThisType() {
+		// The type of 'this' in a class's instance members: the class,
+		// which may be being mapped (a method returning this).
+		return m.of(m.c.BaseConstraintOfType(t))
 	}
 	if s := m.building[t]; s != nil {
 		// A data shape that refers to itself, as interface L { next: L |
@@ -305,6 +319,12 @@ func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
 func (m *Mapper) object(t tsc.Type) result {
 	if IsErrorType(t) {
 		return result{rep: Error}
+	}
+	if sym := t.Symbol(); sym.IsClass() && !sym.IsInDeclarationFile() {
+		if len(m.c.ConstructSignatures(t)) > 0 {
+			return m.unsupported(t, "a class can be used as a value only in 'new', 'instanceof' and to reach its static members")
+		}
+		return m.class(t)
 	}
 	if m.c.IsArrayType(t) {
 		elem := m.of(m.c.ElementTypeOfArrayType(t))

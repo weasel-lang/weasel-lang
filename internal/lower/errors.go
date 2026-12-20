@@ -47,6 +47,9 @@ func (l *lowerer) throwStmt(n *tsast.Node) ast.Stmt {
 func (l *lowerer) instanceOf(n *tsast.Node) value {
 	b := n.AsBinaryExpression()
 	right := skipParens(b.Right)
+	if info, ok := l.classOfIdent(right); ok {
+		return l.instanceOfClass(n, info)
+	}
 	name, ok := "", false
 	if tsast.IsIdentifier(right) {
 		name, ok = typemap.ErrorName(l.c.SymbolAtLocation(right))

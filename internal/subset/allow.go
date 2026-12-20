@@ -65,7 +65,7 @@ func init() {
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.wsl.ts logic.wsl.ts truthiness.wsl.ts assign.wsl.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.wsl.ts", check: (*validator).postfixUnary},
 		ast.KindCallExpression:           {conformance: "functions.wsl.ts closures.wsl.ts console.wsl.ts console_arrays.wsl.ts arrays.wsl.ts null.wsl.ts parameters.wsl.ts spread.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts", check: (*validator).call},
-		ast.KindPropertyAccessExpression: {conformance: "arrays.wsl.ts console.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts errors.wsl.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), and message and name of errors
+		ast.KindPropertyAccessExpression: {conformance: "arrays.wsl.ts console.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts errors.wsl.ts objects.wsl.ts classes.wsl.ts class_statics.wsl.ts class_private.wsl.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), message and name of errors, the properties of data shapes, and the members of classes
 		ast.KindElementAccessExpression:  {conformance: "arrays.wsl.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.wsl.ts spread.wsl.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.wsl.ts math.wsl.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
@@ -109,15 +109,16 @@ func init() {
 
 		// The conditional operator, with a condition tested for truthiness,
 		// and '??' on a value that may be undefined.
-		ast.KindNewExpression:         {conformance: "errors.wsl.ts uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError
+		ast.KindNewExpression:         {conformance: "errors.wsl.ts uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts classes.wsl.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError, and of the program's classes
 		ast.KindConditionalExpression: {conformance: "conditional.wsl.ts truthiness.wsl.ts", check: (*validator).conditional},
 		ast.KindQuestionToken:         {conformance: "conditional.wsl.ts"},
 		ast.KindColonToken:            {conformance: "conditional.wsl.ts"},
 		ast.KindQuestionQuestionToken: {conformance: "nullish.wsl.ts null.wsl.ts"},
 
 		// instanceof, of a catch binding or an error, with Error, TypeError
-		// or RangeError (see instanceOf).
-		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts"},
+		// or RangeError, and of a catch binding or a class instance with
+		// its class (see instanceOf).
+		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts class_types.wsl.ts"},
 
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
@@ -186,7 +187,7 @@ func init() {
 		ast.KindTypeAliasDeclaration:        {conformance: "objects.wsl.ts object_nested.wsl.ts", check: (*validator).typeAliasDeclaration},
 		ast.KindTypeLiteral:                 {conformance: "objects.wsl.ts object_nested.wsl.ts object_functions.wsl.ts", check: (*validator).typeLiteral},
 		ast.KindPropertySignature:           {conformance: "objects.wsl.ts object_optional.wsl.ts object_nested.wsl.ts", check: (*validator).propertySignature},
-		ast.KindReadonlyKeyword:             {conformance: "objects.wsl.ts", check: (*validator).readonlyModifier}, // on property signatures
+		ast.KindReadonlyKeyword:             {conformance: "objects.wsl.ts classes.wsl.ts", check: (*validator).readonlyModifier}, // on property signatures, fields and parameter properties
 		ast.KindObjectLiteralExpression:     {conformance: "objects.wsl.ts object_order.wsl.ts object_optional.wsl.ts object_nested.wsl.ts object_functions.wsl.ts object_print.wsl.ts object_print_order.wsl.ts", check: (*validator).objectLiteral},
 		ast.KindPropertyAssignment:          {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).propertyAssignment},
 		ast.KindShorthandPropertyAssignment: {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).shorthandPropertyAssignment},
@@ -197,6 +198,23 @@ func init() {
 		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).arrayBindingPattern},
 		ast.KindBindingElement:       {conformance: "destructure_objects.wsl.ts destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).bindingElement},
 		ast.KindSpreadAssignment:     {conformance: "object_spread.wsl.ts", check: (*validator).spreadAssignment},
-		ast.KindQuestionDotToken:     {conformance: "optional_chaining.wsl.ts"},
+		ast.KindQuestionDotToken:     {conformance: "optional_chaining.wsl.ts class_types.wsl.ts"},
+
+		// Classes without inheritance (see classes.go): fields, parameter
+		// properties, a constructor, methods, accessors, static fields and
+		// methods, private names, and 'this'.
+		ast.KindClassDeclaration:      {conformance: "classes.wsl.ts class_order.wsl.ts class_types.wsl.ts class_print.wsl.ts", check: (*validator).classDeclaration},
+		ast.KindPropertyDeclaration:   {conformance: "classes.wsl.ts class_order.wsl.ts class_private.wsl.ts", check: (*validator).propertyDeclaration},
+		ast.KindConstructor:           {conformance: "classes.wsl.ts class_order.wsl.ts", check: (*validator).constructorDeclaration},
+		ast.KindMethodDeclaration:     {conformance: "classes.wsl.ts class_private.wsl.ts class_statics.wsl.ts", check: (*validator).methodDeclaration},
+		ast.KindGetAccessor:           {conformance: "class_accessors.wsl.ts class_print.wsl.ts", check: (*validator).accessorDeclaration},
+		ast.KindSetAccessor:           {conformance: "class_accessors.wsl.ts class_print.wsl.ts", check: (*validator).accessorDeclaration},
+		ast.KindSemicolonClassElement: {conformance: "classes.wsl.ts"},
+		ast.KindThisKeyword:           {conformance: "classes.wsl.ts class_order.wsl.ts class_accessors.wsl.ts", check: (*validator).thisKeyword},
+		ast.KindPublicKeyword:         {conformance: "classes.wsl.ts", check: (*validator).memberModifier},
+		ast.KindPrivateKeyword:        {conformance: "classes.wsl.ts", check: (*validator).memberModifier},
+		ast.KindProtectedKeyword:      {conformance: "classes.wsl.ts", check: (*validator).memberModifier},
+		ast.KindStaticKeyword:         {conformance: "class_statics.wsl.ts", check: (*validator).memberModifier},
+		ast.KindThisType:              {conformance: "classes.wsl.ts", check: (*validator).thisType},
 	}
 }

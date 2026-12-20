@@ -260,3 +260,35 @@ func TestUTF16Len(t *testing.T) {
 		}
 	}
 }
+
+// TestConsoleClassAccessors checks that %o (showHidden, depth 4) lists the
+// accessors of a class after its properties, as Node.js lists those of the
+// prototype, also for an object without properties; that a hidden
+// (private) field is never listed; and InstanceOf. The expected output is
+// Node.js 26's (testdata/conformance/class_print.wsl.ts covers the depth).
+func TestConsoleClassAccessors(t *testing.T) {
+	typ := &ObjectType{
+		Name:      "Mixed",
+		Props:     []Prop{{Name: "a"}, {Name: "secret", Hidden: true}},
+		Accessors: []Accessor{{Name: "both", Get: true, Set: true}, {Name: "onlySet", Set: true}, {Name: "onlyGet", Get: true}},
+	}
+	empty := &ObjectType{Name: "OnlyGetter", Accessors: []Accessor{{Name: "g", Get: true}}}
+	m := &testObject{t: typ, vals: []any{1.0, "no"}}
+	e := &testObject{t: empty}
+	stdout, _ := captureOutput(t)
+	ConsoleLog(m, e)
+	ConsoleLog("%o", m)
+	ConsoleLog("%o", e)
+	ConsoleLog("%j", m)
+	stdio.flush()
+	want := "Mixed { a: 1 } OnlyGetter {}\n" +
+		"Mixed {\n  a: 1,\n  [both]: [Getter/Setter],\n  [onlySet]: [Setter],\n  [onlyGet]: [Getter]\n}\n" +
+		"OnlyGetter { [g]: [Getter] }\n" +
+		"{\"a\":1}\n"
+	if got := stdout.String(); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if !InstanceOf[*testObject](any(m)) || InstanceOf[*testObject](any(NewError("x"))) {
+		t.Errorf("InstanceOf")
+	}
+}

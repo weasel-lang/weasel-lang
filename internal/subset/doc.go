@@ -39,8 +39,9 @@
 // RangeError, WSL-T-0015, and try, catch, finally and instanceof,
 // WSL-T-0016, with return, break and continue out of try and catch
 // blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
-// property access, WSL-T-0031, printing objects, WSL-T-0032, and
-// destructuring, object spread and optional chaining, WSL-T-0033).
+// property access, WSL-T-0031, printing objects, WSL-T-0032,
+// destructuring, object spread and optional chaining, WSL-T-0033, and
+// classes without inheritance, WSL-T-0034).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -118,6 +119,46 @@
 //     have a representation, and include undefined where a '?.' receiver is
 //     a variable or property that the checker has narrowed (it is tested
 //     all the same, as the narrowing may not hold);
+//   - classes (classes.go, WSL-T-0034): class declarations at the top
+//     level of the file (not in a function or block, WSL2002), named, not
+//     generic, without extends (implements clauses are tsc's alone), not
+//     merged with an interface or namespace, and only where the program's
+//     class fields have JavaScript's semantics (useDefineForClassFields,
+//     target ES2022 or later). Members: fields (with or without an
+//     initializer and a type, optional, not x!: T), parameter properties,
+//     one constructor (no overloads, no returned value), methods (no
+//     overloads, optional methods, async or generators), getters and
+//     setters (not static, not with a private name), static fields (one
+//     without an initializer only of a type whose Go zero is undefined, as
+//     tsc does not require it to be assigned) and static methods; the
+//     modifiers public, private, protected, readonly and static; private
+//     names (#x) on fields and methods. Static blocks, decorators, abstract,
+//     override, accessor fields, class expressions and '#x in o' are
+//     rejected, and so are members named toString, valueOf, toJSON or
+//     __proto__, which change how JavaScript converts or prints the object.
+//     A class is a value only in 'new C(…)', 'x instanceof C' and 'C.m'
+//     (classReference); a method is only called, never read or assigned
+//     (WSL-I-0005 decision D, with the suggestion '(x) => o.m(x)'); a member
+//     the class does not declare (C.name, o.toString) and a setter without a
+//     getter read are rejected. 'this' (thisKeyword) is allowed in the
+//     constructor, instance methods, accessors and instance field
+//     initializers and the arrow functions inside them, and the type 'this'
+//     in instance members; elsewhere, and in static members, it is
+//     rejected. Where the new object may not have all its fields yet (a
+//     field initializer, and the constructor until every field without an
+//     initializer whose Go zero is not undefined has been assigned by a
+//     statement this.x = e of the body itself, constructorSafety), 'this'
+//     may only be the object of a field read or write, outside arrow
+//     functions other than one a field holds (unsafeThis): JavaScript would
+//     see undefined where Go has a zero value. In a static field's
+//     initializer, a use of the class other than reading a static field
+//     (a static method, new) is rejected while a static field follows
+//     (staticInitializerUse). 'instanceof C' takes an object of C that may
+//     be null or undefined, or a catch binding; anything else is never an
+//     instance (WSL2002). Comparing objects of two classes, or of a class and
+//     a data shape, is rejected; assigning one to the other is reported by
+//     the lowering. Printing an object of a class follows the rules for
+//     data shapes, private fields aside;
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the
@@ -187,7 +228,7 @@
 //   - operand types: arithmetic and the bitwise and shift operators take
 //     numbers; comparison ('<', '<=', '>', '>=') two numbers or two strings;
 //     '+' adds numbers or concatenates a string with a primitive; console.log prints primitives, null, undefined, and
-//     arrays and objects (data shapes) of these, nested in any way and
+//     arrays and objects (data shapes and objects of classes) of these, nested in any way and
 //     possibly null or undefined, but not an object that holds a function
 //     or an error (WSL2003, isPrintable); '===' and '!==' compare values whose
 //     types agree apart from null and undefined (tsc also allows a
@@ -229,8 +270,8 @@
 //
 //   - A node rejected as a whole (an unsupported kind, or a check that rejects
 //     the construct, such as a 'var' declaration, a destructuring parameter
-//     or Math.sin) is reported once, and its subtree is skipped: a class is one
-//     diagnostic, whatever its body holds. Fix it and validate again.
+//     or Math.sin) is reported once, and its subtree is skipped: a class
+//     expression is one diagnostic, whatever its body holds. Fix it and validate again.
 //   - A denied node is reported, and the operands it wraps (the x of x!, the
 //     arguments of eval) are still validated, since they can hold violations
 //     of their own; the asserted type of 'x as T' is not.

@@ -986,3 +986,87 @@ declare const holder2: { l: L };
 		t.Errorf("two inline types holding L are different structs: %s and %s", h1, h2)
 	}
 }
+
+// TestClasses maps classes (WSL-T-0034): one struct per declaration even
+// for the same members, fields in JavaScript's definition order (parameter
+// properties first), Go names that avoid the generated methods and keep a
+// private name apart from a public one, accessors merged, statics named in
+// the package scope, the this type as the class, and a class that refers
+// to itself.
+func TestClasses(t *testing.T) {
+	p := load(t, `
+class Knot {
+    next: Knot | null = null;
+    #x = 1;
+    x = "pub";
+    JSObject = 2;
+    self = 3;
+    static count = 0;
+    constructor(public value: number, readonly tag?: string) {}
+    get size(): number { return 1; }
+    set size(v: number) {}
+    get only(): string { return ""; }
+    me(): this { return this; }
+    #hidden(): void {}
+    static make(): Knot { return new Knot(1); }
+}
+class Twin { value = 1; }
+class Other { value = 1; }
+declare const nodes: (Knot | undefined)[];
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	node, err := m.Of(typeOf("Knot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.NameShapes(names.NewScope(nil).Fresh)
+	if node.Kind() != typemap.KindClass || node.String() != "*Knot" || !node.IsReference() {
+		t.Fatalf("Knot maps to %s (%s)", node.Describe(), node.Kind())
+	}
+	cls := node.Class()
+	var fields []string
+	for _, f := range cls.Fields() {
+		s := f.Name + ":" + f.GoName + " " + f.Rep.Describe()
+		if f.Hidden {
+			s += " hidden"
+		}
+		fields = append(fields, s)
+	}
+	want := "value:value float64; tag:tag rt.Opt[string](undefined); next:next *Knot(null); #x:x float64 hidden; x:x_2 string; JSObject:JSObject_2 float64; self:self_2 float64"
+	if got := strings.Join(fields, "; "); got != want {
+		t.Errorf("fields:\n got %s\nwant %s", got, want)
+	}
+	var members []string
+	for _, mem := range cls.Members() {
+		if mem.Kind == tsc.MemberField && !mem.Static {
+			continue
+		}
+		s := mem.Name + ":" + mem.GoName
+		if mem.SetGoName != "" {
+			s += "/" + mem.SetGoName
+		}
+		if mem.Static {
+			s = "static " + s
+		}
+		members = append(members, s+" "+mem.Rep.Describe())
+	}
+	want = "static count:Knot_count float64; size:get_size/set_size float64; only:get_only string; me:me func() *Knot; #hidden:hidden func(); static make:Knot_make func() *Knot"
+	if got := strings.Join(members, "; "); got != want {
+		t.Errorf("members:\n got %s\nwant %s", got, want)
+	}
+	if cls.ConstructorName() != "NewKnot" {
+		t.Errorf("constructor %s", cls.ConstructorName())
+	}
+	twin, _ := m.Of(typeOf("Twin"))
+	other, _ := m.Of(typeOf("Other"))
+	if twin.Equal(other) || twin.Class() == other.Class() {
+		t.Errorf("two classes with the same members are one: %s and %s", twin, other)
+	}
+	if r, err := m.Of(declaredType(t, p, "nodes")); err != nil || r.Describe() != "*rt.Array[*Knot(undefined)]" {
+		t.Errorf("nodes: %s, %v", r.Describe(), err)
+	}
+}

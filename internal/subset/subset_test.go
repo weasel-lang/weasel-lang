@@ -180,7 +180,35 @@ var rejectCases = []struct {
 	{"== between arrays", "const a: number[] = [];\nconsole.log(a == a);\n", []string{"2:13 WSL2009"}, ""},
 
 	// Declarations and modules.
-	{"class", "class C { m(): void { eval(\"x\"); } }\n", []string{"1:7 WSL2002"}, "Class declarations are not supported yet."},
+	{"class", "class C {\n    x = 1;\n    y: number;\n    #p = 2;\n    static n = 0;\n    constructor(public a: number, private b = 2, protected readonly c?: string) {\n        this.y = a;\n        this.show();\n    }\n    show(): this { console.log(this.x, this.#p); return this; }\n    get size(): number { return this.x; }\n    set size(v: number) { this.x = v; }\n    #twice(): number { return this.x * 2; }\n    f = (k: number): number => this.x + k + this.#twice();\n    static make(): C { C.n++; return new C(C.n); }\n}\nconst c = C.make();\nc.size += 1;\nconsole.log(c instanceof C, c === c, c.f(1), C.n);\n", nil, ""},
+	{"class implementing an interface", "interface I { x: number }\nclass C implements I { x = 1; }\n", nil, ""},
+	{"class in a function", "function f(): void { class C {} }\n", []string{"1:28 WSL2002"}, "Classes declared inside a function or block are not supported yet"},
+	{"generic class", "class C<T> { v?: T; }\n", []string{"1:7 WSL2002"}, "Generic classes are not supported yet."},
+	{"class extends", "class B {}\nclass C extends B {}\n", []string{"2:9 WSL2002"}, "Class inheritance ('extends') is not supported yet."},
+	{"class merged with an interface", "interface C { y: number }\nclass C { x = 1; y = 2; }\n", []string{"2:7 WSL2002"}, "A class merged with an interface"},
+	{"method read", "class C { m(): number { return 1; } }\nconst f = new C().m;\n", []string{"2:11 WSL2002"}, "Call it inside an arrow function instead, as in '(x) => new C().m(x)'."},
+	{"method assigned", "class C { m(): number { return 1; } }\nnew C().m = () => 2;\n", []string{"2:1 WSL2002"}, "Assigning the method 'm' is not supported"},
+	{"class as a value", "class C {}\nconst K = C;\n", []string{"2:11 WSL2002"}, "Using the class 'C' as a value is not supported yet"},
+	{"class name property", "class C {}\nconsole.log(C.name);\n", []string{"2:13 WSL2002"}, "The property 'name' of the class 'C' itself is not supported"},
+	{"member named toString", "class C { toString(): string { return \"\"; } }\n", []string{"1:11 WSL2002"}, "A class member named 'toString' is not supported"},
+	{"static field without initializer", "class C { static n: number; static m?: number; }\n", []string{"1:18 WSL2002"}, "A static field without an initializer is not supported here"},
+	{"definite assignment of a field", "class C { x!: number; }\n", []string{"1:11 WSL2002"}, "Definite assignment assertions"},
+	{"static accessor", "class C { static get x(): number { return 1; } }\n", []string{"1:22 WSL2002"}, "Static getters and setters are not supported yet."},
+	{"private accessor", "class C { get #x(): number { return 1; } }\n", []string{"1:15 WSL2002"}, "Private names are supported only on fields and methods yet."},
+	{"setter without getter read", "class C { set x(v: number) {} }\nconsole.log(new C().x);\n", []string{"2:13 WSL2002"}, "which has a setter but no getter"},
+	{"this outside a class", "function f(this: unknown): void {}\nconsole.log(this);\n", []string{"1:12 WSL2002", "2:13 WSL2002"}, ""},
+	{"this in a static member", "class C { static n = 1; static m(): number { return this.n; } }\n", []string{"1:53 WSL2002"}, "'this' in a static member is not supported yet"},
+	{"this before the fields are assigned", "class C {\n    u: number;\n    constructor() {\n        this.m();\n        this.u = 1;\n        this.m();\n    }\n    m(): void {}\n}\n", []string{"4:9 WSL2002"}, "until the constructor has assigned 'u'"},
+	{"this in a field initializer", "class C {\n    a = 1;\n    b = this.m();\n    c = this.a + 1;\n    f = () => this.m();\n    m(): number { return this.a; }\n}\n", []string{"3:9 WSL2002"}, "In a field initializer, 'this' is supported only to read or assign a field"},
+	{"this in an arrow that runs", "class C {\n    t: number;\n    constructor() {\n        [1].forEach((x) => { this.t = x; });\n        this.t = 0;\n    }\n}\n", []string{"4:30 WSL2002"}, ""},
+	{"fields whose zero is undefined", "class C {\n    a: number | undefined;\n    b?: string;\n    c: number[] | undefined;\n    constructor() { console.log(this); }\n}\n", nil, ""},
+	{"static initializer before other statics", "class S {\n    static a = S.make();\n    static b = 2;\n    static c = S.b;\n    static make(): number { return S.b; }\n}\n", []string{"2:16 WSL2002"}, "Here the class 'S' is supported only to read a static field"},
+	{"brand check", "class C { #x = 1; is(o: C): boolean { return #x in o; } }\n", []string{"1:46 WSL2002"}, "'#x in …'"},
+	{"returning from a constructor", "class C { constructor() { return {}; } }\n", []string{"1:27 WSL2002"}, "Returning a value from a constructor is not supported"},
+	{"instanceof of another type", "class C {}\nclass D {}\nconst d = new D();\nconsole.log(d instanceof C, [1] instanceof C);\n", []string{"4:13 WSL2002", "4:29 WSL2002"}, "is never an instance of 'C'"},
+	{"comparing objects of two classes", "class C { x = 1; }\nclass D { x = 1; }\nconsole.log(new C() === new D());\n", []string{"3:13 WSL2002"}, "they are never the same object"},
+	{"printing a class with a function field", "class C { f = (): number => 1; }\nconsole.log(new C());\n", []string{"2:13 WSL2003"}, ""},
+	{"class expression", "const K = class { m(): void { eval(\"x\"); } };\n", []string{"1:11 WSL2002"}, "Class expressions are not supported yet."},
 	{"interface", "interface I { a: number }\nfunction f(i: I): void {}\n", nil, ""},
 	{"type alias", "type T = number;\nconst x: T = 1;\n", nil, ""},
 	{"type alias of void and undefined", "type V = void;\ntype U = undefined;\nfunction f(): V {}\nlet u: U;\n", []string{"4:8 WSL2001"}, "'undefined' is supported only in a union"},
@@ -205,8 +233,8 @@ var rejectCases = []struct {
 	{"computed property", "const k = \"a\";\nconst o = { [k]: 1 };\n", []string{"2:13 WSL2002"}, "Computed property names are not supported yet."},
 	{"object spread", "const a = { x: 1 };\nconst b = { ...a, y: 2 };\nfunction f(k: number): { x: number } | null { return k > 0 ? a : null; }\nconst c = { ...f(1), ...f(0) };\n", nil, ""},
 	{"spread of a non-object", "const xs = [1];\nconst b = { ...xs };\n", []string{"2:13 WSL2002"}, "Spreading a value of type 'number[]' into an object is not supported yet"},
-	{"object literal method", "const o = { m() { return 1; } };\n", []string{"1:13 WSL2002"}, "Methods are not supported yet."},
-	{"object literal getter", "const o = { get a() { return 1; } };\n", []string{"1:17 WSL2002"}, "Getters are not supported yet."},
+	{"object literal method", "const o = { m() { return 1; } };\n", []string{"1:13 WSL2002"}, "Methods in object literals are not supported yet."},
+	{"object literal getter", "const o = { get a() { return 1; } };\n", []string{"1:17 WSL2002"}, "Getters and setters in object literals are not supported yet."},
 	{"shorthand of a global", "const o = { NaN };\n", []string{"1:13 WSL2002"}, "write 'NaN: NaN' instead"},
 	{"readonly outside a property", "function f(xs: readonly number[]): void {}\nlet t: readonly [number];\n", []string{"2:8 WSL2001"}, ""},
 	{"printing an object", "interface O { a: number; b: { c: string }[]; d: number | undefined; e: string | null }\nconst o: O = { a: 1, b: [{ c: \"x\" }], d: undefined, e: null };\nconst ps: ({ a: number } | null)[] = [];\nconsole.log(o, ps, ...ps);\nconsole.log(\"%s %j %o %O %d\", o, o, o, o, o);\n", nil, ""},
@@ -241,7 +269,7 @@ var rejectCases = []struct {
 	{"optional, default and rest parameters", "function f(a: number, x?: number, y: string = \"y\", ...z: boolean[]): void {}\nf(1);\nconst g = (h: (n?: number) => void = () => {}, ...r: number[][]): void => {};\n", nil, ""},
 	{"a default before a required parameter", "function f(a: number = 1, b: number): number { return a + b; }\nf(undefined, 2);\n", nil, ""},
 	{"optional parameter of an unsupported type", "function f(x?: Map<string, number>): void {}\n", []string{"1:16 WSL2001"}, "Type 'Map<string, number>'"},
-	{"rejected default value", "function f(x = new Date()): void {}\n", []string{"1:16 WSL2002"}, "'new' is supported only for Error, TypeError and RangeError"},
+	{"rejected default value", "function f(x = new Date()): void {}\n", []string{"1:16 WSL2002"}, "'new' is supported only for the program's classes and for Error, TypeError and RangeError"},
 	{"rejected default value with a type", "function f(x: number = Math.sin(1)): void {}\n", []string{"1:24 WSL2003"}, ""},
 	{"denied default value", "function f(x = eval(\"1\")): void {}\n", []string{"1:16 WSL2005"}, ""},
 	{"destructuring parameter", "function f([a]: number[], { b = 1 }: { b?: number } = {}): void {}\nconst g = ({ x }: { x: number }) => x;\n", nil, ""},
@@ -365,7 +393,7 @@ var rejectCases = []struct {
 	{"spread of a string", "const ys = [...\"ab\"];\n", []string{"1:13 WSL2002"}, "Spreading a value of type 'string'"},
 	{"spread for an optional parameter", "const xs: number[] = [];\nfunction f(a?: number): void {}\nf(...xs);\n", []string{"3:3 WSL2002"}, "only where it fills a rest parameter"},
 	{"spread of an unprintable array", "const fs: (() => void)[] = [];\nconsole.log(...fs);\n", []string{"2:16 WSL2003"}, "Printing a value of type '(() => void)[]'"},
-	{"spread of a rejected value", "const ys = [...new Array<number>()];\n", []string{"1:16 WSL2002"}, "'new' is supported only for Error, TypeError and RangeError"},
+	{"spread of a rejected value", "const ys = [...new Array<number>()];\n", []string{"1:16 WSL2002"}, "'new' is supported only for the program's classes and for Error, TypeError and RangeError"},
 	{"hole", "const xs = [1, , 2];\n", []string{"1:15 WSL2002"}, ""},
 	{"typeof", "console.log(typeof 1);\n", []string{"1:13 WSL2002"}, ""},
 	{"regex and bigint", "const r = /a/;\nconst b = 1n;\n", []string{"1:11 WSL2002", "2:11 WSL2002"}, ""},
@@ -501,12 +529,12 @@ func TestAllViolationsSorted(t *testing.T) {
     var x = 1;
     return JSON.parse(s);
 }
-class C {}
+enum E { A }
 console.log(Math.sin(1.5), void 1);
 const n: number = (1 as number)!;
 `
 	ds := validate(t, src)
-	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:7 WSL2002", "6:13 WSL2003", "6:28 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
+	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:6 WSL2002", "6:13 WSL2003", "6:28 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
 	if got := short(ds); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q:\n%s", got, want, diag.FormatAll(ds))
 	}

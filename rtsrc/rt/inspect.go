@@ -242,14 +242,28 @@ func (c *inspector) array(a jsArray, recurseTimes int) string {
 }
 
 // object formats an object (formatRaw, formatProperty): its properties in
-// property order, after its class name if it has one.
+// property order, after its class name if it has one. With showHidden, the
+// accessors of a class follow, as getConstructorName's protoProps.
 func (c *inspector) object(o jsObject, recurseTimes int) string {
 	props := o.props()
 	brace := "{"
 	if o.t.Name != "" {
 		brace = o.t.Name + " {"
 	}
-	if len(props) == 0 {
+	var protoProps []string
+	if c.showHidden && recurseTimes <= c.depth {
+		for _, a := range o.t.Accessors {
+			kind := "[Getter/Setter]"
+			switch {
+			case !a.Set:
+				kind = "[Getter]"
+			case !a.Get:
+				kind = "[Setter]"
+			}
+			protoProps = append(protoProps, "["+a.Name+"]: "+kind)
+		}
+	}
+	if len(props) == 0 && len(protoProps) == 0 {
 		return brace + "}"
 	}
 	if recurseTimes > c.depth {
@@ -273,6 +287,7 @@ func (c *inspector) object(o jsObject, recurseTimes int) string {
 		}
 		output[i] = inspectKey(p.name) + ": " + s
 	}
+	output = append(output, protoProps...)
 	base := c.ref(o.o)
 	c.seen = c.seen[:len(c.seen)-1]
 	return c.reduceToSingleString(output, base, brace, "}", nil, recurseTimes)

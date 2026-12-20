@@ -95,8 +95,11 @@ func isInstanceOfOperand(n *ast.Node) bool {
 func (v *validator) instanceOf(n *ast.Node) bool {
 	b := n.AsBinaryExpression()
 	right := ast.SkipParentheses(b.Right)
+	if cls, ok := v.programClass(right); ok {
+		return v.instanceOfClass(n, cls)
+	}
 	if !ast.IsIdentifier(right) || !isErrorConstructor(v.c.SymbolAtLocation(right)) {
-		return v.reject(b.Right, "'instanceof %s' is not supported yet: 'instanceof' is supported only with Error, TypeError or RangeError.", scanner.GetTextOfNode(b.Right))
+		return v.reject(b.Right, "'instanceof %s' is not supported yet: 'instanceof' is supported only with the program's classes and with Error, TypeError or RangeError.", scanner.GetTextOfNode(b.Right))
 	}
 	m := v.mark()
 	v.walk(b.Left)
@@ -116,6 +119,16 @@ func (v *validator) instanceOf(n *ast.Node) bool {
 // returnStatement checks that a return does not leave a finally block (see
 // leavesFinally).
 func (v *validator) returnStatement(n *ast.Node) bool {
+	if n.Expression() != nil {
+		for p := n.Parent; p != nil; p = p.Parent {
+			if p.Kind == ast.KindConstructor {
+				return v.reject(n, "Returning a value from a constructor is not supported: 'new' would give that value instead of the new object.")
+			}
+			if ast.IsFunctionLike(p) {
+				break
+			}
+		}
+	}
 	return !v.leavesFinally(n)
 }
 

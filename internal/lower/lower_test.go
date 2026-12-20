@@ -449,7 +449,7 @@ console.log(total);
 // subset (which the validator would have rejected) is an internal error at
 // its position, not a panic or a guess.
 func TestUnexpectedConstruct(t *testing.T) {
-	dir := project(t, "console.log(1);\nclass C {}\n")
+	dir := project(t, "console.log(1);\nenum E { A }\n")
 	p, ds := tsc.Load(context.Background(), dir)
 	if p == nil || len(ds) != 0 {
 		t.Fatalf("loading:\n%s", diag.FormatAll(ds))
@@ -1431,4 +1431,61 @@ console.log(v, a?.b.c, a?.f?.(1));
 		"func() rt.Opt[float64] {\n\t\t\tif a != nil {\n\t\t\t\treturn rt.Some[float64](a.b.c)\n\t\t\t}\n\t\t\treturn rt.None[float64]()\n\t\t}()",
 	)
 	wantOutput(t, source, "undefined 1 undefined\n")
+}
+
+// TestClasses checks the lowering of a class (WSL-T-0034): the struct with
+// the parameter properties first, the constructor that runs the field
+// initializers, then the default values, then the parameter properties,
+// then the body; methods and accessors on *C with the receiver this;
+// accessors called with the object evaluated once; static fields assigned
+// where the class is declared; and the initialization flag of a class that
+// a function uses before its declaration could run.
+func TestClasses(t *testing.T) {
+	source := `function use(): number {
+    return new Temp(1).doubled() + Temp.made;
+}
+function seq(s: string, v: number): number {
+    console.log(s);
+    return v;
+}
+class Temp {
+    static made = seq("static", 0);
+    #reads = 0;
+    degrees = seq("field", 0);
+    constructor(public base: number, readonly scale = seq("default", 2)) {
+        Temp.made++;
+        this.degrees = base * scale;
+    }
+    get value(): number {
+        this.#reads++;
+        return this.degrees;
+    }
+    set value(v: number) {
+        this.degrees = v;
+    }
+    doubled(): number {
+        return this.value * 2;
+    }
+}
+const t = new Temp(3);
+t.value += 1;
+console.log(t, use(), t.value);
+`
+	src := generate(t, source)
+	contains(t, src,
+		"type Temp struct {\n\tbase    float64\n\tscale   float64\n\treads   float64\n\tdegrees float64\n}",
+		"var Temp_init bool",
+		"var Temp_made float64",
+		"func NewTemp(base float64, scale_ rt.Opt[float64]) (this *Temp) {\n\tthis = &Temp{}\n\tthis.reads = 0.0\n\tthis.degrees = seq(\"field\", 0)\n\tscale, ok := scale_.Get()",
+		"\tthis.base = base\n\tthis.scale = scale\n\tTemp_made++\n",
+		"func (this *Temp) get_value() float64 {",
+		"func (this *Temp) set_value(v float64) {",
+		"return float64(this.get_value() * 2)",
+		"return rt.TDZ(NewTemp, Temp_init, \"Temp\")(1, rt.None[float64]()).doubled() + rt.TDZ(Temp_made, Temp_init, \"Temp\")",
+		"Temp_made = seq(\"static\", 0)\n\t\tTemp_init = true",
+		"cur := t.get_value()",
+		"t.set_value(v)",
+		"var Temp_js = rt.ObjectType{Name: \"Temp\", Props: []rt.Prop{{Name: \"base\"}, {Name: \"scale\"}, {Name: \"#reads\", Hidden: true}, {Name: \"degrees\"}}, Accessors: []rt.Accessor{{Name: \"value\", Get: true, Set: true}}}",
+	)
+	wantOutput(t, source, "static\nfield\ndefault\nfield\ndefault\nTemp { base: 3, scale: 2, degrees: 7 } 6 7\n")
 }

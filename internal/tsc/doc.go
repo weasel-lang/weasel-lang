@@ -14,7 +14,12 @@
 // index signatures, the declared type of an interface or type alias, a
 // property's type without exactOptionalPropertyTypes' "missing" undefined,
 // the variable a shorthand property reads, a type without null and
-// undefined, a TypeKind classification, and type- and signature-to-string.
+// undefined, a TypeKind classification, and type- and signature-to-string;
+// for classes, the members of a class declaration in JavaScript's
+// definition order (ClassMembers), the this type and its constraint, the
+// parameter symbol of a parameter property (DeclarationSymbol), and whether
+// the program's class fields have define semantics
+// (Program.UseDefineForClassFields).
 // TypeAtLocation leaves out the "optional marker" undefined that tsc gives
 // the links inside an optional chain (a?.b in a?.b.c), which are only
 // evaluated where the chain goes on. Types, symbols and signatures are the wrapper types

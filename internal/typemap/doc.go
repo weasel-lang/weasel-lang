@@ -1,7 +1,8 @@
 // Package typemap maps TypeScript types to their Go representations, as
 // decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
-// the error types (WSL-T-0015), and data shapes (WSL-T-0031).
+// the error types (WSL-T-0015), data shapes (WSL-T-0031) and classes
+// (WSL-T-0034).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -20,13 +21,14 @@
 //	Error, TypeError, RangeError             *rt.Error (and unions of them)
 //	(a: A, b: B) => R                        func(A', B') R'
 //	interface / type / { x: A; y?: B }       *S, a struct per structure (see Data shapes)
+//	class C (its instance type, and this)     *C, a struct per class (see Classes)
 //	(a?: A, ...bs: B[]) => R                 func((A | undefined)', *rt.Array[B']) R'
 //	void, as a function's return type        no result
 //	never, as a function's return type       no result (the function never returns)
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
-// func, *rt.Error and the *S of a data shape. The error types are those of the standard library
+// func, *rt.Error, the *S of a data shape and the *C of a class. The error types are those of the standard library
 // (lib.es5.d.ts and the later lib files that extend them), recognised by
 // the declarations of their symbol (ErrorName, IsErrorType), not by name; the
 // other error types of the library (SyntaxError, …) are not supported yet. tsc flattens unions, so boolean | undefined arrives as
@@ -122,6 +124,26 @@
 // name through a namer (the lowering's package scope), and Mapper.Shapes
 // lists them for their declarations (Shape.GoDecl); Shape.Used says which the
 // generated code refers to.
+//
+// # Classes
+//
+// The instance type of a class that the program declares (not generic, not
+// the class itself as a value, typeof C) maps to a Class, the Go struct C
+// used as *C (KindClass): one per class, nominal, since instanceof tells
+// two classes with the same members apart. The polymorphic this type of
+// its instance members maps to the class. A Class is built from
+// tsc.Checker.ClassMembers: its instance fields, in the order JavaScript
+// defines them (parameter properties first, then the property
+// declarations, which is the order Node.js prints them in), with a
+// private name (#x) Hidden; its methods (a Func), its accessors (a getter
+// and a setter of one name merged, both of one type) and its static fields
+// and methods. Go names: the fields and methods take their own names in a
+// scope per class that avoids the methods printing adds and SelfField
+// (for the virtual dispatch of WSL-T-0035); private names and accessors
+// (get_x, set_x) get fresh ones; the class, its constructor (NewC) and its
+// static members (C_x) are named by NameShapes, classes before shapes. A
+// class's field may refer to the class (class Node { next: Node | null }):
+// the class is registered before its members are mapped (Mapper.classTypes).
 //
 // # Rule 0
 //

@@ -24,6 +24,10 @@ import (
 // type must map (an interface without properties does not).
 func (v *validator) interfaceDeclaration(n *ast.Node) bool {
 	d := n.AsInterfaceDeclaration()
+	if v.c.SymbolAtLocation(n.Name()).IsClass() {
+		v.deferred++ // merged into a class, which reports it
+		return false
+	}
 	switch {
 	case len(n.TypeParameters()) > 0:
 		return v.reject(n.Name(), "Generic interfaces are not supported yet.")
@@ -151,14 +155,15 @@ func (v *validator) withoutUndefined(t tsc.Type) tsc.Type {
 	return t
 }
 
-// readonlyModifier allows readonly on a property signature; readonly T[] is
-// a type operator (see typeOperator). tsc rejects writes to a readonly
-// property.
+// readonlyModifier allows readonly on a property signature, a class's field
+// and a parameter property; readonly T[] is a type operator (see
+// typeOperator). tsc rejects writes to a readonly property.
 func (v *validator) readonlyModifier(n *ast.Node) bool {
-	if p := n.Parent; p != nil && p.Kind == ast.KindPropertySignature {
+	if p := n.Parent; p != nil && (p.Kind == ast.KindPropertySignature || p.Kind == ast.KindPropertyDeclaration ||
+		p.Kind == ast.KindParameter && p.Parent != nil && p.Parent.Kind == ast.KindConstructor) {
 		return true
 	}
-	return v.reject(n, "'readonly' is supported only on properties of interfaces and object types yet.")
+	return v.reject(n, "'readonly' is supported only on properties of interfaces and object types, and on fields of classes, yet.")
 }
 
 // objectLiteral checks an object literal: plain properties (x: e) and

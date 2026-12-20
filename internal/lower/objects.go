@@ -53,8 +53,11 @@ func (l *lowerer) registerShapes() {
 			if ctx := l.c.ContextualType(n); !ctx.IsZero() && n.Kind == tsast.KindObjectLiteralExpression {
 				_, _ = l.m.Of(ctx)
 			}
-		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction:
+		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindMethodDeclaration,
+			tsast.KindGetAccessor, tsast.KindSetAccessor, tsast.KindConstructor:
 			_, _ = l.m.SignatureOf(l.c.SignatureFromDeclaration(n))
+		case tsast.KindThisKeyword, tsast.KindNewExpression:
+			_, _ = l.m.ValueOf(l.typeAt(n))
 		}
 	})
 	l.m.NameShapes(l.pkg.Fresh)
@@ -210,8 +213,16 @@ func (l *lowerer) fieldRead(n *tsast.Node, recv value) value {
 }
 
 // field returns the field of the property access n on a value of
-// representation recv.
+// representation recv: a data shape, or an object of a class.
 func (l *lowerer) field(n *tsast.Node, recv typemap.Rep) (typemap.Field, bool) {
+	if recv.Kind() == typemap.KindClass {
+		cls := recv.Class()
+		if m, ok := cls.Member(n.Name().Text(), false); ok && m.Kind == tsc.MemberField {
+			return cls.Fields()[m.Field], true
+		}
+		l.internal(n, "%s has no field '%s'", recv, n.Name().Text())
+		return typemap.Field{}, false
+	}
 	if recv.Kind() != typemap.KindStruct {
 		l.internal(n, "the property '%s' of a value of representation %s", n.Name().Text(), recv.Describe())
 		return typemap.Field{}, false
@@ -245,10 +256,10 @@ func isShapeType(c *tsc.Checker, t tsc.Type) bool {
 	return t.Kind() == tsc.KindObject && s.IsObjectShape() && !s.IsInDeclarationFile() && !c.IsArrayType(t) && len(c.CallSignatures(t)) == 0
 }
 
-// involvesShape reports whether r is or contains a Struct.
+// involvesShape reports whether r is or contains a Struct or a Class.
 func involvesShape(r typemap.Rep) bool {
 	switch r.Kind() {
-	case typemap.KindStruct:
+	case typemap.KindStruct, typemap.KindClass:
 		return true
 	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
 		return involvesShape(r.Elem())
@@ -279,6 +290,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
 	}
+	if involvesClass(from) || involvesClass(to) {
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: weasel-ts represents the objects of each class by a Go struct of the class's own, which no other object can be, so that 'instanceof' and printing tell them apart, and it does not convert an object of a class to a data shape or to another class (WSL-A-0003 rule 5). Create the value with 'new' of the expected class, or build an object of the expected type explicitly.", src, dst)
+		return
+	}
 	if !involvesShape(from) {
 		l.unsupported(node, "A value of type '%s' where the data shape '%s' is expected is not supported: weasel-ts represents a data shape by a Go struct, which only an object of that shape can be (WSL-A-0003 rule 5). Build an object of the expected type instead.", src, dst)
 		return
@@ -288,6 +303,24 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 		return
 	}
 	l.unsupported(node, "%s", rule5Message(src, dst, name, to))
+}
+
+// involvesClass reports whether r is or contains a Class.
+func involvesClass(r typemap.Rep) bool {
+	switch r.Kind() {
+	case typemap.KindClass:
+		return true
+	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
+		return involvesClass(r.Elem())
+	case typemap.KindFunc:
+		for _, p := range r.Params() {
+			if involvesClass(p) {
+				return true
+			}
+		}
+		return involvesClass(r.Result())
+	}
+	return false
 }
 
 // innerShape returns the shape of r, or of its elements or present value,

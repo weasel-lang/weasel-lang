@@ -17,7 +17,13 @@ import (
 // be called on a program that tsc reported no errors for: the checker's
 // answers about a program with errors cannot be relied on.
 func Validate(p *tsc.Program) []diag.Diagnostic {
-	v := &validator{c: p.Checker(), m: typemap.New(p.Checker())}
+	v := &validator{
+		c:            p.Checker(),
+		m:            typemap.New(p.Checker()),
+		defineFields: p.UseDefineForClassFields(),
+		safeFrom:     map[*ast.Node]int{},
+		unassigned:   map[*ast.Node][]string{},
+	}
 	for _, f := range p.UserFiles() {
 		v.walkChildren(f.AsNode())
 	}
@@ -39,6 +45,14 @@ type validator struct {
 	deferred int
 	// denials counts the diagnostics of deny rules.
 	denials int
+	// defineFields reports that the program's class fields have
+	// JavaScript's semantics (see tsc.Program.UseDefineForClassFields).
+	defineFields bool
+	// safeFrom and unassigned hold, for each constructor, where in its
+	// body the new object has all its fields, and the fields it must
+	// assign before (see constructorSafety).
+	safeFrom   map[*ast.Node]int
+	unassigned map[*ast.Node][]string
 }
 
 // walk validates n and, unless it is rejected, its subtree. Deny rules come
@@ -132,18 +146,19 @@ func (v *validator) isPrimitive(t tsc.Type) bool {
 // isPrintable reports whether console.log prints a value of type t as the
 // runtime does: a type whose representation is a primitive, null or
 // undefined, one of these that may be null or undefined, an array of
-// printable elements or an object (a data shape) of printable properties,
-// either of which may be null or undefined itself. A function or an error
+// printable elements or an object (a data shape, or a class instance,
+// whose private fields are not printed) of printable properties, either of
+// which may be null or undefined itself. A function or an error
 // inside an object is not printable: Node.js prints a function's name and
 // an error's stack.
 func (v *validator) isPrintable(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
-	return err == nil && inspectableRep(r, map[*typemap.Shape]bool{})
+	return err == nil && inspectableRep(r, map[any]bool{})
 }
 
 // inspectableRep reports whether r is printable (see isPrintable); seen
 // holds the shapes being checked, which a recursive shape meets again.
-func inspectableRep(r typemap.Rep, seen map[*typemap.Shape]bool) bool {
+func inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 	switch r.Kind() {
 	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
 		return inspectableRep(r.Elem(), seen)
@@ -155,6 +170,18 @@ func inspectableRep(r typemap.Rep, seen map[*typemap.Shape]bool) bool {
 		seen[s] = true
 		for _, f := range s.Fields() {
 			if !inspectableRep(f.Rep, seen) {
+				return false
+			}
+		}
+		return true
+	case typemap.KindClass:
+		c := r.Class()
+		if seen[c] {
+			return true
+		}
+		seen[c] = true
+		for _, f := range c.Fields() {
+			if !f.Hidden && !inspectableRep(f.Rep, seen) {
 				return false
 			}
 		}

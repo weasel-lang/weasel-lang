@@ -43,9 +43,11 @@
 // lays them out (inspect.go), circular references too. Whether an empty Opt
 // or a nil array prints as undefined or null depends on the type it
 // represents: generated code marks the null ones with WithNulls. An object
-// (the struct of a data shape) describes itself through methods that
-// generated code declares (Object, object.go): a table of its properties
-// (ObjectType) and their values by index, and, where its objects do not all
+// (the struct of a data shape or of a class) describes itself through
+// methods that generated code declares (Object, object.go): a table of its
+// properties (ObjectType, with a class's name, its private fields Hidden,
+// and its Accessors, which %o lists as Node.js lists a prototype's
+// accessors) and their values by index, and, where its objects do not all
 // have one property order, the object's own Order (extended by Add, and
 // by AddMapped where object spread copies another object's order). Arrays of more than six entries are laid out in columns by
 // the display width of the entries, which the runtime knows only for ASCII
@@ -95,7 +97,8 @@
 // An Error, TypeError or RangeError is an *Error, created by NewError,
 // NewTypeError and NewRangeError; InstanceOfError and its siblings are
 // instanceof, on the Go any that a catch clause receives, and AsError
-// converts that any to the *Error it holds once instanceof has accepted it. Throw panics with a
+// converts that any to the *Error it holds once instanceof has accepted it
+// (InstanceOf[*C] is instanceof with a class of the program). Throw panics with a
 // *Thrown, which holds the thrown value and the position of the throw, found
 // as a trap finds its position. Try runs a try statement: the try block, the
 // catch clause and the finally block are functions. It recovers only a
@@ -118,7 +121,8 @@
 // the trap, with the file and line of the generated code that trapped (which
 // line directives map to the TypeScript source), and exits with
 // TrapExitCode. So does, for now, an access to a variable before its
-// declaration has run, where JavaScript throws a ReferenceError (see TDZ):
+// declaration has run, or to a class before its declaration has run (TDZ,
+// CheckTDZ), where JavaScript throws a ReferenceError:
 // ReferenceError is not among the error types of the subset.
 //
 // A trap is not an exception. It is a program error, where Node.js may well

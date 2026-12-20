@@ -1,0 +1,9 @@
+{
+    "compilerOptions": {
+        "strict": true,
+        "exactOptionalPropertyTypes": true,
+        "noUncheckedIndexedAccess": true,
+        "target": "es2020",
+        "module": "esnext"
+    }
+}

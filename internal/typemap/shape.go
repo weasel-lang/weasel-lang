@@ -60,6 +60,9 @@ type Field struct {
 	Optional bool
 	// Index is the field's index in the shape's fields.
 	Index int
+	// Hidden reports a field that printing leaves out: a private field (#x)
+	// of a class.
+	Hidden bool
 }
 
 // Names that generated code gives the methods and the order field of a
@@ -172,6 +175,8 @@ func (r Rep) key(b *strings.Builder) {
 	switch r.kind {
 	case KindStruct:
 		fmt.Fprintf(b, "#%d", r.shape.id)
+	case KindClass:
+		fmt.Fprintf(b, "class#%d", r.class.id)
 	case KindArray, KindOpt, KindNullish:
 		fmt.Fprintf(b, "%s[", r.kind)
 		r.elem.key(b)
@@ -357,8 +362,15 @@ func (m *Mapper) DeclareShape(t tsc.Type, name string, decl any) error {
 // generated package, such as names.Scope.Fresh of the package scope.
 func (m *Mapper) NameShapes(namer func(hint string) string) {
 	m.namer = namer
+	// Classes first, so that a class keeps its own name where it can.
+	for _, c := range m.classes {
+		m.nameClass(c)
+	}
 	for _, s := range m.order {
 		s.name = namer(s.hint)
+	}
+	for _, c := range m.classes {
+		m.nameStatics(c)
 	}
 }
 

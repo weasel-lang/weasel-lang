@@ -45,6 +45,9 @@ type target struct {
 	object ast.Expr
 	objRep typemap.Rep
 	field  string
+	// static reports a static field of a class: the package-level variable
+	// name.
+	static bool
 }
 
 func (t *target) isElement() bool  { return t.array != nil }
@@ -115,6 +118,10 @@ func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) 
 // may assign the variable or (for a chain) a property; anything else goes
 // into a temporary. It returns the statement that sets the temporary.
 func (l *lowerer) propertyTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) {
+	if info, mem, static, ok := l.classMember(n); ok && static {
+		t, pre := l.staticTarget(n, info, mem)
+		return t, pre, true
+	}
 	writes := map[tsc.Symbol]bool{}
 	if rhs != nil {
 		writes = l.a.mayWrite(rhs)
@@ -173,6 +180,8 @@ func (l *lowerer) load(t *target) value {
 		return l.narrowElement(t.node, methodCall(t.array, "Get", t.index), t.rep)
 	case t.isProperty():
 		return l.fieldRead(t.node, value{x: t.object, rep: t.objRep, pure: true})
+	case t.static:
+		return l.narrowRead(t.node, ident(t.name), t.rep, true)
 	}
 	return l.reference(t.node)
 }
@@ -229,97 +238,121 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 		if !ok {
 			return nil, bad(typemap.Float64)
 		}
-		if op == tsast.KindEqualsToken {
-			if !asValue && l.branches(rhs) && t.tdz == "" {
-				// x = c ? a : b: if c { x = a } else { x = b }; x = a || b likewise.
-				return l.deliver(rhs, sink{kind: sinkStore, rep: t.rep, name: t.name}), value{}
-			}
-			v := l.convert(l.expr(rhs), t.rep, rhs)
-			x := v.x
-			if t.tdz != "" {
-				// JavaScript checks the variable after evaluating the
-				// value.
-				x = tdzCheck(l.typed(v, t.rep, rhs), t.tdz, t.node)
-			}
-			return []ast.Stmt{at(l, t.store(x), n)}, value{x: ident(t.name), rep: t.rep}
-		}
-		// A compound assignment reads the variable first: through load,
-		// which checks it if it must (see switchStmt).
-		pinned := l.a.mayWrite(rhs)[t.sym]
-		inPlace := !pinned && t.tdz == ""
-		if t.rep.Kind() == typemap.KindFloat64 && inPlace && op != tsast.KindAsteriskEqualsToken {
-			if tok, ok := goOp[op]; ok {
-				// x += y, x -= y, x /= y. (x *= y is x = float64(x * y):
-				// see arith.)
-				y := l.convert(l.expr(rhs), typemap.Float64, rhs)
-				s := assignStmt(ident(t.name), tok+token.ADD_ASSIGN-token.ADD, y.x)
-				return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
-			}
-		}
-		if t.rep.Kind() == typemap.KindString && inPlace && op == tsast.KindPlusEqualsToken {
-			// s += y, with y the concatenation of the right-hand side's
-			// parts.
-			y := l.concatValues(nil, l.concatParts(rhs, nil))
-			s := assignStmt(ident(t.name), token.ADD_ASSIGN, y.x)
-			return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
-		}
-		cur := l.load(t)
-		if pinned {
-			cur = pin(cur)
-		}
-		v := l.convert(l.combine(op, cur, rhs), t.rep, n)
-		return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
+		return l.assignVariable(n, op, t, rhs, asValue)
 
 	case tsast.KindElementAccessExpression:
-		if op == tsast.KindEqualsToken && !asValue {
-			// xs[i] = v: the array, the index and the value, in order.
-			e := lhs.AsElementAccessExpression()
-			var elem typemap.Rep
-			vals := l.operands([]*tsast.Node{e.Expression, e.ArgumentExpression, rhs}, func(i int, x *tsast.Node) value {
-				switch i {
-				case 0:
-					v := l.expr(x)
-					if v.rep.Kind() != typemap.KindArray {
-						l.internal(x, "assigning an element of a value of representation %s", v.rep)
-						return bad(typemap.ArrayOf(typemap.Float64))
-					}
-					elem = v.rep.Elem()
-					return v
-				case 1:
-					return l.convert(l.expr(x), typemap.Float64, x)
-				}
-				return l.convert(l.expr(x), elem, x)
-			})
-			s := &ast.ExprStmt{X: methodCall(vals[0].x, "Set", vals[1].x, vals[2].x)}
-			return []ast.Stmt{at(l, s, n)}, value{}
-		}
-		t, pre, ok := l.elementTarget(lhs, rhs)
-		if !ok {
-			return nil, bad(typemap.Float64)
-		}
-		var v value
-		if op == tsast.KindEqualsToken {
-			v = l.convert(l.expr(rhs), t.rep, rhs)
-		} else {
-			v = l.convert(l.combine(op, l.load(t), rhs), t.rep, n)
-		}
-		if asValue && !v.pure {
-			tmp := l.scope.Fresh("v")
-			pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, t.rep, n)), n))
-			v = value{x: ident(tmp), rep: t.rep, pure: true}
-		}
-		out := append(pre, at(l, t.store(v.x), n))
-		if len(pre) > 0 && !asValue {
-			// Keep the temporaries in a block of their own.
-			out = []ast.Stmt{at(l, &ast.BlockStmt{List: out}, n)}
-		}
-		return out, value{x: l.typed(v, t.rep, n), rep: t.rep}
+		return l.assignElement(n, op, lhs, rhs, asValue)
 
 	case tsast.KindPropertyAccessExpression:
+		if info, mem, static, ok := l.classMember(lhs); ok {
+			switch {
+			case static:
+				t, pre := l.staticTarget(lhs, info, mem)
+				stmts, v := l.assignVariable(n, op, t, rhs, asValue)
+				return append(pre, stmts...), v
+			case mem.IsAccessor():
+				return l.accessorAssign(n, op, lhs, rhs, mem, asValue)
+			}
+		}
 		return l.assignProperty(n, op, lhs, rhs, asValue)
 	}
 	l.internal(lhs, "assigning to %s", describeKind(lhs))
 	return nil, bad(typemap.Float64)
+}
+
+// assignVariable lowers the assignment or compound assignment n of the
+// variable target t (a variable, or a class's static field) to statements,
+// with its value if asValue (see assign).
+func (l *lowerer) assignVariable(n *tsast.Node, op tsast.Kind, t *target, rhs *tsast.Node, asValue bool) ([]ast.Stmt, value) {
+	if op == tsast.KindEqualsToken {
+		if !asValue && l.branches(rhs) && t.tdz == "" {
+			// x = c ? a : b: if c { x = a } else { x = b }; x = a || b likewise.
+			return l.deliver(rhs, sink{kind: sinkStore, rep: t.rep, name: t.name}), value{}
+		}
+		v := l.convert(l.expr(rhs), t.rep, rhs)
+		x := v.x
+		if t.tdz != "" {
+			// JavaScript checks the variable after evaluating the
+			// value.
+			x = tdzCheck(l.typed(v, t.rep, rhs), t.tdz, t.node)
+		}
+		return []ast.Stmt{at(l, t.store(x), n)}, value{x: ident(t.name), rep: t.rep}
+	}
+	// A compound assignment reads the variable first: through load,
+	// which checks it if it must (see switchStmt).
+	pinned := l.a.mayWrite(rhs)[t.sym]
+	inPlace := !pinned && t.tdz == ""
+	if t.rep.Kind() == typemap.KindFloat64 && inPlace && op != tsast.KindAsteriskEqualsToken {
+		if tok, ok := goOp[op]; ok {
+			// x += y, x -= y, x /= y. (x *= y is x = float64(x * y):
+			// see arith.)
+			y := l.convert(l.expr(rhs), typemap.Float64, rhs)
+			s := assignStmt(ident(t.name), tok+token.ADD_ASSIGN-token.ADD, y.x)
+			return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
+		}
+	}
+	if t.rep.Kind() == typemap.KindString && inPlace && op == tsast.KindPlusEqualsToken {
+		// s += y, with y the concatenation of the right-hand side's
+		// parts.
+		y := l.concatValues(nil, l.concatParts(rhs, nil))
+		s := assignStmt(ident(t.name), token.ADD_ASSIGN, y.x)
+		return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
+	}
+	cur := l.load(t)
+	if pinned {
+		cur = pin(cur)
+	}
+	v := l.convert(l.combine(op, cur, rhs), t.rep, n)
+	return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
+}
+
+// assignElement lowers the assignment or compound assignment n of the
+// element lhs (xs[i]) to statements, with its value if asValue (see
+// assign).
+func (l *lowerer) assignElement(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, asValue bool) ([]ast.Stmt, value) {
+	if op == tsast.KindEqualsToken && !asValue {
+		// xs[i] = v: the array, the index and the value, in order.
+		e := lhs.AsElementAccessExpression()
+		var elem typemap.Rep
+		vals := l.operands([]*tsast.Node{e.Expression, e.ArgumentExpression, rhs}, func(i int, x *tsast.Node) value {
+			switch i {
+			case 0:
+				v := l.expr(x)
+				if v.rep.Kind() != typemap.KindArray {
+					l.internal(x, "assigning an element of a value of representation %s", v.rep)
+					return bad(typemap.ArrayOf(typemap.Float64))
+				}
+				elem = v.rep.Elem()
+				return v
+			case 1:
+				return l.convert(l.expr(x), typemap.Float64, x)
+			}
+			return l.convert(l.expr(x), elem, x)
+		})
+		s := &ast.ExprStmt{X: methodCall(vals[0].x, "Set", vals[1].x, vals[2].x)}
+		return []ast.Stmt{at(l, s, n)}, value{}
+	}
+	t, pre, ok := l.elementTarget(lhs, rhs)
+	if !ok {
+		return nil, bad(typemap.Float64)
+	}
+	var v value
+	if op == tsast.KindEqualsToken {
+		v = l.convert(l.expr(rhs), t.rep, rhs)
+	} else {
+		v = l.convert(l.combine(op, l.load(t), rhs), t.rep, n)
+	}
+	if asValue && !v.pure {
+		tmp := l.scope.Fresh("v")
+		pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, t.rep, n)), n))
+		v = value{x: ident(tmp), rep: t.rep, pure: true}
+	}
+	out := append(pre, at(l, t.store(v.x), n))
+	if len(pre) > 0 && !asValue {
+		// Keep the temporaries in a block of their own.
+		out = []ast.Stmt{at(l, &ast.BlockStmt{List: out}, n)}
+	}
+	return out, value{x: l.typed(v, t.rep, n), rep: t.rep}
 }
 
 // assignProperty lowers the assignment or compound assignment n of the
@@ -461,6 +494,9 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	case tsast.KindElementAccessExpression:
 		t, stmts, ok = l.elementTarget(operand, nil)
 	case tsast.KindPropertyAccessExpression:
+		if _, mem, static, isClass := l.classMember(operand); isClass && !static && mem.IsAccessor() {
+			return l.accessorInc(n, operand, mem, asValue)
+		}
 		t, stmts, ok = l.propertyTarget(operand, nil)
 	default:
 		l.internal(operand, "incrementing %s", describeKind(operand))

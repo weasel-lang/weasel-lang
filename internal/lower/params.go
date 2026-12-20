@@ -182,6 +182,12 @@ func (l *lowerer) patternParam(p *tsast.Node, rep typemap.Rep) (string, []ast.St
 // argument gets undefined (it is optional); the arguments for a rest
 // parameter, spread elements included, become a new array.
 func (l *lowerer) callFunc(n, callee *tsast.Node, args []*tsast.Node) value {
+	return l.callFuncValue(n, callee, args, l.expr)
+}
+
+// callFuncValue is callFunc with the callee lowered by lowerCallee: a
+// method of an object (o.m), or a class's constructor function.
+func (l *lowerer) callFuncValue(n, callee *tsast.Node, args []*tsast.Node, lowerCallee func(*tsast.Node) value) value {
 	var (
 		fn     typemap.Rep
 		params []typemap.Rep
@@ -191,7 +197,7 @@ func (l *lowerer) callFunc(n, callee *tsast.Node, args []*tsast.Node) value {
 	nodes := append([]*tsast.Node{callee}, args...)
 	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
 		if i == 0 {
-			v := l.expr(e)
+			v := lowerCallee(e)
 			fn = v.rep
 			params = v.rep.Params()
 			fixed = len(params)

@@ -104,6 +104,15 @@ type lowerer struct {
 	// declared types rather than the checker's narrowed ones (see
 	// narrowedPresent).
 	unnarrowed map[*tsast.Node]bool
+	// classes holds the program's classes, by symbol; tdzRefs the uses of
+	// a class that check its initialization flag (see classes.go).
+	classes    map[tsc.Symbol]*classInfo
+	classInfos map[*typemap.Class]*classInfo
+	tdzRefs    map[*tsast.Node]bool
+	// this is the Go name of 'this' where it may be used (in a
+	// constructor, method or accessor, and the arrow functions inside
+	// them), else "".
+	this string
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -238,7 +247,7 @@ func (l *lowerer) baseKind(n *tsast.Node) tsc.TypeKind {
 // Go name in the current scope.
 func (l *lowerer) declare(decl *tsast.Node, exported bool) string {
 	name := decl.Name()
-	s := l.c.SymbolAtLocation(name)
+	s := l.c.DeclarationSymbol(decl)
 	if s.IsZero() {
 		l.internal(decl, "the declaration of '%s' has no symbol", name.Text())
 		return "_"
@@ -278,8 +287,10 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	l.pkg.Reserve("math")
 	l.pkg.Reserve("strings")
 	l.scope = l.pkg
-	// The structs' names come first: see registerShapes.
+	// The classes' and structs' names come first: see registerShapes.
+	l.registerClasses()
 	l.registerShapes()
+	l.decideClassTDZ()
 
 	stmts := l.file.Statements.Nodes
 	// Every top-level name goes into the package scope, also those of
@@ -329,7 +340,10 @@ func (l *lowerer) lowerFile() *emit.Unit {
 		imports.Lparen = 1 // print as a parenthesized list
 	}
 	file.Decls = append(file.Decls, imports)
+	classes := l.classDecls()
 	file.Decls = append(file.Decls, l.shapeDecls()...)
+	file.Decls = append(file.Decls, classes...)
+	file.Decls = append(file.Decls, l.classPrintDecls()...)
 	file.Decls = append(file.Decls, vars...)
 	file.Decls = append(file.Decls, funcs...)
 	file.Decls = append(file.Decls, mainDecl)

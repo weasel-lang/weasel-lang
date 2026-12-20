@@ -73,6 +73,9 @@ func (v *validator) throwStatement(n *ast.Node) bool {
 // are not supported yet. Any other 'new' is not supported yet.
 func (v *validator) newExpression(n *ast.Node) bool {
 	callee := ast.SkipParentheses(n.Expression())
+	if _, ok := v.programClass(callee); ok {
+		return v.newClass(n)
+	}
 	name, ok := "", false
 	if ast.IsIdentifier(callee) {
 		name, ok = typemap.ErrorName(v.c.SymbolAtLocation(callee))
@@ -82,7 +85,7 @@ func (v *validator) newExpression(n *ast.Node) bool {
 		if ast.IsIdentifier(callee) {
 			what = "'new " + callee.Text() + "(…)' is"
 		}
-		return v.reject(n, "%s not supported yet: 'new' is supported only for Error, TypeError and RangeError.", what)
+		return v.reject(n, "%s not supported yet: 'new' is supported only for the program's classes and for Error, TypeError and RangeError.", what)
 	}
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
