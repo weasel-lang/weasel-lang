@@ -95,7 +95,8 @@ func fitsAs(own, want typemap.Rep) bool {
 // the reference converts it to the type the checker has narrowed it to at
 // this point (Rule 0 of WSL-A-0003), such as x.Value() for a number | undefined
 // narrowed to number. A reference narrowed to undefined keeps the declared
-// representation (an empty rt.Opt, or nil).
+// representation (an empty rt.Opt, or nil). A reference that may run before
+// the variable's declaration in a switch is checked (see switchStmt).
 func (l *lowerer) reference(id *tsast.Node) value {
 	s := l.c.SymbolAtLocation(id)
 	if _, ok := l.a.decls[s]; !ok {
@@ -105,18 +106,22 @@ func (l *lowerer) reference(id *tsast.Node) value {
 		l.internal(id, "a reference to '%s', which the program does not declare", id.Text())
 		return bad(typemap.Float64)
 	}
-	x := ident(l.nameOf(s, id))
+	var x ast.Expr = ident(l.nameOf(s, id))
+	pure := true
+	if flag := l.tdzFlag(s, id); flag != "" {
+		x, pure = tdzCheck(x, flag, id), false
+	}
 	declared := l.declaredRep(s, id)
 	narrowed := l.valueRepOf(l.c.TypeAtLocation(id), id)
 	if narrowed.Kind() == typemap.KindUndefined {
-		return value{x: x, rep: declared, pure: true}
+		return value{x: x, rep: declared, pure: pure}
 	}
 	conv, ok := typemap.Convert(declared, narrowed)
 	if !ok {
 		l.internal(id, "no conversion from the declared %s to the narrowed %s", declared, narrowed)
 		return bad(narrowed)
 	}
-	return value{x: conv.Apply(x, narrowed), rep: narrowed, pure: true}
+	return value{x: conv.Apply(x, narrowed), rep: narrowed, pure: pure}
 }
 
 // convert converts v to the representation of the slot it flows into: a

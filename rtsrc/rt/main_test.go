@@ -152,3 +152,19 @@ func TestTrapf(t *testing.T) {
 	}()
 	Trapf("bad index %s", NumberToString(1.5))
 }
+
+func TestTDZ(t *testing.T) {
+	if got := TDZ(1.5, true, "x"); got != 1.5 {
+		t.Errorf("TDZ(1.5, true, \"x\") = %v", got)
+	}
+	defer func() {
+		trap, ok := recover().(*Trap)
+		if !ok {
+			t.Fatal("TDZ did not panic with a *Trap")
+		}
+		if want := "ReferenceError: Cannot access 'y' before initialization"; trap.Msg != want {
+			t.Errorf("trap message %q, want %q", trap.Msg, want)
+		}
+	}()
+	TDZ("s", false, "y")
+}

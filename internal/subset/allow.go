@@ -138,9 +138,13 @@ func init() {
 		ast.KindForStatement:            {conformance: "control_flow.ts truthiness.ts", check: (*validator).forStatement},
 		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts", check: (*validator).forOfStatement},
 		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts truthiness.ts", check: (*validator).doStatement},
-		ast.KindLabeledStatement:        {conformance: "labels.ts", check: (*validator).labeledStatement},
-		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts", check: (*validator).jump},
-		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts", check: (*validator).jump},
+		ast.KindLabeledStatement:        {conformance: "labels.ts switch.ts", check: (*validator).labeledStatement},
+		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts switch.ts", check: (*validator).jump},
+		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts switch.ts", check: (*validator).jump},
+		ast.KindSwitchStatement:         {conformance: "switch.ts", check: (*validator).switchStatement},
+		ast.KindCaseBlock:               {conformance: "switch.ts"},
+		ast.KindCaseClause:              {conformance: "switch.ts", check: (*validator).caseClause},
+		ast.KindDefaultClause:           {conformance: "switch.ts", check: (*validator).caseClause},
 		ast.KindReturnStatement:         {conformance: "functions.ts"},
 
 		// Functions.

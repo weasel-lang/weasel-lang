@@ -118,7 +118,7 @@ func unary(op token.Token, x ast.Expr) *ast.UnaryExpr {
 
 // isTerminating reports whether the Go statement s is a terminating
 // statement as the Go specification defines it, for the statements lowering
-// generates (no switch or select).
+// generates (no select or type switch).
 func isTerminating(s ast.Stmt) bool {
 	switch s := s.(type) {
 	case *ast.ReturnStmt:
@@ -137,13 +137,100 @@ func isTerminating(s ast.Stmt) bool {
 		return s.Else != nil && isTerminating(s.Body) && isTerminating(s.Else)
 	case *ast.ForStmt:
 		return s.Cond == nil && !hasBreak(s.Body, "")
+	case *ast.SwitchStmt:
+		return switchTerminates(s, "")
 	case *ast.LabeledStmt:
-		if f, ok := s.Stmt.(*ast.ForStmt); ok {
-			return f.Cond == nil && !hasBreak(f.Body, s.Label.Name)
+		switch t := s.Stmt.(type) {
+		case *ast.ForStmt:
+			return t.Cond == nil && !hasBreak(t.Body, s.Label.Name)
+		case *ast.SwitchStmt:
+			return switchTerminates(t, s.Label.Name)
 		}
 		return isTerminating(s.Stmt)
 	}
 	return false
+}
+
+// switchTerminates reports whether the switch s, labelled label (or ""), is
+// a terminating statement: no break leaves it, it has a default clause, and
+// each clause ends in a terminating statement or a fallthrough.
+func switchTerminates(s *ast.SwitchStmt, label string) bool {
+	if hasBreak(s.Body, label) {
+		return false
+	}
+	hasDefault := false
+	for _, c := range s.Body.List {
+		cc := c.(*ast.CaseClause)
+		hasDefault = hasDefault || cc.List == nil
+		if len(cc.Body) == 0 {
+			return false
+		}
+		last := cc.Body[len(cc.Body)-1]
+		for {
+			ls, ok := last.(*ast.LabeledStmt)
+			if !ok {
+				break
+			}
+			last = ls.Stmt
+		}
+		if b, ok := last.(*ast.BranchStmt); !(ok && b.Tok == token.FALLTHROUGH) && !isTerminating(last) {
+			return false
+		}
+	}
+	return hasDefault
+}
+
+// completes reports whether control can reach the end of the Go statement s,
+// as go vet's check for unreachable code sees it: unlike a terminating
+// statement, a break, continue or fallthrough does not complete either.
+func completes(s ast.Stmt) bool {
+	switch s := s.(type) {
+	case *ast.ReturnStmt, *ast.BranchStmt:
+		return false
+	case *ast.ExprStmt:
+		return !isTerminating(s)
+	case *ast.BlockStmt:
+		return completesList(s.List)
+	case *ast.IfStmt:
+		return s.Else == nil || completes(s.Body) || completes(s.Else)
+	case *ast.ForStmt:
+		return s.Cond != nil || hasBreak(s.Body, "")
+	case *ast.SwitchStmt:
+		return switchCompletes(s, "")
+	case *ast.LabeledStmt:
+		switch t := s.Stmt.(type) {
+		case *ast.ForStmt:
+			return t.Cond != nil || hasBreak(t.Body, s.Label.Name)
+		case *ast.SwitchStmt:
+			return switchCompletes(t, s.Label.Name)
+		}
+		return completes(s.Stmt)
+	}
+	return true
+}
+
+// completesList reports whether control can reach the end of a statement
+// list.
+func completesList(list []ast.Stmt) bool {
+	return len(list) == 0 || completes(list[len(list)-1])
+}
+
+// switchCompletes reports whether control can reach the end of the switch s,
+// labelled label (or ""): a break leaves it, it has no default clause, or a
+// clause completes (and does not fall through).
+func switchCompletes(s *ast.SwitchStmt, label string) bool {
+	if hasBreak(s.Body, label) {
+		return true
+	}
+	hasDefault := false
+	for _, c := range s.Body.List {
+		cc := c.(*ast.CaseClause)
+		hasDefault = hasDefault || cc.List == nil
+		if completesList(cc.Body) {
+			return true
+		}
+	}
+	return !hasDefault
 }
 
 // isTerminatingList reports whether a statement list ends in a terminating

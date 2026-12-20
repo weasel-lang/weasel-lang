@@ -17,7 +17,9 @@ import (
 //     package level for top-level variables), because they are used before
 //     their declaration, by a hoisted function, or by a top-level function;
 //   - which variables are assigned by a function other than the one
-//     declaring them (closureWritten), which any call may change.
+//     declaring them (closureWritten), which any call may change;
+//   - which variables declared in a case clause of a switch are used
+//     outside that clause (crossClause).
 type analysis struct {
 	c *tsc.Checker
 	// decls maps the symbol of each variable, parameter and function the
@@ -37,6 +39,12 @@ type analysis struct {
 	// ahead holds the variables declared at the top of their block (or at
 	// package level).
 	ahead map[tsc.Symbol]bool
+	// crossClause holds the variables declared directly in a case or
+	// default clause of a switch that are referenced outside the clause's
+	// statements: in another clause, or in a case expression. JavaScript
+	// gives the whole switch one scope, Go each clause its own, so they are
+	// declared before the Go switch (see switchStmt).
+	crossClause map[tsc.Symbol]bool
 }
 
 func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
@@ -48,6 +56,7 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 		closureWritten: map[tsc.Symbol]bool{},
 		hoisted:        map[*tsast.Node]bool{},
 		ahead:          map[tsc.Symbol]bool{},
+		crossClause:    map[tsc.Symbol]bool{},
 	}
 	root := file.AsNode()
 
@@ -114,12 +123,48 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 			continue // a loop variable: its scope is the loop
 		}
 		s := a.symbolOf(v)
+		if c := stmt.Parent; isClause(c) {
+			for _, r := range a.refs[s] {
+				if !inClauseBody(r, c) && !unreachable(r) {
+					a.crossClause[s] = true
+					break
+				}
+			}
+		}
 		if isTopLevel(stmt) && tsast.HasSyntacticModifier(stmt, tsast.ModifierFlagsExport) ||
 			a.usedBefore(s, stmt.Parent, v.End()) {
 			a.ahead[s] = true
 		}
 	}
 	return a
+}
+
+// isClause reports whether n is a case or default clause.
+func isClause(n *tsast.Node) bool {
+	return n != nil && (n.Kind == tsast.KindCaseClause || n.Kind == tsast.KindDefaultClause)
+}
+
+// inClauseBody reports whether the node n is inside one of the statements of
+// the case or default clause c (not in its case expression).
+func inClauseBody(n, c *tsast.Node) bool {
+	for p := n; p.Parent != nil; p = p.Parent {
+		if p.Parent == c {
+			return c.Kind == tsast.KindDefaultClause || p != c.AsCaseClause().Expression
+		}
+	}
+	return false
+}
+
+// clauseOf returns the case or default clause whose statements declare the
+// variable decl directly, or nil.
+func clauseOf(decl *tsast.Node) *tsast.Node {
+	if decl.Kind != tsast.KindVariableDeclaration || decl.Parent == nil || decl.Parent.Parent == nil {
+		return nil
+	}
+	if c := decl.Parent.Parent.Parent; isClause(c) {
+		return c
+	}
+	return nil
 }
 
 // symbolOf returns the symbol a declaration declares.

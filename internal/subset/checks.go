@@ -432,8 +432,8 @@ func (v *validator) doStatement(n *ast.Node) bool {
 	return true
 }
 
-// labeledStatement allows a label on a loop or a block, or on another
-// labelled statement. The label itself is not a reference to check.
+// labeledStatement allows a label on a loop, a block or a switch, or on
+// another labelled statement. The label itself is not a reference to check.
 func (v *validator) labeledStatement(n *ast.Node) bool {
 	s := n.AsLabeledStatement().Statement
 	inner := s
@@ -441,11 +441,72 @@ func (v *validator) labeledStatement(n *ast.Node) bool {
 		inner = inner.AsLabeledStatement().Statement
 	}
 	switch inner.Kind {
-	case ast.KindForStatement, ast.KindForOfStatement, ast.KindWhileStatement, ast.KindDoStatement, ast.KindBlock:
+	case ast.KindForStatement, ast.KindForOfStatement, ast.KindWhileStatement, ast.KindDoStatement, ast.KindBlock, ast.KindSwitchStatement:
 	default:
-		return v.reject(n, "A label on this statement is not supported yet: only loops and blocks can be labelled.")
+		return v.reject(n, "A label on this statement is not supported yet: only loops, blocks and switch statements can be labelled.")
 	}
 	v.walk(s)
+	return false
+}
+
+// switchStatement allows a switch on a number, a string or a boolean (or a
+// literal type or union of literals of one of these): the values that Go's
+// == compares as JavaScript's === does, NaN and -0 included. The case
+// clauses are checked by caseClause.
+func (v *validator) switchStatement(n *ast.Node) bool {
+	s := n.AsSwitchStatement()
+	m := v.mark()
+	v.walk(s.Expression)
+	if !v.since(m) {
+		if t := v.typeOf(s.Expression); !v.anyIn(t) && !v.switchable(t) {
+			v.report(diag.UnsupportedSyntax, s.Expression, "A 'switch' on a value of type '%s' is not supported yet: the value must be a number, a string or a boolean.", v.str(t))
+		}
+	}
+	v.walk(s.CaseBlock)
+	return false
+}
+
+// switchable reports whether a switch on a value of type t is supported (see
+// switchStatement), and so whether a case of type t matches with Go's ==.
+func (v *validator) switchable(t tsc.Type) bool {
+	r, err := v.m.ValueOf(t)
+	if err != nil {
+		return false
+	}
+	switch r.Kind() {
+	case typemap.KindFloat64, typemap.KindString, typemap.KindBool:
+		return true
+	}
+	return false
+}
+
+// caseClause checks a case or default clause: a case expression must have
+// the representation of the switch's value (a number, a string or a
+// boolean, as the value), so that Go's == compares them as === does; tsc
+// has checked that the types are comparable, but allows, for example, a case
+// of type 'number | undefined' in a switch on a number. A function declared
+// directly in a clause is not supported: JavaScript creates it when the
+// switch starts, in whichever clause it is written.
+func (v *validator) caseClause(n *ast.Node) bool {
+	if n.Kind == ast.KindCaseClause {
+		e := n.AsCaseClause().Expression
+		m := v.mark()
+		v.walk(e)
+		discriminant := n.Parent.Parent.AsSwitchStatement().Expression
+		if dt, ct := v.typeOf(discriminant), v.typeOf(e); !v.since(m) && !v.anyIn(dt, ct) && v.switchable(dt) {
+			dr, _ := v.m.ValueOf(dt)
+			if cr, err := v.m.ValueOf(ct); err != nil || cr.Kind() != dr.Kind() {
+				v.report(diag.UnsupportedSyntax, e, "A 'case' of type '%s' in a 'switch' on a value of type '%s' is not supported yet: the case must be a %s, as the value is.", v.str(ct), v.str(dt), v.str(v.c.BaseTypeOfLiteralType(dt)))
+			}
+		}
+	}
+	for _, s := range n.Statements() {
+		if s.Kind == ast.KindFunctionDeclaration {
+			v.reject(s, "A function declaration directly in a 'case' or 'default' clause is not supported yet: declare the function before the 'switch', or in a block inside the clause.")
+			continue
+		}
+		v.walk(s)
+	}
 	return false
 }
 

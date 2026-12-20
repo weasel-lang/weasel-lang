@@ -43,6 +43,20 @@ func Trapf(format string, args ...any) {
 	panic(&Trap{Msg: fmt.Sprintf(format, args...), Pos: callerPos()})
 }
 
+// TDZ returns v, the value read from or stored to the variable name, if the
+// variable is initialized (init), and traps otherwise. JavaScript throws a
+// ReferenceError for an access to a let or const variable before its
+// declaration has run (in its temporal dead zone). Generated code checks
+// only the accesses that the TypeScript checker does not rule out: those
+// to a variable declared in one clause of a switch from another clause,
+// which the switch can start at. The call is inlined.
+func TDZ[T any](v T, init bool, name string) T {
+	if !init {
+		Trapf("ReferenceError: Cannot access '%s' before initialization", name)
+	}
+	return v
+}
+
 // rtPrefix is the prefix of the qualified names of package rt's functions,
 // as runtime.Frame reports them: "weaselgen/rt." in a generated program.
 var rtPrefix = reflect.TypeFor[Trap]().PkgPath() + "."

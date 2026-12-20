@@ -13,5 +13,5 @@ const flag = xs ? true : false;
 const first: number = xs[0]!;
 let n: number = 1; n &&= 2;
 function f(): void {
-    switch (n) { default: break; }
+    switch (xs) { default: break; }
 }

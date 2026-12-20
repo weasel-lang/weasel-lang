@@ -216,7 +216,12 @@ var rejectCases = []struct {
 	// Statements.
 	{"labelled loops and blocks", "outer: while (true) { inner: for (;;) { continue outer; } }\nb: { break b; }\nd: do { continue d; } while (false);\n", nil, ""},
 	{"labelled if", "check: if (true) { break check; }\n", []string{"1:1 WSL2002"}, "A label on this statement is not supported yet"},
-	{"switch", "const n: number = 1;\nswitch (n) { case 1: break; }\n", []string{"2:1 WSL2002"}, ""},
+	{"switch", "const n: number = 1;\nswitch (n) { case 1: break; default: }\nconst s: string = \"a\";\nswitch (s) { case \"a\": }\nswitch (true) { case n > 0: }\nl: switch (n) { case 1: break l; }\n", nil, ""},
+	{"switch on an array", "const xs: number[] = [];\nswitch (xs) { default: }\n", []string{"2:9 WSL2002"}, "A 'switch' on a value of type 'number[]' is not supported yet"},
+	{"switch on an optional", "let o: number | undefined;\nfunction set(): void { o = 1; }\nset();\nswitch (o) { case 1: }\n", []string{"4:9 WSL2002"}, "A 'switch' on a value of type 'number | undefined'"},
+	{"optional case", "const n: number = 1;\nlet o: number | undefined;\nswitch (n) { case o: break; case undefined: }\n", []string{"3:19 WSL2002", "3:34 WSL2002"}, "A 'case' of type 'number | undefined' in a 'switch' on a value of type 'number' is not supported yet"},
+	{"function in a case", "const n: number = 1;\nswitch (n) {\n    case 1:\n        function f(): void {}\n        f();\n}\n", []string{"4:18 WSL2002"}, "A function declaration directly in a 'case'"},
+	{"function in a block in a case", "const n: number = 1;\nswitch (n) {\n    case 1: {\n        function f(): void {}\n        f();\n    }\n}\n", nil, ""},
 	{"do while", "do { } while (false);\n", nil, ""},
 	{"number condition of do while", "let n = 1;\ndo { n--; } while (n);\n", nil, ""},
 	{"array condition of do while", "const xs: number[] = [];\ndo { } while (xs);\n", []string{"2:15 WSL2002"}, "A condition of type 'number[]' is not supported: an array is always truthy"},

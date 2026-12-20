@@ -29,7 +29,7 @@
 // node kind): the language slice of WSL-I-0001, and the constructs that the
 // tasks of WSL-I-0004 have added (so far ?:, ??, ??=, do…while, labels and
 // the bitwise operators, WSL-T-0018; truthiness, and '&&' and '||' that
-// return an operand, WSL-T-0019). Adding an
+// return an operand, WSL-T-0019; switch, WSL-T-0020). Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
 // reported as not supported yet (WSL2002, or WSL2001 for a type written in an
@@ -68,7 +68,14 @@
 //     '??=', the variable's declared type), else its right operand could
 //     never run: tsc reports that only for some operands, so weasel-ts checks
 //     it. '??=' assigns variables only;
-//   - labels go on loops and blocks (or on another label) only;
+//   - labels go on loops, blocks and switch statements (or on another
+//     label) only;
+//   - a switch's value must be a number, a string or a boolean (or a
+//     literal type or union of literals of one), and each case must have
+//     the same representation, so that Go's == is JavaScript's ===: tsc
+//     allows, say, a case of type 'number | undefined' in a switch on a
+//     number. A function declaration directly in a case clause is rejected:
+//     JavaScript creates it when the switch starts;
 //   - the type of every variable, parameter and function result must have a
 //     Go representation (internal/typemap); if not, WSL2001 at the
 //     declaration, or WSL2004 if the type is or contains any.

@@ -42,5 +42,7 @@
 // past the end of an array, traps: it panics with a *Trap, and Main reports
 // the trap, with the file and line of the generated code that trapped (which
 // line directives map to the TypeScript source), and exits with
-// TrapExitCode.
+// TrapExitCode. So does an access to a variable before its declaration has
+// run, where JavaScript throws a ReferenceError (see TDZ), until weasel-ts
+// supports exceptions.
 package rt

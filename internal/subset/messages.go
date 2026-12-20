@@ -40,7 +40,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	// Statements.
 	ast.KindEmptyStatement:    "Empty statements are",
 	ast.KindForInStatement:    "'for…in' loops are",
-	ast.KindSwitchStatement:   "'switch' statements are",
 	ast.KindThrowStatement:    "'throw' statements are",
 	ast.KindTryStatement:      "'try' statements are",
 	ast.KindWithStatement:     "'with' statements are",

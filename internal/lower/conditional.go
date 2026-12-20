@@ -259,6 +259,9 @@ func (l *lowerer) nullishAssign(n *tsast.Node) ([]ast.Stmt, value) {
 		return nil, bad(typemap.Float64)
 	}
 	cur := value{x: ident(t.name), rep: t.rep, pure: true}
+	if t.tdz != "" {
+		cur = value{x: tdzCheck(cur.x, t.tdz, t.node), rep: t.rep}
+	}
 	test := l.isUndefined(cur, token.EQL, b.Left)
 	body := l.deliver(b.Right, sink{kind: sinkStore, rep: t.rep, name: t.name})
 	stmt := &ast.IfStmt{Cond: test.x, Body: &ast.BlockStmt{List: body}}

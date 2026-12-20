@@ -37,6 +37,7 @@ func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
 		file:   files[0],
 		names:  map[tsc.Symbol]string{},
 		labels: map[*tsast.Node]label{},
+		tdz:    map[tsc.Symbol]string{},
 	}
 	defer func() {
 		// A panic here is a bug in weasel-ts or tsc; report it as one
@@ -68,6 +69,9 @@ type lowerer struct {
 	// labels maps each labelled statement that a break or continue names
 	// to its Go label.
 	labels map[*tsast.Node]label
+	// tdz maps each variable declared before a switch (see switchStmt) to
+	// the Go name of its initialization flag.
+	tdz map[tsc.Symbol]string
 	// pkg is the package scope; scope is the current scope.
 	pkg, scope *names.Scope
 	// fn is the function being lowered (the program body counts as a

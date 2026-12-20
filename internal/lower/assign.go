@@ -34,6 +34,9 @@ type target struct {
 	// For a variable:
 	sym  tsc.Symbol
 	name string
+	// tdz is the initialization flag that an access to the variable
+	// checks, or "" (see switchStmt).
+	tdz string
 	// For an element: the array and the index, as expressions that may be
 	// evaluated more than once (variables or constants).
 	array, index ast.Expr
@@ -56,7 +59,7 @@ func (l *lowerer) variableTarget(n *tsast.Node) (*target, bool) {
 		l.internal(n, "assigning '%s', which the program does not declare", n.Text())
 		return nil, false
 	}
-	return &target{node: n, rep: l.declaredRep(s, n), sym: s, name: l.nameOf(s, n)}, true
+	return &target{node: n, rep: l.declaredRep(s, n), sym: s, name: l.nameOf(s, n), tdz: l.tdzFlag(s, n)}, true
 }
 
 // elementTarget evaluates the array and the index of the element access n,
@@ -156,15 +159,24 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 			return nil, bad(typemap.Float64)
 		}
 		if op == tsast.KindEqualsToken {
-			if !asValue && l.branches(rhs) {
+			if !asValue && l.branches(rhs) && t.tdz == "" {
 				// x = c ? a : b: if c { x = a } else { x = b }; x = a || b likewise.
 				return l.deliver(rhs, sink{kind: sinkStore, rep: t.rep, name: t.name}), value{}
 			}
 			v := l.convert(l.expr(rhs), t.rep, rhs)
-			return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
+			x := v.x
+			if t.tdz != "" {
+				// JavaScript checks the variable after evaluating the
+				// value.
+				x = tdzCheck(l.typed(v, t.rep, rhs), t.tdz, t.node)
+			}
+			return []ast.Stmt{at(l, t.store(x), n)}, value{x: ident(t.name), rep: t.rep}
 		}
+		// A compound assignment reads the variable first: through load,
+		// which checks it if it must (see switchStmt).
 		pinned := l.a.mayWrite(rhs)[t.sym]
-		if t.rep.Kind() == typemap.KindFloat64 && !pinned && op != tsast.KindAsteriskEqualsToken {
+		inPlace := !pinned && t.tdz == ""
+		if t.rep.Kind() == typemap.KindFloat64 && inPlace && op != tsast.KindAsteriskEqualsToken {
 			if tok, ok := goOp[op]; ok {
 				// x += y, x -= y, x /= y. (x *= y is x = float64(x * y):
 				// see arith.)
@@ -173,7 +185,7 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 				return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
 			}
 		}
-		if t.rep.Kind() == typemap.KindString && !pinned && op == tsast.KindPlusEqualsToken {
+		if t.rep.Kind() == typemap.KindString && inPlace && op == tsast.KindPlusEqualsToken {
 			// s += y, with y the concatenation of the right-hand side's
 			// parts.
 			y := l.concatValues(nil, l.concatParts(rhs, nil))
@@ -298,7 +310,7 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 		return nil, bad(typemap.Float64)
 	}
 
-	if !t.isElement() && t.rep.Kind() == typemap.KindFloat64 {
+	if !t.isElement() && t.rep.Kind() == typemap.KindFloat64 && t.tdz == "" {
 		x := ident(t.name)
 		result := value{x: ident(t.name), rep: typemap.Float64}
 		if asValue && postfix {

@@ -685,3 +685,88 @@ console.log(named, title, d, first("", "b"), zero(5), s || "x" || "y", s || titl
 	)
 	wantOutput(t, source, "titled\nanon untitled 7 b 0 x untitled w!\n")
 }
+
+// TestSwitch checks the shapes of switch statements: fallthrough only where
+// a clause can complete, no trailing break, grouped cases, default in the
+// middle, a tagless switch for switch (true), repeated constants wrapped, a
+// labelled switch, and a function that ends in a switch with no panic after
+// it.
+func TestSwitch(t *testing.T) {
+	source := `function f(n: number): string {
+    let out = "";
+    switch (n) {
+        case 1:
+        case 2:
+            out += "a";
+            break;
+        default:
+            out += "d";
+        case 3:
+            out += "c";
+            if (n > 5) {
+                break;
+            }
+        case 4:
+        case 1:
+            out += "e";
+    }
+    return out;
+}
+function g(s: string): number {
+    switch (s) {
+        case "x":
+            return 1;
+        default:
+            return 2;
+    }
+}
+function h(n: number): string {
+    sw: switch (true) {
+        case n > 1:
+            for (;;) {
+                break sw;
+            }
+        default:
+            return "small";
+    }
+    return "big";
+}
+console.log(f(1), f(3), f(4), f(9), g("x"), g("y"), h(0), h(2));
+`
+	src := generate(t, source)
+	contains(t, src, "case 1, 2:\n", "\tdefault:\n\t\tout += \"d\"\n\t\tfallthrough\n\tcase 3:",
+		"\t\t\tbreak\n\t\t}\n\t\tfallthrough\n\tcase 4, rt.Num(1):\n\t\tout += \"e\"\n\t}",
+		"sw:\n\tswitch {\n\tcase n > 1:", "break sw")
+	lacks(t, src, "out += \"a\"\n\t\tbreak", "panic(\"unreachable\")")
+	wantOutput(t, source, "a ce e dc 1 2 small big\n")
+}
+
+// TestSwitchScope checks a variable declared in one clause and used in
+// another: it is declared before the switch with an initialization flag,
+// and an access from another clause before the declaration has run traps
+// with JavaScript's ReferenceError message.
+func TestSwitchScope(t *testing.T) {
+	source := `function f(n: number): void {
+    switch (n) {
+        case 1:
+            let y = 1;
+            console.log("one", y);
+        case 2:
+            console.log("two");
+            y = 2;
+            console.log(y);
+    }
+}
+f(1);
+f(2);
+`
+	src := generate(t, source)
+	contains(t, src, "var y float64\n", "var yInit bool\n", "y = 1\n\t\t\tyInit = true\n",
+		"rt.ConsoleLog(\"one\", y)", "y = rt.TDZ(2.0, yInit, \"y\")", "rt.ConsoleLog(rt.TDZ(y, yInit, \"y\"))")
+	stdout, stderr, code := run(t, source)
+	if code != 70 || stdout != "one 1\ntwo\n2\ntwo\n" ||
+		!strings.HasPrefix(stderr, "weasel: runtime error: ReferenceError: Cannot access 'y' before initialization\n    at ") ||
+		!strings.HasSuffix(stderr, "main.ts:8\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

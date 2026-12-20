@@ -92,6 +92,20 @@
 // unused labels, and each Go function has its own namespace of labels
 // (see labeledStmt).
 //
+// # Switch
+//
+// A switch on a number, string or boolean is a Go expression switch, which
+// evaluates the value once and the cases in order until one matches, takes
+// default only if none does, and compares with ==, which is JavaScript's ===
+// on these types (NaN matches nothing, -0 matches 0). A clause that can
+// complete normally ends with fallthrough; empty case clauses share the next
+// case; switch (true) is a tagless switch. JavaScript gives the whole switch
+// one scope: a variable declared in one clause and used in another is
+// declared before the Go switch, with a flag that its declaration sets and
+// that each access from another clause checks (rt.TDZ), since JavaScript
+// throws a ReferenceError when the switch starts after the declaration (see
+// switch.go).
+//
 // # Assignments as values
 //
 // Assignments, compound assignments, ++ and -- are statements in Go. Used as
