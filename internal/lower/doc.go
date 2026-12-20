@@ -442,6 +442,32 @@
 // every class and literal whose type is assignable to it
 // (collectImplementers), and a literal's method prints as rt.Function.
 //
+// # Unions of object types
+//
+// A union of data shapes and classes (unions.go, WSL-T-0038) is a sealed Go
+// interface (typemap.Union): a marker method per union, declared on each
+// member's struct, and a getter per property (the discriminant among them)
+// and a forwarding method per method that the program reaches through the
+// union, declared on the members on demand (unionDecls). Its values hold
+// the object: U(x) for a data shape, x.self.(U), the most-derived object,
+// for a class of a hierarchy, nil-safe where the value may be absent. A
+// union's interface embeds the interfaces of the unions that include its
+// members, so that a narrower union converts to a wider one in Go.
+// Narrowing is Rule 0: a reference the checker has narrowed by the
+// discriminant (if, switch, '?:', '&&', '||'), by 'in' or by instanceof
+// converts with rt.Narrow[T](x) (a type assertion that traps if a
+// narrowing that a call invalidated is wrong) or asC(x); a switch on the
+// discriminant is a switch on its getter. An object literal written for a
+// union builds the struct of the member its type is assignable to
+// (literalMember). 'p' in x is a constant, the presence of an optional
+// field, or a type switch over the members (inExpr). === compares the
+// interface values, an object converted to the union (equalUnions).
+// Printing prints the held object; every member, and for a class its
+// subclasses, is collected as printed. A value of type never (a reference
+// narrowed to never, a variable or parameter declared never, as in
+// exhaustiveness checks) is code that never runs: rt.Unreachable(), lowered
+// as a call that does not return, and such a variable has no Go variable.
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

@@ -147,7 +147,7 @@ func (l *lowerer) hoistClauseVariables(stmts []*tsast.Node) (pre []ast.Stmt, fla
 		}
 		for _, d := range names {
 			sym := l.a.symbolOf(d)
-			if !l.a.crossClause[sym] {
+			if !l.a.crossClause[sym] || isNeverVar(l.c, sym) {
 				continue
 			}
 			name := l.nameOf(sym, d)

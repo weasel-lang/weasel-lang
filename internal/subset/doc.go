@@ -322,7 +322,21 @@
 //     JavaScript creates it when the switch starts;
 //   - the type of every variable, parameter and function result must have a
 //     Go representation (internal/typemap); if not, WSL2001 at the
-//     declaration, or WSL2004 if the type is or contains any.
+//     declaration, or WSL2004 if the type is or contains any. The type never
+//     is allowed as a function's result type, as a parameter's type
+//     (assertNever) and as the type of a variable with an initializer
+//     (const _exhaustive: never = s), and a value of type never as a string
+//     operand (unions.go);
+//   - unions of object types (unions.go, WSL-T-0038): typemap decides which
+//     have a representation (a discriminated union whose discriminants have
+//     different types in two members, or the same value, is WSL2001). On a
+//     value of a union, a property that every member has is read, not
+//     assigned, and must have a representation as a value of the union; a
+//     method that every member class has is only called. '"p" in x' takes
+//     a string literal and an object of a data shape or a union of them, of
+//     which some member declares p (else TypeScript narrows to an
+//     intersection); instanceof on a union takes a class related to a member
+//     class.
 //
 // # Cascades
 //

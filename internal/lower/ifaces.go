@@ -219,6 +219,11 @@ func (l *lowerer) literalRepOf(n *tsast.Node) typemap.Rep {
 			if p := present(r); p.Kind() == typemap.KindStruct || p.Kind() == typemap.KindIface {
 				return p
 			}
+			if presentUnion(r) != nil {
+				if m, ok := l.literalMember(n, ctx); ok {
+					return m
+				}
+			}
 		}
 	}
 	if r, err := l.m.Of(l.typeAt(n)); err == nil {

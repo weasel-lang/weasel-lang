@@ -168,7 +168,7 @@ var mapCases = []struct {
 	{ts: "never[]", err: "Type 'never[]' is not supported yet because of 'never'."},
 	{ts: "(m: string) => never", want: "func(string)"},
 	{ts: "(f: () => never) => number", want: "func(func()) float64"},
-	{ts: "(x: never) => void", err: "Type '(x: never) => void' is not supported yet because of 'never'."},
+	{ts: "(x: never) => void", want: "func(rt.Never)"},
 	{ts: "bigint", err: "Type 'bigint' is not supported yet."},
 	{ts: "1n", err: "Type '1n' is not supported yet."},
 	{ts: "symbol", err: "Type 'symbol' is not supported yet."},
@@ -195,7 +195,7 @@ var mapCases = []struct {
 	{ts: "{ a: Map<string, number> }", err: "Type '{ a: Map<string, number>; }' is not supported yet because of 'Map<string, number>'."},
 	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
 	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
-	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, and unions of error types, are not supported yet."},
+	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, unions of error types, and unions of data shapes and classes, are not supported yet."},
 	{ts: "Error | string", parts: []string{"Type '", "Error", "string", "' is not supported yet: unions other than"}},
 	{ts: "SyntaxError", err: "Type 'SyntaxError' is not supported yet."},
 	{ts: "ErrorConstructor", err: "Type 'ErrorConstructor' is not supported yet."},
@@ -1233,12 +1233,12 @@ declare const v: Gone | Bad;
 		t.Errorf("only the root embeds rt.Error:\n%s", decl)
 	}
 	// A union of an error class with an error type of the library is an
-	// error; of classes alone, not (yet).
+	// error, and so is a union of error classes alone (WSL-T-0038).
 	if r, err := m.ValueOf(c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers("u")[0]))); err != nil || !r.Equal(typemap.Error) {
 		t.Errorf("Gone | TypeError = %v, %v; want *rt.Error", r, err)
 	}
-	if _, err := m.ValueOf(c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers("v")[0]))); err == nil {
-		t.Errorf("Gone | Bad has a representation")
+	if r, err := m.ValueOf(c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers("v")[0]))); err != nil || !r.Equal(typemap.Error) {
+		t.Errorf("Gone | Bad = %v, %v; want *rt.Error", r, err)
 	}
 	for _, tt := range []struct {
 		from, to typemap.Rep
@@ -1345,5 +1345,98 @@ declare const maybe: Named | undefined;
 		if got := c.i.Implements(c.j); got != c.want {
 			t.Errorf("%s implements %s: got %v", c.i.Name(), c.j.Name(), got)
 		}
+	}
+}
+
+// TestUnions checks unions of object types (WSL-T-0038): one Union per set
+// of member representations, a literal type as part of a data shape's
+// structure, the discriminants that make a union unrepresentable, and the
+// conversions into and out of a union.
+func TestUnions(t *testing.T) {
+	p := load(t, `
+interface Circle { kind: "circle"; r: number }
+interface Rect { kind: "rect"; w: number; h: number }
+type Shape = Circle | Rect;
+type Shape2 = { kind: "rect"; w: number; h: number } | { kind: "circle"; r: number };
+type Wide = { kind: string; r: number };
+type Same = Circle | { kind: "circle"; r: number };
+type AB = { kind: "a"; x: number } | { kind: 1; y: number };
+type PQ = { kind: "p"; x: number } | { kind: "p"; y: string };
+type XY = { x: number } | { y: string };
+class Dog { name = "d"; }
+class Puppy extends Dog {}
+class Cat { name = "c"; }
+type Pet = Dog | Cat;
+declare const maybe: Shape | undefined;
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	of := func(name string) (typemap.Rep, error) {
+		return m.Of(c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0])))
+	}
+	must := func(name string) typemap.Rep {
+		r, err := of(name)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r
+	}
+	shape, shape2 := must("Shape"), must("Shape2")
+	if shape.Kind() != typemap.KindUnion || !shape.Equal(shape2) || len(shape.Union().Members()) != 2 {
+		t.Errorf("Shape = %s, Shape2 = %s: want one union of two members", shape.Describe(), shape2.Describe())
+	}
+	circle, wide := must("Circle"), must("Wide")
+	if circle.Equal(wide) {
+		t.Errorf("Circle and Wide are one struct; a literal type must be part of the structure")
+	}
+	if f, _ := circle.Shape().Field("kind"); f.Literal != `"circle"` {
+		t.Errorf("Circle.kind's literal = %q", f.Literal)
+	}
+	if same := must("Same"); !same.Equal(circle) {
+		t.Errorf("Same = %s, want the struct Circle", same.Describe())
+	}
+	if xy := must("XY"); xy.Kind() != typemap.KindUnion {
+		t.Errorf("XY = %s, want a union", xy.Describe())
+	}
+	for name, want := range map[string]string{
+		"AB": "its members disagree on the type of the discriminant 'kind'",
+		"PQ": "have the same value \"p\" of the discriminant 'kind'",
+	} {
+		if _, err := of(name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want one containing %q", name, err, want)
+		}
+	}
+	pet, dog, puppy, cat := must("Pet"), must("Dog"), must("Puppy"), must("Cat")
+	if !pet.Union().Covers(dog) || !pet.Union().Covers(puppy) || !pet.Union().Covers(cat) || pet.Union().Covers(circle) {
+		t.Errorf("Pet covers the wrong classes")
+	}
+	maybe, err := m.Of(c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers("maybe")[0])))
+	if err != nil || !maybe.Equal(shape) || maybe.Absent().Kind() != typemap.KindUndefined {
+		t.Errorf("Shape | undefined = %s, %v", maybe.Describe(), err)
+	}
+	for _, tt := range []struct {
+		from, to typemap.Rep
+		want     typemap.Conversion
+		ok       bool
+	}{
+		{circle, shape, typemap.ToUnion, true},
+		{circle.OrAbsent(typemap.Undefined), maybe, typemap.ToUnionNullable, true},
+		{shape, circle, typemap.FromUnion, true},
+		{maybe, circle.OrAbsent(typemap.Undefined), typemap.FromUnion, true},
+		{wide, shape, 0, false},
+		{shape, wide, 0, false},
+		{dog, pet, typemap.ToUnion, true},
+		{pet, cat, typemap.FromUnion, true},
+	} {
+		got, ok := typemap.Convert(tt.from, tt.to)
+		if ok != tt.ok || ok && got != tt.want {
+			t.Errorf("Convert(%s, %s) = %v, %v; want %v, %v", tt.from.Describe(), tt.to.Describe(), got, ok, tt.want, tt.ok)
+		}
+	}
+	if got := printed(t, typemap.FromUnion.Apply(ast.NewIdent("s"), circle)); got != "rt.Narrow[*"+circle.Shape().GoName()+"](s)" {
+		t.Errorf("FromUnion: %s", got)
+	}
+	if got := printed(t, typemap.ToUnion.Apply(ast.NewIdent("c"), shape)); got != shape.Union().GoName()+"(c)" {
+		t.Errorf("ToUnion: %s", got)
 	}
 }

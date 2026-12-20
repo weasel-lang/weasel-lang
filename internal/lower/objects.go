@@ -178,6 +178,10 @@ func (l *lowerer) literalRep(n *tsast.Node) typemap.Rep {
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
 		if r, err := l.m.Of(ctx); err == nil && (present(r).Kind() == typemap.KindStruct || present(r).Kind() == typemap.KindIface) {
 			return present(r)
+		} else if err == nil && presentUnion(r) != nil {
+			if m, ok := l.literalMember(n, ctx); ok {
+				return m
+			}
 		}
 	}
 	return l.repOf(l.typeAt(n), n)
@@ -189,6 +193,10 @@ func (l *lowerer) literalShape(n *tsast.Node) *typemap.Shape {
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
 		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindStruct {
 			return present(r).Shape()
+		} else if err == nil && presentUnion(r) != nil {
+			if m, ok := l.literalMember(n, ctx); ok {
+				return m.Shape()
+			}
 		}
 	}
 	if r, err := l.m.Of(l.typeAt(n)); err == nil && r.Kind() == typemap.KindStruct {
@@ -263,11 +271,11 @@ func isShapeType(c *tsc.Checker, t tsc.Type) bool {
 	return t.Kind() == tsc.KindObject && s.IsObjectShape() && !s.IsInDeclarationFile() && !c.IsArrayType(t) && len(c.CallSignatures(t)) == 0
 }
 
-// involvesShape reports whether r is or contains a Struct, a Class or an
-// Iface.
+// involvesShape reports whether r is or contains a Struct, a Class, an
+// Iface or a Union.
 func involvesShape(r typemap.Rep) bool {
 	switch r.Kind() {
-	case typemap.KindStruct, typemap.KindClass, typemap.KindIface:
+	case typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion:
 		return true
 	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
 		return involvesShape(r.Elem())
@@ -298,8 +306,14 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
 	}
+	if innerUnion(from) != nil && l.unionRule5(node, src, dst, from, to) {
+		return
+	}
 	if involvesIface(from) || involvesIface(to) {
 		l.ifaceRule5(node, src, dst, from, to)
+		return
+	}
+	if l.unionRule5(node, src, dst, from, to) {
 		return
 	}
 	fn, tn := relatedClasses(from, to)
@@ -313,6 +327,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	}
 	if !involvesShape(from) {
 		l.unsupported(node, "A value of type '%s' where the data shape '%s' is expected is not supported: weasel-ts represents a data shape by a Go struct, which only an object of that shape can be (WSL-A-0003 rule 5). Build an object of the expected type instead.", src, dst)
+		return
+	}
+	if name, a, b, ok := literalDifference(innerShape(from), innerShape(to)); ok {
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: the two have the same properties, but '%s' has the type '%s' in one and '%s' in the other. weasel-ts gives each literal type of a property its own Go struct, so that an object's struct says which member of a union it is and no value of a wider type can change it (WSL-A-0003 rule 5). Give the value the expected type from the start, or build a new object of the expected type.", src, dst, name, a, b)
 		return
 	}
 	if innerShape(from).Recursive() || innerShape(to).Recursive() {

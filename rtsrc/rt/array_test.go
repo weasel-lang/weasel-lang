@@ -241,3 +241,18 @@ func TestOrderAddMapped(t *testing.T) {
 		t.Errorf("AddMapped = %q, want %q", o, "\x02\x01")
 	}
 }
+
+func TestNarrow(t *testing.T) {
+	type a struct{ x int }
+	type b struct{ y int }
+	if got := Narrow[*a](nil); got != nil {
+		t.Errorf("Narrow(nil) = %v, want nil", got)
+	}
+	p := &a{1}
+	if got := Narrow[*a](any(p)); got != p {
+		t.Errorf("Narrow(p) = %v, want %v", got, p)
+	}
+	if msg, ok := trapMessage(func() { Narrow[*a](any(&b{2})) }); !ok || msg != "a value narrowed by its type does not have that type" {
+		t.Errorf("Narrow of the wrong type: trap %q, %v", msg, ok)
+	}
+}

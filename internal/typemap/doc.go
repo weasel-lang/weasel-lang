@@ -2,7 +2,8 @@
 // decided in .vloom/WSL-A-0003.md, for the language slice of WSL-I-0001,
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
 // the error types (WSL-T-0015), data shapes (WSL-T-0031), classes
-// (WSL-T-0034) and behavioural interfaces (WSL-T-0037).
+// (WSL-T-0034), behavioural interfaces (WSL-T-0037) and unions of object
+// types (WSL-T-0038).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -23,9 +24,11 @@
 //	interface / type / { x: A; y?: B }       *S, a struct per structure (see Data shapes)
 //	class C (its instance type, and this)     *C, a struct per class (see Classes)
 //	interface / type / { m(): R; x: A }       I, a Go interface (see Behavioural interfaces)
+//	A | B, data shapes and classes           U, a sealed Go interface (see Unions of object types)
 //	(a?: A, ...bs: B[]) => R                 func((A | undefined)', *rt.Array[B']) R'
 //	void, as a function's return type        no result
 //	never, as a function's return type       no result (the function never returns)
+//	never, as a parameter's type             rt.Never (Never; no call passes a value)
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
@@ -194,6 +197,25 @@
 // values of an interface is the lowering's decision, which adds the
 // methods it needs (see package lower).
 //
+// # Unions of object types
+//
+// A union whose members (null and undefined aside) are all data shapes and
+// classes maps to a Union, a Go interface (KindUnion, a reference), one per
+// set of distinct member representations (objectUnion); a union whose
+// members all map to one struct is that struct. Its values hold the object,
+// for a class the most-derived one. A property's literal type
+// (Field.Literal: "circle", 1, true, "a" | "b") is part of a data shape's
+// structure, so the members of a discriminated union are different structs
+// and a value of a wider type ({ kind: string }) cannot alias an object of
+// a narrower one. A discriminated union whose members disagree on the
+// representation of a discriminant, or that has two members no
+// discriminant tells apart, has no representation (discriminants).
+// Union.Covers and Includes say which objects and unions are values of a
+// union (a class counts as covered by a member base class); UnionMember
+// says how a property or method that every member has is reached through
+// it. A union of error types and subclasses of Error, without other
+// classes, is *rt.Error.
+//
 // # Rule 0
 //
 // A variable is represented by its declared type, and each reference by its
@@ -209,7 +231,8 @@
 // one hierarchy Upcast (an object of a subclass to its base, &x.B),
 // Downcast (where the checker has narrowed a base's object to a subclass,
 // asD(x.self), see Class.SetCastName) and their variants for values that
-// may be nil. Mapper.Conversion does the same for two checker
+// may be nil, and for unions ToUnion (U(x), x.self.(U) for a class of a
+// hierarchy, nil-safe variants) and FromUnion (rt.Narrow[T](x), asC(x)). Mapper.Conversion does the same for two checker
 // types, and Conversion.Apply builds the Go expression.
 //
 // This package depends on the TypeScript compiler only through the

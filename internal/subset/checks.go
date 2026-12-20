@@ -91,6 +91,11 @@ func (v *validator) variableDeclaration(n *ast.Node) bool {
 	// unless it is any (that deny rule has precedence over "not supported
 	// yet"), and not even then if a deny rule rejected the initializer (as
 	// '1 as any' or 'eval(s)'): that diagnostic names the cause.
+	if isNever(v.c.TypeOfSymbol(v.c.SymbolAtLocation(name))) && d.Initializer != nil {
+		// const _exhaustive: never = s, an exhaustiveness check: code
+		// that never runs (the lowering declares no Go variable).
+		return false
+	}
 	if !annotationFailed && !(d.Type == nil && initializerDenied) {
 		anyOnly := d.Type == nil && initializerFailed
 		v.checkType(name, d.Type, describe("variable", name), v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)), anyOnly, false)
@@ -175,8 +180,8 @@ func (v *validator) parameter(n *ast.Node) bool {
 		// rule names the cause (as for variables).
 		return false
 	}
-	if !typeFailed {
-		v.checkType(name, p.Type, describe("parameter", name), v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)), false, false)
+	if pt := v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)); !typeFailed && !(isNever(pt) && p.DotDotDotToken == nil && p.QuestionToken == nil && p.Initializer == nil) {
+		v.checkType(name, p.Type, describe("parameter", name), pt, false, false)
 	}
 	return false
 }
@@ -263,7 +268,7 @@ func (v *validator) condition(e *ast.Node) {
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
 	case v.isErrorValue(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an error is always truthy, so the condition would always hold.", v.str(t))
-	case v.isShape(t) || v.isClassInstance(t) || v.isIface(t):
+	case v.isShape(t) || v.isClassInstance(t) || v.isIface(t) || v.isUnion(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an object is always truthy, so the condition would always hold. Test an object only where it may be null or undefined.", v.str(t))
 	default:
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be numbers, strings or booleans, or one of these, an array, a function, an error or an object that may be null or undefined.", v.str(t))
@@ -286,7 +291,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion:
 		return hasNullish(t)
 	}
 	return false
@@ -689,7 +694,7 @@ func loneSurrogate(s string) (rune, bool) {
 // literal placeholder.
 func (v *validator) templateSpan(n *ast.Node) bool {
 	e := n.AsTemplateSpan().Expression
-	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isErrorValue(t) && !v.anyIn(t) {
+	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isErrorValue(t) && !isNever(t) && !v.anyIn(t) {
 		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings, booleans or errors.", v.str(t))
 	}
 	return true
@@ -717,7 +722,7 @@ func (v *validator) binary(n *ast.Node) bool {
 	case ast.KindPlusToken, ast.KindPlusEqualsToken:
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
 		numbers := v.isNumber(lt) && v.isNumber(rt)
-		concat := (v.isString(lt) || v.isString(rt)) && (v.isPrimitive(lt) || v.isErrorValue(lt)) && (v.isPrimitive(rt) || v.isErrorValue(rt))
+		concat := (v.isString(lt) || v.isString(rt)) && (v.isPrimitive(lt) || v.isErrorValue(lt) || isNever(lt)) && (v.isPrimitive(rt) || v.isErrorValue(rt) || isNever(rt))
 		if !numbers && !concat && !v.anyIn(lt, rt) {
 			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean, string or error.", text, v.str(lt), v.str(rt))
 		}
@@ -725,6 +730,8 @@ func (v *validator) binary(n *ast.Node) bool {
 		return v.nullish(n)
 	case ast.KindInstanceOfKeyword:
 		return v.instanceOf(n)
+	case ast.KindInKeyword:
+		return v.inOperator(n)
 	case ast.KindLessThanToken, ast.KindLessThanEqualsToken, ast.KindGreaterThanToken, ast.KindGreaterThanEqualsToken:
 		// Numbers, or strings in UTF-16 code-unit order (WSL-A-0004 as
 		// amended).
@@ -751,7 +758,7 @@ func (v *validator) binary(n *ast.Node) bool {
 		case absentOnly(lt) || absentOnly(rt) || v.anyIn(lt, rt):
 		case v.isFunction(lt) || v.isFunction(rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
-		case (v.isShape(lt) || v.isShape(rt) || v.isClassInstance(lt) || v.isClassInstance(rt) || v.isIface(lt) || v.isIface(rt)) && !v.samePresent(lt, rt):
+		case (v.isShape(lt) || v.isShape(rt) || v.isClassInstance(lt) || v.isClassInstance(rt) || v.isIface(lt) || v.isIface(rt) || v.isUnion(lt) || v.isUnion(rt)) && !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing an object of type '%s' with one of type '%s' is not supported: weasel-ts represents each data shape and each class by a Go struct of its own, and an object can only ever have one, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
@@ -778,6 +785,11 @@ func (v *validator) samePresent(a, b tsc.Type) bool {
 		return r
 	}
 	pa, pb := present(ra), present(rb)
+	if pa.Kind() == typemap.KindUnion || pb.Kind() == typemap.KindUnion {
+		// A value of a union holds the object, which the lowering
+		// compares (an object as a value of the union).
+		return unionsMayMeet(pa.Present(), pb.Present())
+	}
 	if pa.Kind() == typemap.KindIface && (pb.Kind() == typemap.KindIface || pb.Kind() == typemap.KindClass) ||
 		pb.Kind() == typemap.KindIface && pa.Kind() == typemap.KindClass {
 		// Values of behavioural interfaces hold the most-derived object,
@@ -943,6 +955,9 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	t := v.receiverType(n)
 	if i, ok := v.ifaceOf(t); ok {
 		return v.ifaceMember(n, i)
+	}
+	if u, ok := v.unionOf(t); ok {
+		return v.unionMember(n, u)
 	}
 	switch {
 	case v.isShape(t):

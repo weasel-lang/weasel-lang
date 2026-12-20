@@ -63,6 +63,15 @@ type Field struct {
 	// Hidden reports a field that printing leaves out: a private field (#x)
 	// of a class.
 	Hidden bool
+	// Literal is the literal type of a data shape's property whose type is
+	// a literal type or a union of literals of one primitive ("circle",
+	// "a" | "b", 1, true), as tsc writes the values, sorted, or "". It is
+	// part of the structure (see shapeKey): { kind: "circle"; r: number }
+	// and { kind: string; r: number } are different structs, so that the
+	// struct of an object says which member of a discriminated union it
+	// is, and no value of the wider type can change the discriminant of an
+	// object of the narrower one.
+	Literal string
 }
 
 // Names that generated code gives the methods and the order field of a
@@ -146,8 +155,8 @@ func (s *Shape) GoDecl() *ast.GenDecl {
 }
 
 // key returns the canonical key of a structure: its property names, in
-// sorted order, each with its optionality and the key of its
-// representation.
+// sorted order, each with its optionality, the key of its representation
+// and its literal type, if any (see Field.Literal).
 func shapeKey(fields []Field) string {
 	sorted := slices.Clone(fields)
 	slices.SortFunc(sorted, func(a, b Field) int { return strings.Compare(a.Name, b.Name) })
@@ -163,6 +172,9 @@ func shapeKey(fields []Field) string {
 		}
 		b.WriteString(":")
 		f.Rep.key(&b)
+		if f.Literal != "" {
+			fmt.Fprintf(&b, "=%q", f.Literal)
+		}
 	}
 	b.WriteString("}")
 	return b.String()
@@ -179,6 +191,8 @@ func (r Rep) key(b *strings.Builder) {
 		fmt.Fprintf(b, "class#%d", r.class.id)
 	case KindIface:
 		fmt.Fprintf(b, "iface#%d", r.iface.id)
+	case KindUnion:
+		fmt.Fprintf(b, "union#%d", r.union.id)
 	case KindArray, KindOpt, KindNullish:
 		fmt.Fprintf(b, "%s[", r.kind)
 		r.elem.key(b)
@@ -271,7 +285,8 @@ func (m *Mapper) shape(t tsc.Type) result {
 		if optional {
 			rep = rep.WithUndefined()
 		}
-		fields = append(fields, Field{Name: name, GoName: scope.Declare(name, false), Rep: rep, Optional: optional, Index: len(fields)})
+		fields = append(fields, Field{Name: name, GoName: scope.Declare(name, false), Rep: rep, Optional: optional, Index: len(fields),
+			Literal: strings.Join(literalValues(m.c, pt), " | ")})
 	}
 	if building.recursive {
 		building.fields, building.hint = fields, synthesizedName(fields)
@@ -361,6 +376,12 @@ func (m *Mapper) DeclareShape(t tsc.Type, name string, decl any) error {
 			i.name = m.namer(name)
 		}
 	}
+	if u := r.rep.union; r.rep.kind == KindUnion && !u.named {
+		u.hint, u.named, u.Decl = name, true, decl
+		if m.namer != nil {
+			u.name = m.namer(name)
+		}
+	}
 	return nil
 }
 
@@ -376,6 +397,9 @@ func (m *Mapper) NameShapes(namer func(hint string) string) {
 	}
 	for _, i := range m.ifaces {
 		i.name = namer(i.hint)
+	}
+	for _, u := range m.unionOrder {
+		u.name = namer(u.hint)
 	}
 	for _, s := range m.order {
 		s.name = namer(s.hint)

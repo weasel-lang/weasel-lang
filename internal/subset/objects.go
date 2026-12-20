@@ -196,6 +196,11 @@ func (v *validator) objectLiteral(n *ast.Node) bool {
 		if r, err := v.m.Of(ctx); err == nil && (r.Kind() == typemap.KindStruct || r.Kind() == typemap.KindNullish && r.Elem().Kind() == typemap.KindStruct) {
 			return false
 		}
+		if v.isUnion(ctx) && v.unionLiteralMember(n, ctx) {
+			// The lowering builds the struct of the member it is
+			// written for (see the lowering's literalMember).
+			return false
+		}
 	}
 	v.checkType(n, nil, "the object literal", v.typeOf(n), false, false)
 	return false

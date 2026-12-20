@@ -64,7 +64,7 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 			for _, vd := range declarations(s.AsVariableStatement().DeclarationList) {
 				for _, d := range boundNames(vd) {
 					sym := l.a.symbolOf(d)
-					if !l.a.ahead[sym] || l.a.crossClause[sym] {
+					if !l.a.ahead[sym] || l.a.crossClause[sym] || isNeverVar(l.c, sym) {
 						continue // declared here, or before a switch
 					}
 					name := l.names[sym]
@@ -181,9 +181,17 @@ func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 			continue
 		}
 		sym := l.a.symbolOf(d)
+		init := d.Initializer()
+		if isNeverVar(l.c, sym) {
+			// const _x: never = s: no value; the initializer, of type
+			// never too, is code that never runs (see neverValue).
+			if init != nil {
+				out = append(out, l.exprStmt(init)...)
+			}
+			continue
+		}
 		name := l.nameOf(sym, d)
 		rep := l.declaredRep(sym, d)
-		init := d.Initializer()
 		ahead := l.a.ahead[sym] || l.a.crossClause[sym]
 		var initialized []ast.Stmt
 		if flag, ok := l.tdz[sym]; ok {

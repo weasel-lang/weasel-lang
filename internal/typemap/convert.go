@@ -109,6 +109,33 @@ const (
 	// value holds the most-derived object (WSL-T-0037). Both are nil for
 	// a nil x.
 	IfaceToClass
+	// ToUnion: an object of a member of a union of object types (or of a
+	// subclass of a member class), or a value of a union whose members the
+	// union includes (Union.Includes), to a value of the union
+	// (WSL-T-0038): U(x) for a data shape, a class without a hierarchy and
+	// a union; x.self.(U), the most-derived object, for a class of a
+	// hierarchy. A nil union value converts to nil; an object x is not nil.
+	ToUnion
+	// ToUnionNullable: ToUnion of an object that may be nil, into a slot
+	// that may be: func() U { if o := x; o != nil { return U(o) }; return
+	// nil }() (o.self.(U) for a class of a hierarchy), since Go's U(o) of a
+	// nil pointer is not a nil U.
+	ToUnionNullable
+	// SelfToUnion and SelfToUnionNullable: ToUnion and ToUnionNullable of
+	// an object of a class of a hierarchy: x.self.(U), the most-derived
+	// object.
+	SelfToUnion
+	SelfToUnionNullable
+	// FromUnion: a value of a union of object types to one of its members,
+	// or to a union of some of its members. Rule 0, after the checker has
+	// narrowed the value (by its discriminant, with 'in' or instanceof):
+	// rt.Narrow[T](x) for a data shape, a class without a hierarchy or a
+	// union: a type assertion that gives nil for a nil x and traps, rather
+	// than panic, if a narrowing that a call has invalidated (WSL-T-0026)
+	// is wrong; asC(x) for a class of a hierarchy, also where the union's
+	// members are all subclasses of it (a value of Dog | Cat into an
+	// Animal slot).
+	FromUnion
 )
 
 var conversionNames = [...]string{
@@ -138,6 +165,11 @@ var conversionNames = [...]string{
 	ErrorDowncast:       "error-downcast",
 	AssertClass:         "assert-class",
 	IfaceToClass:        "iface-to-class",
+	ToUnion:             "to-union",
+	ToUnionNullable:     "to-union-nullable",
+	SelfToUnion:         "self-to-union",
+	SelfToUnionNullable: "self-to-union-nullable",
+	FromUnion:           "from-union",
 }
 
 func (c Conversion) String() string {
@@ -217,6 +249,38 @@ func Convert(from, to Rep) (Conversion, bool) {
 		}
 	case from.Kind() == KindIface && to.Kind() == KindClass:
 		return IfaceToClass, true
+	case to.Kind() == KindUnion && (from.Kind() == KindStruct || from.Kind() == KindClass):
+		if !to.union.Covers(from.present()) {
+			return 0, false
+		}
+		self := from.kind == KindClass && from.class.cast != ""
+		switch {
+		case from.absent != KindInvalid && to.absent != KindInvalid && self:
+			return SelfToUnionNullable, true
+		case from.absent != KindInvalid && to.absent != KindInvalid:
+			return ToUnionNullable, true
+		case self:
+			return SelfToUnion, true
+		}
+		return ToUnion, true
+	case from.Kind() == KindUnion && to.Kind() == KindUnion:
+		if to.union.Includes(from.union) {
+			return ToUnion, true
+		}
+		return FromUnion, true
+	case from.Kind() == KindUnion && to.Kind() == KindStruct:
+		if from.union.Covers(to.present()) {
+			return FromUnion, true
+		}
+	case from.Kind() == KindUnion && to.Kind() == KindClass:
+		switch {
+		case to.class.cast != "":
+			// A class of a hierarchy: a member, a subclass of one, or a
+			// base class of every member.
+			return FromUnion, true
+		case from.union.Covers(to.present()):
+			return FromUnion, true
+		}
 	case from.Kind() == KindOpt && from.Elem().Equal(to):
 		return UnwrapOpt, true
 	case to.Kind() == KindOpt && to.Elem().Equal(from):
@@ -305,6 +369,11 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 //	ErrorDowncast     asD(x.Self())
 //	AssertClass       asD(x)
 //	IfaceToClass      asD(x), or rt.As[*D](x)
+//	ToUnion           U(x)
+//	ToUnionNullable   func() U { if o := x; o != nil { return U(o) }; return nil }()
+//	SelfToUnion       x.self.(U)
+//	SelfToUnionNullable func() U { if o := x; o != nil { return o.self.(U) }; return nil }()
+//	FromUnion         rt.Narrow[T](x), or asC(x)
 //
 // NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
 // absent value: the caller must not pass an x whose evaluation has side
@@ -358,6 +427,24 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 			return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{x}}
 		}
 		return &ast.CallExpr{Fun: runtimeType("As", to.GoType()), Args: []ast.Expr{x}}
+	case ToUnion, SelfToUnion:
+		return toUnion(x, to, c == SelfToUnion)
+	case FromUnion:
+		if to.kind == KindClass && to.class.cast != "" {
+			return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{x}}
+		}
+		return &ast.CallExpr{Fun: runtimeType("Narrow", to.GoType()), Args: []ast.Expr{x}}
+	case ToUnionNullable, SelfToUnionNullable:
+		body := []ast.Stmt{
+			&ast.IfStmt{
+				Init: &ast.AssignStmt{Lhs: []ast.Expr{ast.NewIdent("o")}, Tok: token.DEFINE, Rhs: []ast.Expr{x}},
+				Cond: &ast.BinaryExpr{X: ast.NewIdent("o"), Op: token.NEQ, Y: ast.NewIdent("nil")},
+				Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{toUnion(ast.NewIdent("o"), to, c == SelfToUnionNullable)}}}},
+			},
+			&ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("nil")}},
+		}
+		typ := &ast.FuncType{Params: &ast.FieldList{}, Results: &ast.FieldList{List: []*ast.Field{{Type: to.GoType()}}}}
+		return &ast.CallExpr{Fun: &ast.FuncLit{Type: typ, Body: &ast.BlockStmt{List: body}}}
 	case UpcastNullable, DowncastNullable, ErrorUpcastNullable:
 		o := ast.NewIdent("o")
 		var conv ast.Expr
@@ -381,6 +468,16 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return &ast.CallExpr{Fun: &ast.FuncLit{Type: typ, Body: &ast.BlockStmt{List: body}}}
 	}
 	return nil
+}
+
+// toUnion returns x, a present object or a union value, as a value of the
+// union of to: with self (an object of a class of a hierarchy) its
+// most-derived object, x.self.(U), else U(x).
+func toUnion(x ast.Expr, to Rep, self bool) ast.Expr {
+	if self {
+		return &ast.TypeAssertExpr{X: &ast.SelectorExpr{X: primary(x), Sel: ast.NewIdent(SelfField)}, Type: to.union.TypeName()}
+	}
+	return &ast.CallExpr{Fun: to.union.TypeName(), Args: []ast.Expr{x}}
 }
 
 // upcast returns &x.B, the part of the object x (a pointer to a struct of

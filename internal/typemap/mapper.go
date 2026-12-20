@@ -72,6 +72,11 @@ type Mapper struct {
 	ifaceSyms  map[tsc.Symbol]*Iface
 	ifaceTypes map[tsc.Type]*Iface
 	ifaces     []*Iface
+	// unions maps the key of each union of object types (its members'
+	// keys) to its Union; unionOrder lists them in the order they were
+	// mapped.
+	unions     map[string]*Union
+	unionOrder []*Union
 	// namer names the shapes, once NameShapes has been called.
 	namer func(string) string
 }
@@ -84,7 +89,7 @@ type result struct {
 // New returns a Mapper for the types of c.
 func New(c *tsc.Checker) *Mapper {
 	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}, classTypes: map[tsc.Type]*Class{},
-		ifaceSyms: map[tsc.Symbol]*Iface{}, ifaceTypes: map[tsc.Type]*Iface{}}
+		ifaceSyms: map[tsc.Symbol]*Iface{}, ifaceTypes: map[tsc.Type]*Iface{}, unions: map[string]*Union{}}
 }
 
 // Of returns the representation of a stored value of type t: a variable,
@@ -284,9 +289,16 @@ func (m *Mapper) union(t tsc.Type) result {
 		// Error, which flows in as the rt.Error inside it.
 		base = result{rep: Error}
 	default:
+		if r, ok := m.objectUnion(t, rest); ok {
+			if r.err != nil {
+				return r
+			}
+			base = r
+			break
+		}
 		prim, ok := primitiveOfAll(rest)
 		if !ok {
-			return m.unsupported(t, "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, and unions of error types, are not supported yet")
+			return m.unsupported(t, "unions other than 'T | undefined', 'T | null' and 'T | null | undefined', unions of literals of one primitive type, unions of error types, and unions of data shapes and classes, are not supported yet")
 		}
 		base = result{rep: prim}
 	}
@@ -407,10 +419,14 @@ func (m *Mapper) signature(sig tsc.Signature) result {
 			if r.err == nil && r.rep.Kind() != KindArray {
 				return reject("a rest parameter must have an array type")
 			}
+		} else if pt := m.c.TypeOfParameter(sig, i); pt.Kind() == tsc.KindNever {
+			// x: never, as in function assertNever(x: never): never: no
+			// value is ever passed.
+			r = result{rep: Never}
 		} else {
 			// The type with undefined added for an optional or default
 			// parameter.
-			r = m.of(m.c.TypeOfParameter(sig, i))
+			r = m.of(pt)
 			if r.err == nil && i >= sig.MinArgumentCount() {
 				r.rep = r.rep.WithUndefined()
 			}
@@ -475,13 +491,12 @@ func IsErrorType(t tsc.Type) bool {
 
 // allErrors reports whether every type in ts is an error type (see
 // IsErrorType) or a subclass of Error that the program declares (see
-// Class.ErrorBase), and at least one is an error type. A union of classes
-// alone is not an error type: unions of classes are WSL-T-0038's.
+// Class.ErrorBase). Such a union is *rt.Error, as Error is: a union of
+// subclasses of Error alone (NotFound | Conflict) too, so that its values
+// can be thrown, and narrowed with instanceof, as errors are.
 func (m *Mapper) allErrors(ts []tsc.Type) bool {
-	lib := false
 	for _, t := range ts {
 		if IsErrorType(t) {
-			lib = true
 			continue
 		}
 		if sym := t.Symbol(); t.Kind() != tsc.KindObject || !sym.IsClass() || sym.IsInDeclarationFile() {
@@ -491,5 +506,5 @@ func (m *Mapper) allErrors(ts []tsc.Type) bool {
 			return false
 		}
 	}
-	return lib
+	return true
 }

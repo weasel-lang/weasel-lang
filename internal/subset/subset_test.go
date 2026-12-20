@@ -540,6 +540,20 @@ var rejectCases = []struct {
 	{"union of primitives", "let u: number | string = 1;\n", []string{"1:8 WSL2001"}, ""},
 	{"generic function type", "let g: <T>(x: T) => T;\n", []string{"1:8 WSL2001"}, ""},
 	{"keyof", "let k: keyof number[];\n", []string{"1:8 WSL2001"}, ""},
+
+	// Unions of object types (WSL-T-0038).
+	{"discriminated union", "type S = { k: \"a\"; x: number } | { k: \"b\"; y: string };\nfunction f(s: S): number {\n    switch (s.k) {\n        case \"a\": return s.x;\n        case \"b\": return 0;\n        default: { const n: never = s; return n; }\n    }\n}\n", nil, ""},
+	{"union of classes", "class A { m(): number { return 1; } }\nclass B { m(): number { return 2; } }\nfunction f(u: A | B): number { return u instanceof A ? u.m() : u.m() + 1; }\n", nil, ""},
+	{"assertNever", "function assertNever(x: never): never { throw new Error(\"bad \" + x + `${x}`); }\n", nil, ""},
+	{"never variable without initializer", "let n: never;\n", []string{"1:8 WSL2001"}, "The type 'never' is supported only"},
+	{"discriminants of different types", "type S = { k: \"a\" } | { k: 1 };\n", []string{"1:6 WSL2001"}, "disagree on the type of the discriminant 'k'"},
+	{"discriminants that overlap", "type S = { k: \"a\"; x: number } | { k: \"a\"; y: number };\n", []string{"1:6 WSL2001"}, "the same value \"a\" of the discriminant 'k'"},
+	{"in on a union of shapes", "type S = { a: number } | { b?: string };\nfunction f(s: S): boolean { return \"a\" in s || \"b\" in s; }\n", nil, ""},
+	{"in without the property", "function f(s: { a: number }): boolean { return \"b\" in s; }\n", []string{"1:48 WSL2002"}, "intersection"},
+	{"in on classes", "class A { a = 1; }\nclass B { b = 1; }\nfunction f(s: A | B): boolean { return \"a\" in s; }\n", []string{"3:40 WSL2002"}, "'in' on a value of type 'A | B'"},
+	{"in with a variable", "function f(s: { a: number }, k: string): boolean { return k in s; }\n", []string{"1:59 WSL2002"}, "string literal"},
+	{"assigning through a union", "type S = { k: \"a\"; x: number } | { k: \"b\"; x: number };\nfunction f(s: S): void { s.x = 1; }\n", []string{"2:26 WSL2002"}, "Assigning the property 'x'"},
+	{"reading a mixed property", "type S = { k: \"a\"; x: number } | { k: \"b\"; x: string };\nfunction f(s: S) { return s.x; }\n", []string{"2:27 WSL2002"}, "'string | number'"},
 }
 
 func TestReject(t *testing.T) {

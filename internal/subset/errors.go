@@ -134,10 +134,21 @@ func (v *validator) errorMember(n *ast.Node, member string) bool {
 func (v *validator) neverType(n *ast.Node) bool {
 	if p := n.Parent; p != nil && p.Type() == n {
 		switch p.Kind {
-		case ast.KindFunctionDeclaration, ast.KindArrowFunction, ast.KindFunctionType:
+		case ast.KindFunctionDeclaration, ast.KindArrowFunction, ast.KindFunctionType, ast.KindMethodDeclaration:
 			return false
+		case ast.KindVariableDeclaration:
+			// const _exhaustive: never = s (see variableDeclaration).
+			if p.Initializer() != nil {
+				return false
+			}
+		case ast.KindParameter:
+			// function assertNever(x: never): never.
+			pd := p.AsParameterDeclaration()
+			if pd.DotDotDotToken == nil && pd.QuestionToken == nil && pd.Initializer == nil {
+				return false
+			}
 		}
 	}
-	v.report(diag.UnsupportedType, n, "The type 'never' is supported only as the result type of a function, one that never returns.")
+	v.report(diag.UnsupportedType, n, "The type 'never' is supported only as the result type of a function (one that never returns), as the type of a parameter (function assertNever(x: never)), and as the type of a variable with an initializer (const _exhaustive: never = s), the forms of an exhaustiveness check.")
 	return false
 }

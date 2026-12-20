@@ -429,6 +429,19 @@ func (v *validator) instanceOfClass(n *ast.Node, cls tsc.Symbol) bool {
 		r.Kind() == typemap.KindNullish && r.Elem().Kind() == typemap.KindError) {
 		return false // an error, which may be an object of the subclass
 	}
+	if u, ok := v.unionOf(t); ok {
+		// A value of a union of object types: the class must be a member,
+		// a subclass of a member class or a base class of one, or
+		// TypeScript narrows the value to an intersection.
+		c := want.Class()
+		for _, m := range u.Members() {
+			if mc := m.Class(); mc != nil && (mc.Inherits(c) || c.Inherits(mc)) {
+				return false
+			}
+		}
+		v.report(diag.UnsupportedSyntax, b.Left, "'instanceof %s' on a value of type '%s' is not supported: no member of the union is an object of '%s', of one of its base classes or of one of its subclasses.", cls.Name(), v.str(t), cls.Name())
+		return false
+	}
 	if _, ok := v.ifaceOf(t); ok {
 		// A value of a behavioural interface, which may hold an object of
 		// the class if the class's objects are values of the interface;

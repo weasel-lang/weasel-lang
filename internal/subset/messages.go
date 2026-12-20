@@ -58,7 +58,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindAmpersandAmpersandEqualsToken: "The logical assignment '&&=' is",
 	ast.KindBarBarEqualsToken:             "The logical assignment '||=' is",
 	ast.KindCommaToken:                    "The comma operator is",
-	ast.KindInKeyword:                     "The 'in' operator is",
 
 	// Types.
 	ast.KindObjectKeyword:       "The type 'object' is",

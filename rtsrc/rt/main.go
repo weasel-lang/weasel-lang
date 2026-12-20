@@ -226,3 +226,15 @@ func (o *output) flush() {
 	o.out.Flush()
 	o.err.Flush()
 }
+
+// Unreachable traps: generated code calls it where it reads a value of
+// type never (a variable narrowed to never, as in the default clause of a
+// switch that handles every member of a union), which the TypeScript
+// checker proves no program run reaches.
+func Unreachable() {
+	Trapf("reached code that the type checker proves unreachable (a value of type never)")
+}
+
+// Never is the Go type of a parameter of type never (as in
+// function assertNever(x: never): never), which no call passes a value to.
+type Never struct{}

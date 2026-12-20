@@ -160,6 +160,9 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 		l.internal(id, "a reference to '%s', which the program does not declare", id.Text())
 		return bad(typemap.Float64)
 	}
+	if l.typeAt(id).Kind() == tsc.KindNever {
+		return l.neverValue()
+	}
 	var x ast.Expr = ident(l.nameOf(s, id))
 	pure := true
 	if flag := l.tdzFlag(s, id); flag != "" {
@@ -181,6 +184,9 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 			return v
 		}
 		if v, ok := l.convertIface(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
+			return v
+		}
+		if v, ok := l.convertUnion(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
 			return v
 		}
 		l.internal(id, "no conversion from the declared %s to the narrowed %s", declared, narrowed)
@@ -214,7 +220,10 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 		if w, ok := l.convertIface(v, to, node); ok {
 			return w
 		}
-		if involvesShape(to) || involvesClass(v.rep) || involvesIface(v.rep) {
+		if w, ok := l.convertUnion(v, to, node); ok {
+			return w
+		}
+		if involvesShape(to) || involvesShape(v.rep) {
 			l.rule5(node, v.rep, to)
 			return bad(to)
 		}
@@ -383,6 +392,8 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 		return l.nullish(n)
 	case tsast.KindInstanceOfKeyword:
 		return l.instanceOf(n)
+	case tsast.KindInKeyword:
+		return l.inExpr(n)
 	}
 	if tsast.IsAssignmentOperator(op) {
 		return l.assignExpr(n)
@@ -554,6 +565,14 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 		case xi != nil && yi != nil && xi != yi && x.rep.Kind() != typemap.KindNullish && y.rep.Kind() != typemap.KindNullish && !differentAbsent(x.rep, y.rep):
 			anyOf := func(v value) ast.Expr { return &ast.CallExpr{Fun: ident("any"), Args: []ast.Expr{v.x}} }
 			return value{x: binary(anyOf(x), tok, anyOf(y)), rep: typemap.Bool, pure: x.pure && y.pure}
+		}
+	}
+	// A value of a union of object types holds the object (the
+	// most-derived one for a class): see equalUnions.
+	if !xLit && !yLit {
+		var cmp *value
+		if x, y, cmp = l.equalUnions(n, x, y, tok); cmp != nil {
+			return *cmp
 		}
 	}
 	switch {
@@ -790,6 +809,10 @@ func (l *lowerer) concatValues(first *value, parts []concatPart) value {
 // Error.prototype.toString, which rt.Error.String is).
 func (l *lowerer) toString(e *tsast.Node) value {
 	v := l.expr(e)
+	if v.never {
+		// A value of type never: code that never runs.
+		return l.convert(v, typemap.String, e)
+	}
 	switch v.rep.Kind() {
 	case typemap.KindString:
 		return v
@@ -873,6 +896,9 @@ func (l *lowerer) call(n *tsast.Node) value {
 			// A property of a function type: a function value.
 			return l.callFunc(n, callee, args)
 		}
+		if v, ok := l.unionCall(n, callee, args); ok {
+			return v
+		}
 		return l.arrayMethod(n, recv, member, args)
 	}
 	return l.callFunc(n, callee, args)
@@ -929,6 +955,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 		return v
 	}
 	if v, ok := l.ifaceProperty(n); ok {
+		return v
+	}
+	if v, ok := l.unionProperty(n); ok {
 		return v
 	}
 	if l.isShapeAccess(n) {

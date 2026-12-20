@@ -74,6 +74,15 @@ const (
 	// KindIface is the Go interface I of a behavioural interface
 	// (WSL-A-0003 rule 1). Iface says which. A reference: nil is absent.
 	KindIface
+	// KindUnion is the Go interface of a union of object types (WSL-A-0003
+	// rule 4): data shapes and classes. Union says which. A reference: nil
+	// is absent.
+	KindUnion
+	// KindNever is the type never of a parameter (x: never, as in
+	// assertNever): a function that the checker proves is never called
+	// with a value. Its Go type is rt.Never, and the lowering never reads
+	// it.
+	KindNever
 )
 
 var kindNames = [...]string{
@@ -95,6 +104,8 @@ var kindNames = [...]string{
 	KindStruct:          "struct",
 	KindClass:           "class",
 	KindIface:           "iface",
+	KindUnion:           "union",
+	KindNever:           "never",
 }
 
 func (k Kind) String() string {
@@ -124,6 +135,8 @@ type Rep struct {
 	class *Class
 	// iface is the interface of a KindIface.
 	iface *Iface
+	// union is the union of a KindUnion.
+	union *Union
 }
 
 // The representations without components.
@@ -143,6 +156,8 @@ var (
 	// Unknown is Go any, the representation of a catch binding of type
 	// unknown.
 	Unknown = Rep{kind: KindUnknown}
+	// Never is rt.Never, the representation of a parameter of type never.
+	Never = Rep{kind: KindNever}
 )
 
 // ArrayOf returns *rt.Array[elem].
@@ -224,6 +239,22 @@ func (r Rep) WithUndefined() Rep {
 	return r
 }
 
+// present returns r without its absent value: the representation of its
+// value where it is present.
+func (r Rep) present() Rep {
+	r.absent = KindInvalid
+	return r
+}
+
+// Present returns r, a reference that may be absent, as one that cannot
+// be, and r itself for other kinds.
+func (r Rep) Present() Rep {
+	if r.IsReference() {
+		return r.present()
+	}
+	return r
+}
+
 // Kind returns r's kind.
 func (r Rep) Kind() Kind { return r.kind }
 
@@ -252,12 +283,16 @@ func (r Rep) Result() Rep {
 }
 
 // IsReference reports whether r is a reference representation, whose absent
-// value (undefined) is Go's nil: Array, Func, Error, Struct, Class and
-// Iface. A
+// value (undefined) is Go's nil: Array, Func, Error, Struct, Class, Iface
+// and Union. A
 // T | undefined over a reference representation is represented by the
 // reference itself.
 func (r Rep) IsReference() bool {
-	return r.kind == KindArray || r.kind == KindFunc || r.kind == KindError || r.kind == KindStruct || r.kind == KindClass || r.kind == KindIface
+	switch r.kind {
+	case KindArray, KindFunc, KindError, KindStruct, KindClass, KindIface, KindUnion:
+		return true
+	}
+	return false
 }
 
 // Shape returns the struct of a Struct representation, or nil for other
@@ -276,7 +311,9 @@ func (r Rep) IsValue() bool {
 
 // HasGoType reports whether r has a Go type: every valid kind except Void,
 // Undefined, Null and NullOrUndefined.
-func (r Rep) HasGoType() bool { return r.IsValue() || r.IsReference() || r.kind == KindUnknown }
+func (r Rep) HasGoType() bool {
+	return r.IsValue() || r.IsReference() || r.kind == KindUnknown || r.kind == KindNever
+}
 
 // Equal reports whether r and o are the same representation: the same Go
 // type, for an Opt the same absent value, and for a Func the same rest
@@ -300,6 +337,8 @@ func (r Rep) Equal(o Rep) bool {
 		return r.class == o.class
 	case KindIface:
 		return r.iface == o.iface
+	case KindUnion:
+		return r.union == o.union
 	case KindFunc:
 		if len(r.params) != len(o.params) || r.rest != o.rest || !r.result.Equal(*o.result) {
 			return false
@@ -338,6 +377,10 @@ func (r Rep) GoType() ast.Expr {
 		return &ast.StarExpr{X: r.class.TypeName()}
 	case KindIface:
 		return r.iface.TypeName()
+	case KindUnion:
+		return r.union.TypeName()
+	case KindNever:
+		return &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Never")}
 	case KindFunc:
 		ft := &ast.FuncType{Params: &ast.FieldList{}}
 		for _, p := range r.params {
@@ -377,6 +420,10 @@ func (r Rep) write(b *strings.Builder) {
 		b.WriteString("*" + r.class.GoName())
 	case KindIface:
 		b.WriteString(r.iface.GoName())
+	case KindUnion:
+		b.WriteString(r.union.GoName())
+	case KindNever:
+		b.WriteString(RuntimePackage + ".Never")
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:
@@ -431,6 +478,10 @@ func (r Rep) describe(b *strings.Builder) {
 		b.WriteString("*" + r.class.GoName())
 	case KindIface:
 		b.WriteString(r.iface.GoName())
+	case KindUnion:
+		b.WriteString(r.union.GoName())
+	case KindNever:
+		b.WriteString(RuntimePackage + ".Never")
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
 	case KindUnknown:

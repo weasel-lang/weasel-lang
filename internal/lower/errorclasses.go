@@ -272,6 +272,13 @@ func (l *lowerer) reportableRep(r typemap.Rep, seen map[any]bool) bool {
 			}
 		}
 		return true
+	case typemap.KindUnion:
+		for _, m := range r.Union().Members() {
+			if !l.reportableRep(m, seen) {
+				return false
+			}
+		}
+		return true
 	case typemap.KindIface:
 		if seen[r.Iface()] {
 			return true

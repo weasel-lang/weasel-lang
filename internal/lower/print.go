@@ -542,6 +542,10 @@ func (f *objectFacts) collectPrinted(r typemap.Rep) {
 		}
 	case typemap.KindIface:
 		f.printedIfaces[r.Iface()] = true // see collectImplementers
+	case typemap.KindUnion:
+		for _, m := range r.Union().Members() {
+			f.collectPrinted(m)
+		}
 	case typemap.KindClass:
 		if f.printedClasses[r.Class()] {
 			return
@@ -660,6 +664,10 @@ func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 	case typemap.KindIface:
 		if !l.objs.printedIfaces[r.Iface()] {
 			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
+		}
+	case typemap.KindUnion:
+		for _, m := range r.Union().Members() {
+			l.checkPrinted(m, n)
 		}
 	}
 }

@@ -118,7 +118,11 @@ func init() {
 		// instanceof, of a catch binding or an error, with Error, TypeError
 		// or RangeError, and of a catch binding or a class instance with
 		// its class (see instanceOf).
-		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts class_types.wsl.ts error_subclass_catch.wsl.ts"},
+		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts class_types.wsl.ts error_subclass_catch.wsl.ts union_classes.wsl.ts"},
+
+		// "p" in x, on data shapes and unions of them, where some member
+		// declares p (see inOperator).
+		ast.KindInKeyword: {conformance: "union_in.wsl.ts"},
 
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
@@ -149,7 +153,7 @@ func init() {
 		ast.KindLabeledStatement:        {conformance: "labels.wsl.ts switch.wsl.ts", check: (*validator).labeledStatement},
 		ast.KindBreakStatement:          {conformance: "control_flow.wsl.ts labels.wsl.ts switch.wsl.ts try_finally.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts", check: (*validator).jump},
 		ast.KindContinueStatement:       {conformance: "control_flow.wsl.ts labels.wsl.ts switch.wsl.ts try_finally.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts", check: (*validator).jump},
-		ast.KindSwitchStatement:         {conformance: "switch.wsl.ts", check: (*validator).switchStatement},
+		ast.KindSwitchStatement:         {conformance: "switch.wsl.ts union_discriminated.wsl.ts", check: (*validator).switchStatement},
 		ast.KindCaseBlock:               {conformance: "switch.wsl.ts"},
 		ast.KindCaseClause:              {conformance: "switch.wsl.ts", check: (*validator).caseClause},
 		ast.KindDefaultClause:           {conformance: "switch.wsl.ts", check: (*validator).caseClause},
@@ -170,11 +174,11 @@ func init() {
 		ast.KindStringKeyword:     {conformance: "types.wsl.ts"},
 		ast.KindBooleanKeyword:    {conformance: "types.wsl.ts"},
 		ast.KindVoidKeyword:       {conformance: "types.wsl.ts functions.wsl.ts"},
-		ast.KindNeverKeyword:      {conformance: "never.wsl.ts", check: (*validator).neverType},        // as a function's result type
-		ast.KindUnknownKeyword:    {conformance: "instanceof.wsl.ts", check: (*validator).unknownType}, // as a catch binding's type
+		ast.KindNeverKeyword:      {conformance: "never.wsl.ts union_discriminated.wsl.ts", check: (*validator).neverType}, // as a function's result type, a parameter's type and a variable's type (exhaustiveness checks)
+		ast.KindUnknownKeyword:    {conformance: "instanceof.wsl.ts", check: (*validator).unknownType},                     // as a catch binding's type
 		ast.KindUndefinedKeyword:  {conformance: "types.wsl.ts undefined.wsl.ts"},
-		ast.KindLiteralType:       {conformance: "types.wsl.ts null.wsl.ts", check: (*validator).literalType}, // null included
-		ast.KindUnionType:         {conformance: "types.wsl.ts undefined.wsl.ts null.wsl.ts"},
+		ast.KindLiteralType:       {conformance: "types.wsl.ts null.wsl.ts union_result.wsl.ts", check: (*validator).literalType},                                 // null included
+		ast.KindUnionType:         {conformance: "types.wsl.ts undefined.wsl.ts null.wsl.ts union_discriminated.wsl.ts union_result.wsl.ts union_classes.wsl.ts"}, // unions of object types too (see unions.go)
 		ast.KindParenthesizedType: {conformance: "types.wsl.ts"},
 		ast.KindArrayType:         {conformance: "arrays.wsl.ts types.wsl.ts"},
 		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                // readonly T[]

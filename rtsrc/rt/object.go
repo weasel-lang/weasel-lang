@@ -172,3 +172,22 @@ func InstanceOf[T any](x any) bool {
 	_, ok := x.(T)
 	return ok
 }
+
+// Narrow returns x, a value of a union of object types (a Go interface
+// holding the object) that the TypeScript checker has narrowed to T (a
+// member's pointer type, or another union's interface type): the zero T
+// (nil) for a nil x, else x as a T. The checker's narrowing proves that x
+// is a T; if it is not (a narrowing that a call has invalidated, which
+// the checker does not see), Narrow traps rather than go on with a wrong
+// value.
+func Narrow[T any](x any) T {
+	if x == nil {
+		var zero T
+		return zero
+	}
+	v, ok := x.(T)
+	if !ok {
+		Trapf("a value narrowed by its type does not have that type")
+	}
+	return v
+}

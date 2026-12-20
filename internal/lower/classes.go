@@ -695,7 +695,7 @@ func (l *lowerer) instanceOfClass(n *tsast.Node, info *classInfo) value {
 		e := l.errorRef(v, b.Left)
 		self := methodCall(operand(e.x, precPrimary), "Self")
 		return value{x: binary(&ast.CallExpr{Fun: ident(info.cls.CastName()), Args: []ast.Expr{self}}, token.NEQ, ident("nil")), rep: typemap.Bool}
-	case presentIface(v.rep) != nil:
+	case presentIface(v.rep) != nil || presentUnion(v.rep) != nil:
 		v.x = x
 		return l.instanceOfIface(v, info)
 	case v.rep.Kind() == typemap.KindClass && v.rep.Class().Inherits(info.cls):

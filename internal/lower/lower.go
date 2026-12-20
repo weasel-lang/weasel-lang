@@ -126,6 +126,12 @@ type lowerer struct {
 	// writes holds the properties the program assigns through values of
 	// behavioural interfaces, with the interfaces (see assignedThrough).
 	ifaceWritten map[string][]tsc.Type
+	// unions holds what lowering knows about the unions of object types,
+	// unionOrder them in the order of first use, and unionNames the Go
+	// names of their methods (see unions.go).
+	unions     map[*typemap.Union]*unionInfo
+	unionOrder []*unionInfo
+	unionNames *names.Scope
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -224,6 +230,9 @@ func (l *lowerer) declaredRep(s tsc.Symbol, node *tsast.Node) typemap.Rep {
 	if d := l.a.decls[s]; d != nil && d.Parent != nil && d.Parent.Kind == tsast.KindCatchClause {
 		return typemap.Unknown
 	}
+	if d := l.a.decls[s]; d != nil && d.Kind == tsast.KindParameter && isNeverVar(l.c, s) {
+		return typemap.Never // x: never (see neverValue)
+	}
 	return l.repOf(l.c.TypeOfSymbol(s), node)
 }
 
@@ -317,7 +326,7 @@ func (l *lowerer) lowerFile() *emit.Unit {
 		case tsast.KindVariableStatement:
 			for _, vd := range s.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes {
 				for _, d := range boundNames(vd) {
-					if sym := l.a.symbolOf(d); l.a.ahead[sym] {
+					if sym := l.a.symbolOf(d); l.a.ahead[sym] && !isNeverVar(l.c, sym) {
 						rep := l.declaredRep(sym, d)
 						spec := &ast.ValueSpec{Names: []*ast.Ident{ident(l.names[sym])}, Type: l.goType(rep, d)}
 						vars = append(vars, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, d))
@@ -361,7 +370,41 @@ func (l *lowerer) lowerFile() *emit.Unit {
 		imports.Lparen = 1 // print as a parenthesized list
 	}
 	file.Decls = append(file.Decls, imports)
-	file.Decls = append(file.Decls, l.shapeDecls()...)
+	// The unions' methods use the structs of their members, and the
+	// structs' fields (and the interfaces' methods) may use unions: mark
+	// what is used until nothing new is, then declare it.
+	var unionDecls []ast.Decl
+	for used := -1; ; {
+		unionDecls = l.unionDecls()
+		for _, s := range l.m.Shapes() {
+			if s.Used() {
+				_ = s.GoDecl()
+			}
+		}
+		for _, i := range l.m.Ifaces() {
+			if i.Used() {
+				_ = i.GoDecl()
+			}
+		}
+		n := 0
+		for _, u := range l.m.Unions() {
+			if u.Used() {
+				n++
+			}
+		}
+		for _, s := range l.m.Shapes() {
+			if s.Used() {
+				n++
+			}
+		}
+		if n == used {
+			break
+		}
+		used = n
+	}
+	shapeDecls := l.shapeDecls()
+	file.Decls = append(file.Decls, shapeDecls...)
+	file.Decls = append(file.Decls, unionDecls...)
 	file.Decls = append(file.Decls, classes...)
 	file.Decls = append(file.Decls, l.classPrintDecls()...)
 	file.Decls = append(file.Decls, vars...)

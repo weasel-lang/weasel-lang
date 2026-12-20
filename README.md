@@ -42,7 +42,12 @@ methods, and JavaScript's construction order, and subclasses of `Error`,
 behavioural interfaces, with methods and properties, which classes satisfy
 with or without `implements` and object literals implement with methods
 and arrow functions, extending one another, called, assigned, compared,
-narrowed and printed through the interface as in Node.js), to
+narrowed and printed through the interface as in Node.js; and unions of
+data shapes and classes: discriminated unions narrowed by their
+discriminant in `if` and `switch`, with exhaustiveness checks through
+`never`, unions of shapes narrowed with `in`, and unions of classes
+narrowed with `instanceof`, created from literals, stored, passed,
+compared and printed as in Node.js), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

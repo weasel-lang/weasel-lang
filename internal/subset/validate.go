@@ -215,6 +215,13 @@ func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 		return true
 	case typemap.KindIface:
 		return v.ifacePrintable(r.Iface(), seen) == ""
+	case typemap.KindUnion:
+		for _, m := range r.Union().Members() {
+			if !v.inspectableRep(m, seen) {
+				return false
+			}
+		}
+		return true
 	}
 	return printableRep(r)
 }

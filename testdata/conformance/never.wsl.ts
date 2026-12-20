@@ -63,3 +63,23 @@ for (const s of ["1", "2", "three", "4"]) {
     count += parse(s);
     console.log("count", count);
 }
+
+// WSL-T-0038: a variable of type never initialized by a call that never
+// returns, and an exhaustiveness check over a literal union after a switch.
+function failWith(m: string): never { throw new Error(m); }
+function checkSign(n: number): number {
+    if (n > 0) return n;
+    const v = failWith("negative " + n);
+    return v;
+}
+try { console.log(checkSign(2)); checkSign(-1); } catch (e) { if (e instanceof Error) console.log(e.message); }
+type Letter = "a" | "b";
+function letterName(k: Letter): string {
+    switch (k) {
+        case "a": return "A";
+        case "b": return "B";
+    }
+    const rest: never = k;
+    return `impossible ${rest}`;
+}
+console.log(letterName("a"), letterName("b"));
