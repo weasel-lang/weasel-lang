@@ -49,7 +49,6 @@ func (b bitsNumber) float(t *testing.T) float64 {
 type jsArg struct {
 	N         *bitsNumber `json:"n"`
 	S         *string     `json:"s"`
-	U         []uint16    `json:"u"`
 	B         *bool       `json:"b"`
 	Undefined bool        `json:"undefined"`
 }
@@ -61,8 +60,6 @@ func (a jsArg) value(t *testing.T) any {
 		return a.N.float(t)
 	case a.S != nil:
 		return *a.S
-	case a.U != nil:
-		return StrFromUTF16(a.U)
 	case a.B != nil:
 		return *a.B
 	case a.Undefined:

@@ -294,8 +294,8 @@ const msgLoneSurrogate = `This %s holds the lone surrogate '\u%04X', which wease
 // as tsc's scanner holds it. The scanner joins a surrogate pair written as two
 // escapes ("\uD83D\uDE00", "\u{D83D}\u{DE00}") into the UTF-8 encoding of
 // its code point, and stores each surrogate it cannot join on its own, as the
-// three bytes UTF-8 would use if it could encode surrogates (0xED, then
-// 0xA0–0xBF, then a continuation byte; WTF-8). So every such sequence in a
+// three bytes of the generalized UTF-8 encoding of a surrogate (0xED, then
+// 0xA0–0xBF, then a continuation byte). So every such sequence in a
 // literal's value is a lone surrogate. 0xED is never a continuation byte, so
 // the bytes can be searched directly.
 func loneSurrogate(s string) (rune, bool) {

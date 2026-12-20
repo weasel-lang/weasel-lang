@@ -54,12 +54,12 @@ func TestConsoleBasics(t *testing.T) {
 	stdout, stderr := captureOutput(t)
 	ConsoleLog("a", 1.0, true, false, Undefined, negZero, 0.5)
 	ConsoleLog()
-	ConsoleLog("x" + loneHigh)
+	ConsoleLog("x\xff\xed\xa0\x80y") // not UTF-8: each byte is U+FFFD
 	ConsoleError("err", 2.0)
 	ConsoleLog(Some(3.0), None[string](), Some("s"), Some(true))
 	ConsoleLog("%d!", Some("7"))
 	stdio.flush()
-	if got, want := stdout.String(), "a 1 true false undefined -0 0.5\n\nx\uFFFD\n3 undefined s true\n7!\n"; got != want {
+	if got, want := stdout.String(), "a 1 true false undefined -0 0.5\n\nx\uFFFD\uFFFD\uFFFD\uFFFDy\n3 undefined s true\n7!\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 	if got, want := stderr.String(), "err 2\n"; got != want {
@@ -126,11 +126,67 @@ func TestQuoteJSON(t *testing.T) {
 		{"", `""`},
 		{`a"b\c`, `"a\"b\\c"`},
 		{"\b\f\n\r\t\x01\x1f\x7f", `"\b\f\n\r\t\u0001\u001f` + "\x7f\""},
-		{"é" + grin + loneHigh, `"é` + grin + `\ud83d"`},
+		{"é" + grin, `"é` + grin + `"`},
+		{"a\xffb", "\"a\uFFFDb\""},
 		{"\u2028", "\"\u2028\""},
 	} {
 		if got := quoteJSON(c.s); got != c.want {
 			t.Errorf("quoteJSON(%q) = %s, want %s", c.s, got, c.want)
+		}
+	}
+}
+
+const grin = "\U0001F600" // U+1F600, two UTF-16 code units
+
+// TestInspectStringCut checks where util.inspect cuts a long string: after
+// 10000 UTF-16 code units, counted from the runes of the UTF-8 string. A cut
+// that splits a character above U+FFFF leaves the high half of its
+// surrogate pair, which Node.js writes escaped, as \ud83d.
+func TestInspectStringCut(t *testing.T) {
+	x := strings.Repeat("x", 9998)
+	quoted := "'" + x + "'"
+	for _, c := range []struct{ s, want string }{
+		{x + "ab", quoted[:len(quoted)-1] + "ab'"},
+		{x + "abc", quoted[:len(quoted)-1] + "ab'... 1 more character"},
+		{x + "é" + grin, quoted[:len(quoted)-1] + "é\\ud83d'... 1 more character"},
+		{x + grin + "z", quoted[:len(quoted)-1] + grin + "'... 1 more character"},
+		{x + "a" + grin + "zz", quoted[:len(quoted)-1] + "a\\ud83d'... 3 more characters"},
+		{x + "'" + grin, `"` + x + `'\ud83d"... 1 more character`},
+		{x + "\n" + grin, quoted[:len(quoted)-1] + "\\n' +\n  '\\ud83d'... 1 more character"},
+		{x + "\n" + grin + "\n", quoted[:len(quoted)-1] + "\\n' +\n  '\\ud83d'... 2 more characters"},
+		{x + "日本" + grin, quoted[:len(quoted)-1] + "日本'... 2 more characters"},
+		{x + "a\xffb", quoted[:len(quoted)-1] + "a\uFFFD'... 1 more character"},
+	} {
+		if got := inspectString(c.s); got != c.want {
+			t.Errorf("inspectString(%s)\n got ...%q\nwant ...%q", describe(c.s), tail(got), tail(c.want))
+		}
+	}
+}
+
+func tail(s string) string {
+	if len(s) > 40 {
+		return s[len(s)-40:]
+	}
+	return s
+}
+
+func TestUTF16Len(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		want int
+	}{
+		{"", 0},
+		{"hello", 5},
+		{"é", 1},
+		{"日本語", 3},
+		{grin, 2},
+		{"a" + grin + "b", 4},
+		{"\U0010FFFF\uFFFF", 3},
+		{"\xff", 1},         // invalid: one U+FFFD
+		{"\xed\xa0\x80", 3}, // invalid: three U+FFFD
+	} {
+		if got := utf16Len(c.s); got != c.want {
+			t.Errorf("utf16Len(%q) = %d, want %d", c.s, got, c.want)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const N = 10000
+const N = 50000
 
 func build(n int) string {
 	var b strings.Builder

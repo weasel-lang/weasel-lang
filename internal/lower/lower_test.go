@@ -260,6 +260,36 @@ console.log(m * 3 + setM());
 	wantOutput(t, source, "15 10 2\n2 2\n6\n")
 }
 
+// TestStringConcat checks that string concatenation, template literals and
+// += lower to Go '+' (WSL-A-0004), flattened into one chain with adjacent
+// texts joined, and that the parts are evaluated in JavaScript's order.
+func TestStringConcat(t *testing.T) {
+	source := `let s = "a";
+let n = 1;
+function bump(): string { s = "z"; n = 9; return "!"; }
+s += n;
+s += "b" + true;
+console.log(s + bump() + n);
+s = "a";
+s += bump();
+console.log(s, "<" + ` + "`${n}|${s}`" + ` + ">", ` + "`x${s}` + `y`" + `);
+const e = "";
+console.log("[" + e + "]", ` + "`${e}`" + ` === "");
+`
+	src := generate(t, source)
+	contains(t, src,
+		"s += rt.NumberToString(n)\n",
+		`s += "b" + rt.BoolToString(true)`,
+		`rt.ConsoleLog(rt.Val(s) + bump() + rt.NumberToString(n))`,
+		`s = rt.Val(s) + bump()`,
+		`"<"+rt.NumberToString(n)+"|"+s+">"`,
+		`"x"+s+"y"`,
+		`"["+e+"]"`,
+	)
+	lacks(t, src, "StrConcat")
+	wantOutput(t, source, "a1btrue!9\na! <9|a!> xa!y\n[] true\n")
+}
+
 // TestRule0 checks the conversions at references (Rule 0 of WSL-A-0003): a
 // T | undefined narrowed to T is unwrapped, and undefined tests use the
 // representation's absent value.
@@ -321,7 +351,7 @@ const pair = "\uD83D\uDE00";
 console.log(pair, "\u{1F600}", "\u{D83D}\u{DE00}" + "é\t\x41\u00e9", ` + "`<\\uD83D\\uDE00${n}\\u{1F600}>`" + `);
 `
 	src := generate(t, source)
-	contains(t, src, `pair := "😀"`, `rt.ConsoleLog(pair, "😀", "😀é\tAé", rt.StrConcat("<😀", rt.NumberToString(n), "😀>"))`)
+	contains(t, src, `pair := "😀"`, `rt.ConsoleLog(pair, "😀", "😀é\tAé", "<😀"+rt.NumberToString(n)+"😀>")`)
 	lacks(t, src, `\x`, `\u`)
 	wantOutput(t, source, "😀 😀 😀é\tAé <😀1😀>\n")
 }

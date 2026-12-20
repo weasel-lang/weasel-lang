@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"unicode/utf8"
 )
 
 // NumberToString converts a number to a string as JavaScript's String(x)
@@ -130,7 +131,7 @@ func isJSSpace(r rune) bool {
 // trimJSSpaceLeft removes leading StrWhiteSpaceChars from s.
 func trimJSSpaceLeft(s string) string {
 	for len(s) > 0 {
-		r, size := decodeWTF8(s, 0)
+		r, size := utf8.DecodeRuneInString(s)
 		if !isJSSpace(r) {
 			break
 		}
@@ -143,15 +144,11 @@ func trimJSSpaceLeft(s string) string {
 func trimJSSpace(s string) string {
 	s = trimJSSpaceLeft(s)
 	for len(s) > 0 {
-		i := len(s) - 1
-		for i > 0 && s[i]&0xC0 == 0x80 && len(s)-i < 4 {
-			i--
-		}
-		r, size := decodeWTF8(s, i)
-		if i+size != len(s) || !isJSSpace(r) {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if !isJSSpace(r) {
 			break
 		}
-		s = s[:i]
+		s = s[:len(s)-size]
 	}
 	return s
 }

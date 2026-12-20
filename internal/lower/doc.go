@@ -47,10 +47,11 @@
 //
 // # Strings
 //
-// String concatenation and template literals are one call of rt.StrConcat,
-// which joins surrogate halves; numbers convert with rt.NumberToString and
-// booleans with rt.BoolToString. String literals are UTF-8: the subset
-// rejects lone surrogates (WSL-A-0004).
+// A string is a plain Go string holding UTF-8 (WSL-A-0004). String
+// concatenation and template literals are one chain of Go '+', and s += y is
+// Go's s += y; numbers convert with rt.NumberToString and booleans with
+// rt.BoolToString. String literals are Go string literals of their UTF-8
+// value: the subset rejects lone surrogates, which UTF-8 cannot hold.
 //
 // # Assignments as values
 //

@@ -427,30 +427,30 @@ type concatPart struct {
 }
 
 // concat lowers a string concatenation ('+' with a string operand, flattened
-// over nested '+' of strings) or a template literal to one call of
-// rt.StrConcat, which joins surrogate halves the way JavaScript strings do.
+// over nested '+' of strings) or a template literal to one chain of Go '+'.
 // Numbers are converted with rt.NumberToString and booleans with
 // rt.BoolToString. Adjacent literal texts are joined at compile time and
-// empty ones left out; a single string part is the result itself.
+// empty ones left out; a single string part is the result itself. Go
+// evaluates the calls in the chain from left to right, as it does the
+// arguments of a call, and operands pins the reads that a later part may
+// change, so the parts are evaluated in JavaScript's order.
 func (l *lowerer) concat(n *tsast.Node) value {
-	var parts []concatPart
-	if n.Kind == tsast.KindTemplateExpression {
-		t := n.AsTemplateExpression()
+	return l.concatValues(nil, l.concatParts(n, nil))
+}
+
+// concatParts appends the parts of the string concatenation or template
+// literal n to parts.
+func (l *lowerer) concatParts(n *tsast.Node, parts []concatPart) []concatPart {
+	e := skipParens(n)
+	switch {
+	case e.Kind == tsast.KindTemplateExpression:
+		t := e.AsTemplateExpression()
 		parts = append(parts, concatPart{text: t.Head.Text()})
 		for _, span := range t.TemplateSpans.Nodes {
 			s := span.AsTemplateSpan()
 			parts = append(parts, concatPart{node: s.Expression}, concatPart{text: s.Literal.Text()})
 		}
-	} else {
-		parts = l.concatParts(n, parts)
-	}
-	return l.concatValues(nil, parts)
-}
-
-// concatParts appends the parts of the string concatenation n to parts.
-func (l *lowerer) concatParts(n *tsast.Node, parts []concatPart) []concatPart {
-	e := skipParens(n)
-	switch {
+		return parts
 	case e.Kind == tsast.KindBinaryExpression && e.AsBinaryExpression().OperatorToken.Kind == tsast.KindPlusToken &&
 		l.baseKind(e) == tsc.KindString:
 		b := e.AsBinaryExpression()
@@ -502,7 +502,11 @@ func (l *lowerer) concatValues(first *value, parts []concatPart) value {
 		_, lit := args[0].(*ast.BasicLit)
 		return value{x: args[0], rep: typemap.String, pure: lit}
 	}
-	return value{x: rtCall("StrConcat", args...), rep: typemap.String}
+	x := args[0]
+	for _, y := range args[1:] {
+		x = binary(x, token.ADD, y)
+	}
+	return value{x: x, rep: typemap.String}
 }
 
 // toString lowers e, a string, number or boolean, and converts it to a

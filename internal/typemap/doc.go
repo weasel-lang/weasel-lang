@@ -7,7 +7,7 @@
 //
 //	number, numeric literal types            float64
 //	boolean, true, false                     bool
-//	string, string literal, template literal string (holding WTF-8)
+//	string, string literal, template literal string (holding UTF-8)
 //	T[], Array<T>, readonly T[]              *rt.Array[T']
 //	T | undefined, T' a value representation rt.Opt[T']
 //	T | undefined, T' a reference            T', with nil for undefined

@@ -132,7 +132,7 @@ func main() {
 		for x := range xs.Values() {
 			sum += x
 		}
-		rt.ConsoleLog("sum", sum, rt.StrLen("a\U0001F600"), xs.Get(5))
+		rt.ConsoleLog("sum", sum, rt.NumberToString(sum)+"\U0001F600", xs.Get(5))
 		if len(os.Args) > 1 {
 			xs.Set(7, 0)
 		}
@@ -151,8 +151,8 @@ func main() {
 		code           int
 		stdout, stderr string
 	}{
-		{nil, 0, "sum 6 3 undefined\n", ""},
-		{[]string{"trap"}, 70, "sum 6 3 undefined\n", "weasel: runtime error: array index 7 out of range for a write (length 3)\n    at main.go:19\n"},
+		{nil, 0, "sum 6 6😀 undefined\n", ""},
+		{[]string{"trap"}, 70, "sum 6 6😀 undefined\n", "weasel: runtime error: array index 7 out of range for a write (length 3)\n    at main.go:19\n"},
 	} {
 		cmd := exec.Command(exe, c.args...)
 		cmd.Dir = dir // the trap's position is relative to the working directory

@@ -158,6 +158,13 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 				return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
 			}
 		}
+		if t.rep.Kind() == typemap.KindString && !pinned && op == tsast.KindPlusEqualsToken {
+			// s += y, with y the concatenation of the right-hand side's
+			// parts.
+			y := l.concatValues(nil, l.concatParts(rhs, nil))
+			s := assignStmt(ident(t.name), token.ADD_ASSIGN, y.x)
+			return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
+		}
 		cur := l.load(t)
 		if pinned {
 			cur = pin(cur)

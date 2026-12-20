@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -214,12 +215,23 @@ func inspect(v any) string {
 // inspectString formats a string as util.inspect does (formatPrimitive): quoted
 // and escaped, cut after 10000 UTF-16 code units, and, if it is long, split
 // after each newline into quoted pieces joined by " +\n  ".
+//
+// JavaScript cuts in UTF-16 code units, so the cut can split a character
+// above U+FFFF and leave the high half of its surrogate pair at the end.
+// util.inspect escapes such a lone surrogate, so Node.js writes it as the
+// six characters \ud83d (for U+1F600); the cut string ends with that escape
+// here too.
 func inspectString(s string) string {
 	trailer := ""
-	length := int(StrLen(s))
+	split := "" // the escape of the lone high surrogate that the cut leaves
+	length := utf16Len(s)
 	if length > inspectMaxStringLength {
 		remaining := length - inspectMaxStringLength
-		s = strPrefix(s, inspectMaxStringLength)
+		var hi rune
+		s, hi = strPrefix(s, inspectMaxStringLength)
+		if hi != 0 {
+			split = `\u` + strconv.FormatInt(int64(hi), 16)
+		}
 		length = inspectMaxStringLength
 		trailer = "... " + strconv.Itoa(remaining) + " more character"
 		if remaining > 1 {
@@ -228,41 +240,82 @@ func inspectString(s string) string {
 	}
 	if length > inspectMinLineLength && length > inspectBreakLength-4 {
 		var b strings.Builder
+		piece := func(line, tail string) {
+			if b.Len() > 0 {
+				b.WriteString(" +\n  ")
+			}
+			b.WriteString(quoteString(line, tail))
+		}
 		for len(s) > 0 {
 			line := s
 			if i := strings.IndexByte(s, '\n'); i >= 0 {
 				line = s[:i+1]
 			}
 			s = s[len(line):]
-			if b.Len() > 0 {
-				b.WriteString(" +\n  ")
+			if len(s) == 0 && line[len(line)-1] != '\n' {
+				// The split surrogate ends the last line.
+				piece(line, split)
+				split = ""
+			} else {
+				piece(line, "")
 			}
-			b.WriteString(quoteString(line))
+		}
+		if split != "" {
+			// The split surrogate follows a newline: a piece of its own.
+			piece("", split)
 		}
 		return b.String() + trailer
 	}
-	return quoteString(s) + trailer
+	return quoteString(s, split) + trailer
 }
 
-// strPrefix returns the first n UTF-16 code units of s, n < StrLen(s). If the
-// cut splits a surrogate pair, the result ends with the lone high surrogate.
-func strPrefix(s string, n int) string {
+// utf16Len returns the length of s in UTF-16 code units, the length
+// JavaScript would give the same text: a code point above U+FFFF counts 2.
+// A byte that is not valid UTF-8 counts 1, as the U+FFFD it is read as.
+func utf16Len(s string) int {
+	n := len(s)
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		// size-1 continuation bytes are not units of their own; a code
+		// point above U+FFFF (four bytes) is two units.
+		n -= size - 1
+		if r > 0xFFFF {
+			n++
+		}
+		i += size
+	}
+	return n
+}
+
+// strPrefix returns the first n UTF-16 code units of s, for n < utf16Len(s).
+// If the cut splits a character above U+FFFF, the prefix ends before that
+// character and hi is the high surrogate of its pair, which JavaScript's
+// prefix ends with; otherwise hi is 0.
+func strPrefix(s string, n int) (prefix string, hi rune) {
 	u := 0
 	for i := 0; i < len(s); {
 		if u == n {
-			return s[:i]
+			return s[:i], 0
 		}
-		r, size := codePointAt(s, i)
+		r, size := rune(s[i]), 1
+		if r >= utf8.RuneSelf {
+			r, size = utf8.DecodeRuneInString(s[i:])
+		}
 		if r > 0xFFFF {
 			if u+1 == n {
-				return string(appendSurrogate([]byte(s[:i]), surrHigh+(r-0x10000)>>10))
+				hi, _ = utf16.EncodeRune(r)
+				return s[:i], hi
 			}
 			u++
 		}
 		u++
 		i += size
 	}
-	return s
+	return s, 0
 }
 
 // inspectEscapes are the escapes of util.inspect (its table meta) for the code
@@ -283,8 +336,10 @@ var inspectEscapes = func() [0xA0]string {
 // quoteString quotes and escapes a string as util.inspect does (strEscape). It
 // uses single quotes, unless the string contains a single quote: then double
 // quotes if it has none, else backquotes if it has no backquote and no "${",
-// else single quotes with the single quotes escaped.
-func quoteString(s string) string {
+// else single quotes with the single quotes escaped. A byte that is not valid
+// UTF-8 is written as U+FFFD. tail, already escaped and holding no quote, is
+// written before the closing quote.
+func quoteString(s, tail string) string {
 	quote := byte('\'')
 	if strings.IndexByte(s, '\'') >= 0 {
 		switch {
@@ -294,18 +349,15 @@ func quoteString(s string) string {
 			quote = '`'
 		}
 	}
-	b := make([]byte, 0, len(s)+2)
+	b := make([]byte, 0, len(s)+len(tail)+2)
 	b = append(b, quote)
 	for i := 0; i < len(s); {
-		r, size := codePointAt(s, i)
+		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
 		case r == '\'' && quote == '\'':
 			b = append(b, `\'`...)
 		case r < 0xA0 && inspectEscapes[r] != "":
 			b = append(b, inspectEscapes[r]...)
-		case r >= surrHigh && r < surrEnd:
-			b = append(b, `\u`...)
-			b = strconv.AppendInt(b, int64(r), 16)
 		case r == utf8.RuneError && size == 1:
 			b = utf8.AppendRune(b, r)
 		default:
@@ -313,6 +365,7 @@ func quoteString(s string) string {
 		}
 		i += size
 	}
+	b = append(b, tail...)
 	return string(append(b, quote))
 }
 
@@ -334,12 +387,13 @@ func jsonStringify(v any) string {
 	return ""
 }
 
-// quoteJSON quotes a string as JSON.stringify does (QuoteJSONString).
+// quoteJSON quotes a string as JSON.stringify does (QuoteJSONString). A byte
+// that is not valid UTF-8 is written as U+FFFD.
 func quoteJSON(s string) string {
 	b := make([]byte, 0, len(s)+2)
 	b = append(b, '"')
 	for i := 0; i < len(s); {
-		r, size := codePointAt(s, i)
+		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
 		case r == '"':
 			b = append(b, `\"`...)
@@ -355,7 +409,7 @@ func quoteJSON(s string) string {
 			b = append(b, `\r`...)
 		case r == '\t':
 			b = append(b, `\t`...)
-		case r < 0x20 || (r >= surrHigh && r < surrEnd):
+		case r < 0x20:
 			b = append(b, fmt.Sprintf(`\u%04x`, r)...)
 		case r == utf8.RuneError && size == 1:
 			b = utf8.AppendRune(b, r)

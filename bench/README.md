@@ -34,7 +34,7 @@ Each program in [`ts/`](ts) runs four ways:
 | `sieve` | array appends, reads and writes, with the `T \| undefined` reads of `noUncheckedIndexedAccess` |
 | `spectral_norm` | floating-point arithmetic through calls and arrays (from the Benchmarks Game; prints the squared norm, as the subset has no `Math` yet) |
 | `mandelbrot` | tight floating-point loops, no calls or arrays |
-| `strings` | building the same string by `+=`, by template literals and in chunks, and comparing the results; one non-ASCII character keeps it off ASCII fast paths |
+| `strings` | building the same string by `+=`, by template literals and in chunks, and comparing the results; one non-ASCII character keeps it off any ASCII fast path |
 | `closures` | `map` and `reduce` with callbacks, a closure made per round |
 
 A program's sizes are in a comment, `// sizes: small=20 large=38`, and the
@@ -61,25 +61,35 @@ Node.js's JIT time to warm up.
 - Build is the time of `weasel build`, with Go's build cache warm from the
   previous builds.
 
-## What the numbers say (at a9426be, Apple M4; see results.md)
+## What the numbers say (at the WSL-T-0013 commit, Apple M4; see results.md)
 
 - **Startup and memory are the clear win.** A weasel executable starts in
-  about 2.5 ms and 4.5 MiB, against 44 ms and 39 MiB for Node.js (18× and 9×)
-  and 6.4 ms and 13 MiB for Bun. For short runs, that is the whole story.
-- **Compute is about even with Node.js once its JIT is warm.** `fib` is 2.7×
+  about 3.5 ms and 4.5 MiB, against 46 ms and 39 MiB for Node.js (13× and 9×)
+  and 7.5 ms and 13 MiB for Bun. For short runs, that is the whole story.
+  (Startup measured 2.5 ms at a9426be; the hand-written Go rose by the same
+  0.9 ms, to 3.2 ms, so the change is the machine's, not weasel's.)
+- **Compute is about even with Node.js once its JIT is warm.** `fib` is 2.6×
   faster than Node.js and the same speed as hand-written Go; `mandelbrot` and
   `spectral_norm` are level with Node.js (0.93× and 1.0×).
-- **Lowering overhead shows in array-heavy code.** `sieve` is 3.5× and
+- **Lowering overhead shows in array-heavy code.** `sieve` is 3.4× and
   `closures` 7× slower than hand-written Go, though still faster than Node.js.
   For `closures`, about 2× of that is the hand-written Go preallocating its
   slices, which the TypeScript cannot say; about 1.6× is `%`, lowered to
   `math.Mod` because a `number` is a `float64`; and the remaining 2.2× is the
   range-over-func iterator behind `for…of`, the variadic `Push` and the
-  pointer to the array. `sieve` also uses 2.9× the memory of the Go, because
+  pointer to the array. `sieve` also uses 3.1× the memory of the Go, because
   `Push` grows the slice by appending where the Go allocates it once.
-- **`strings` has changed since these numbers.** It used to scan a string by
-  index, which [WSL-A-0004](../.vloom/WSL-A-0004.md) removed from the subset
-  with string `length`; it now measures concatenation only, and its numbers
-  are pending a re-run of `make bench`.
-- `weasel build` takes about 0.4 s for each program, and the executables are
+- **String concatenation is quadratic where V8's is not.** Strings are plain
+  UTF-8 Go strings ([WSL-A-0004](../.vloom/WSL-A-0004.md)), and `+=` lowers to
+  Go's `+=`, which copies the whole string each time; V8 and Bun build ropes.
+  `strings` takes 389 ms at N=50,000 against 53 ms on Node.js (0.14×) and
+  5.9 ms for the hand-written Go, which uses a `strings.Builder`, and its
+  garbage peaks at 81 MiB against Node.js's 58 MiB. At N=10,000 it is 2.0×
+  faster than Node.js (23 ms against 47 ms, most of which is Node.js's
+  startup). With the WTF-8 runtime, which joined surrogate halves in
+  `rt.StrConcat`, the same program took about 49 ms at N=10,000. (The
+  1228 ms at a9426be were an earlier version of `strings` that scanned the
+  string by index, which WSL-A-0004 removed with string `length` and
+  indexing.)
+- `weasel build` takes about 0.45 s for each program, and the executables are
   about 2.5 MiB, 0.2 MiB more than the hand-written Go's.

@@ -21,7 +21,7 @@ const (
 	KindFloat64
 	// KindBool is bool, for boolean, true and false.
 	KindBool
-	// KindString is string (holding WTF-8), for string, string literal and
+	// KindString is string (holding UTF-8), for string, string literal and
 	// template literal types.
 	KindString
 	// KindArray is *rt.Array[Elem], for T[] and readonly T[]. A reference.

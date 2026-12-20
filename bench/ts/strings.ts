@@ -1,10 +1,10 @@
 // Strings: build the same string three ways, by repeated `+=`, by a template
 // literal around the string so far, and in chunks of 100 pieces joined by
 // `+=`, then compare them. One non-ASCII character keeps the strings off any
-// ASCII-only fast path. The output is booleans, which do not depend on how a
-// string is encoded.
-// sizes: small=1000 large=10000
-const N = 10000;
+// ASCII-only fast path a JavaScript engine may have. The output is booleans,
+// which do not depend on how a string is encoded.
+// sizes: small=10000 large=50000
+const N = 50000;
 
 function build(n: number): string {
     let s = "é";

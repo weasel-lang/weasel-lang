@@ -1,7 +1,6 @@
 // Generates the Node.js reference tables that the tests of package rt read:
 //
 //   numbers.json  String(x), util.inspect(x), x | 0 and x >>> 0 for numbers
-//   strings.json  length and s[i] of strings, as UTF-16 code units
 //   console.json  what console.log and console.error write for argument lists
 //   pow.json      x ** y
 //
@@ -13,9 +12,9 @@
 // pseudo-random cases come from a fixed seed.
 //
 // Encodings: a number is the 16 hex digits of its IEEE 754 bits, so that -0,
-// NaN and the infinities survive JSON. A string argument is {"s": string} if
-// it is well-formed UTF-16 and {"u": [code units]} otherwise, because JSON
-// decoders replace lone surrogates.
+// NaN and the infinities survive JSON. A string argument is {"s": string}. It
+// must be well-formed UTF-16: weasel-ts strings are UTF-8 and cannot hold a
+// lone surrogate (WSL-A-0004).
 
 import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -54,20 +53,12 @@ function nextFloat() { // in [0, 1)
   return Number(next64() >> 11n) / 2 ** 53;
 }
 
-function units(s) {
-  const u = [];
-  for (let i = 0; i < s.length; i++) u.push(s.charCodeAt(i));
-  return u;
-}
-
-function isWellFormed(s) {
-  return s.isWellFormed();
-}
-
 function encodeArg(v) {
   switch (typeof v) {
     case 'number': return { n: bits(v) };
-    case 'string': return isWellFormed(v) ? { s: v } : { u: units(v) };
+    case 'string':
+      if (!v.isWellFormed()) throw new Error(`string argument with a lone surrogate: ${JSON.stringify(v)}`);
+      return { s: v };
     case 'boolean': return { b: v };
     case 'undefined': return { undefined: true };
   }
@@ -116,35 +107,15 @@ write('numbers.json', numbers.map((x) => ({
   uint32: x >>> 0,
 })));
 
-// ---- strings ---------------------------------------------------------------
+// ---- strings ----------------------------------------------------------------
+//
+// The table of string length and indexing is gone with those operations
+// (WSL-A-0004), but its pseudo-random draws are kept, so that the tables
+// generated after it (pow.json) stay the same.
 
-const namedStrings = [
-  '', 'a', 'hello, world', '\0', '\x7f', '\x80', '\u00e9', 'a\u00e9', '\u07ff',
-  '\u0800', '\u65e5\u672c\u8a9e', '\uffff', '\ufffd', '\u{10000}', '\u{1F600}',
-  'a\u{1F600}b', '\u{1F600}\u{1F600}', '\u{10FFFF}', 'abc\u{1F600}',
-  '\uD800', '\uDBFF', '\uDC00', '\uDFFF', 'a\uD800b', '\uDC00\uD800',
-  'x\u{1F600}\uD83D', '\uD83D\uD83D\uDE00', '\uD83D\uDE00\uDE00',
-];
-const pieces = ['a', 'Z', ' ', '\u00e9', '\u20ac', '\u{1F600}', '\u{10FFFF}', '\uD83D', '\uDE00', '\uDBFF', '\uDC00'];
-const strings = [...namedStrings];
 for (let i = 0; i < 60; i++) {
-  let s = '';
-  for (let n = nextInt(12); n > 0; n--) s += pieces[nextInt(pieces.length)];
-  strings.push(s);
+  for (let n = nextInt(12); n > 0; n--) nextInt(11);
 }
-
-write('strings.json', strings.map((s) => {
-  const indexes = [-1, -0, 0.5, NaN, Infinity, s.length, s.length + 1];
-  for (let i = 0; i < s.length; i++) indexes.push(i);
-  return {
-    units: units(s),
-    length: s.length,
-    at: indexes.map((i) => {
-      const c = s[i];
-      return { index: bits(i), unit: c === undefined ? null : c.charCodeAt(0) };
-    }),
-  };
-}));
 
 // ---- console ---------------------------------------------------------------
 
@@ -160,28 +131,28 @@ const numericStrings = [
 ];
 const quoteStrings = [
   's', '', "it's", 'it\'s "q"', 'it\'s "q" `b`', 'it\'s "q" ${x}', '"',
-  'a\\b\x7f\x85\x00\x1b\u00a0\u00e9', '\x07\b\t\n\v\f\r\x1f', '\uD800x\uDC00\u{1F600}',
-  '\uD83D', 'tab\there', '\u2028\u0085\u009f\u00a0',
+  'a\\b\x7f\x85\x00\x1b\u00a0\u00e9', '\x07\b\t\n\v\f\r\x1f', 'x\u{1F600}\u{10FFFF}',
+  'tab\there', '\u2028\u0085\u009f\u00a0',
   'line one\nline two\n'.repeat(5), 'x'.repeat(76) + '\n', 'x'.repeat(77) + '\n',
   'x'.repeat(75), 'x'.repeat(200), '\n'.repeat(80), 'ab\n'.repeat(50) + 'tail',
   "it's\n".repeat(20) + 'x"y', 'a'.repeat(10000), 'b'.repeat(10001),
   'c'.repeat(10005), 'd'.repeat(9999) + '\u{1F600}e', 'e'.repeat(10000) + '\u{1F600}',
-  'q\n'.repeat(5001),
+  'f'.repeat(9998) + '\n\u{1F600}', 'g'.repeat(9998) + "'\u{1F600}", 'q\n'.repeat(5001),
 ];
 
 const consoleCases = [
-  [], ['hello'], [''], ['%s'], ['%d'], ['%c'], ['100%%'], ['\uD800'], ['a\uD83D\uDE00b\uDC00'],
+  [], ['hello'], [''], ['%s'], ['%d'], ['%c'], ['100%%'], ['a\uD83D\uDE00b'],
   [true], [false], [undefined], [1, 2], [1, 'a'], ['a', 'b'], ['', 1], ['', ''],
   ['a', 1, true, undefined, -0], [1, '%s', 2], [undefined, '%d', 5],
   ['%d%%', 5], ['%%', 1], ['%s %s', 'a'], ['%x', 1], ['%', 1], ['%s%', 1],
   ['%-0', 1], ['x%%', 1, 2], ['%c', 'css'], ['a%cb', 'x', 'y'], ['%%%s', 'q'],
   ['%s%s%s', 1, 2], ['%%s', 1], ['%5d', 1], ['%\u00e9', 1], ['\u00e9%s', 1],
-  ['%\u{1F600}', 1], ['\uD800%s', 1], ['%s', '%s'], ['%s:%s', 'a', '%d'],
+  ['%\u{1F600}', 1], ['\u{1F600}%s', 1], ['%s', '%s'], ['%s:%s', 'a', '%d'],
   ['%c%c', 1], ['abc%', 1], ['%s', 'a', 'b', 'c'], ['%%', '%%'], ['%%%', 1],
   ['%s', true], ['%s', false], ['%s', undefined], ['%d', true], ['%d', false],
   ['%d', undefined], ['%i', true], ['%i', undefined], ['%f', false], ['%f', undefined],
   ['%j', true], ['%j', undefined], ['%o', true], ['%O', undefined], ['%o', -0],
-  ['%s and %s', 'x', 3, 'rest', -0, true], ['%j %j', '\uD800', 'a"b\\c'],
+  ['%s and %s', 'x', 3, 'rest', -0, true], ['%j %j', '\u{1F600}', 'a"b\\c'],
   ['%s', 'x', -0], ['a', -0], ['%i %f %d %s %j %o %O %c|', 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5],
   ['%s', '\u{1F600}'],
 ];
