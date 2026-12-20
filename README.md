@@ -22,7 +22,8 @@ not depend on the encoding, and conversions between numbers and strings,
 results Go reproduces exactly), and exceptions from
 [`WSL-I-0003`](.vloom/WSL-I-0003.md) (`throw` and `new` of `Error`,
 `TypeError` and `RangeError`, and `try`/`catch`/`finally` with `instanceof`,
-as long as no `return`, `break` or `continue` leaves a `try` block), to
+including `return`, `break` and `continue` out of `try` and `catch` blocks,
+but not out of `finally` blocks), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

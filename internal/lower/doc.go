@@ -89,12 +89,34 @@
 // function with a result whose end is reached only by throwing ends with
 // panic("unreachable") (implicitReturn).
 //
-// A try statement (tryStmt) is rt.Try(body, catch, finally), each block a
-// function literal and nil for an absent clause; the subset lets no return,
-// break or continue leave a block, so the literals have no result:
+// A try statement (tryStmt, try.go) is rt.Try(body, catch, finally), each
+// block a function literal and nil for an absent clause, when no return,
+// break or continue leaves its try or catch block:
 //
 //	try { a } catch (e) { b } finally { c }   rt.Try(func() { a }, func(e any) { b }, func() { c })
 //	try { a } catch { b }                     rt.Try(func() { a }, func(any) { b }, nil)
+//
+// A Go jump cannot leave a function literal, so when one does (an exit), the
+// try and catch literals return an rt.Completion instead: rt.Normal at their
+// end, and a code per exit (kind and target), numbered from 1 per try
+// statement; rt.TryC runs finally and returns the code, and an if chain
+// after the call performs the real jump where the try statement is:
+//
+//	if exit := rt.TryC(func() rt.Completion { …; result = x; return 1 … return 2 … return rt.Normal },
+//		nil, func() { c }); exit == 1 { return result } else if exit == 2 { continue }
+//
+// Not a Go switch: a break in it would leave the switch. Nothing lowering
+// adds between the try statement and the jump's target is a Go loop or
+// switch, so an unlabelled break or continue there targets the statement it
+// does in JavaScript; labelled jumps keep their Go labels (goto for a
+// labelled block). A returned value is assigned, before finally runs, to a
+// variable declared before the outermost try statement that returns, which
+// nested try statements share; in a nested try statement, an exit that
+// leaves the enclosing one too returns the enclosing statement's code
+// (exitStmt). A try statement that cannot complete normally leaves the
+// condition off its last exit, or calls rt.TryC as a statement before its
+// only one, so that Go and go vet see the end as unreachable. The subset
+// rejects jumps out of a finally block, which stays a func().
 //
 // The catch binding has type unknown, which is Go any (typemap.Unknown,
 // declaredRep); a binding that is never read is left out. e instanceof
@@ -108,7 +130,7 @@
 // JavaScript; the analyses of analyze.go (closureWritten) are about
 // TypeScript functions, which the blocks are not. A try statement completes
 // when its try or catch block does and its finally block, if any, does too
-// (tryCompletes).
+// (tryCompletes; in the rt.TryC form, the dispatch says so).
 //
 // A function whose result type is never (written, or inferred for an arrow
 // function that only throws) has no Go result, as a void one. A call of one

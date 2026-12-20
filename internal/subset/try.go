@@ -9,10 +9,10 @@ import (
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
 )
 
-// The try statement of WSL-I-0003 that WSL-T-0016 supports: try with catch,
+// The try statement of WSL-I-0003 (WSL-T-0016, WSL-T-0017): try with catch,
 // finally or both, a catch binding of type unknown that may only be narrowed
 // with instanceof or rethrown, and no return, break or continue that leaves
-// a try, catch or finally block.
+// a finally block.
 
 // catchClause checks a catch clause: a binding, if any, must be a plain name,
 // left without a type or annotated unknown (any is denied, as everywhere).
@@ -113,25 +113,23 @@ func (v *validator) instanceOf(n *ast.Node) bool {
 	return false
 }
 
-// returnStatement checks that a return does not leave a try statement's
-// block (see leavesTry).
+// returnStatement checks that a return does not leave a finally block (see
+// leavesFinally).
 func (v *validator) returnStatement(n *ast.Node) bool {
-	return !v.leavesTry(n)
+	return !v.leavesFinally(n)
 }
 
-// leavesTry reports, and returns true, if the return, break or continue n
-// leaves the try, catch or finally block of a try statement on its way to
-// its target: the function it returns from, or the loop, switch or
-// labelled statement it breaks out of or continues. A jump whose target is
-// inside the block stays in it.
-//
-// Out of a try or catch block, this waits for the completion-code lowering
-// of WSL-I-0003 (each block is a Go function literal, which a Go return,
-// break, continue or goto cannot leave). Out of a finally block, it would
-// discard the pending exception or the completion of the try statement,
-// which ESLint's no-unsafe-finally warns about; WSL-I-0003 rejects it for
-// good.
-func (v *validator) leavesTry(n *ast.Node) bool {
+// leavesFinally reports, and returns true, if the return, break or continue
+// n leaves the finally block of a try statement on its way to its target:
+// the function it returns from, or the loop, switch or labelled statement it
+// breaks out of or continues. A jump whose target is inside the block stays
+// in it, and one that leaves only try and catch blocks is supported: it
+// lowers to a completion code (WSL-T-0017), and every finally block on the
+// way runs. Out of a finally block, it would discard the exception on its
+// way out, or the return, break or continue that left the try or catch
+// block, which ESLint's no-unsafe-finally warns about; WSL-I-0003 rejects
+// it for good.
+func (v *validator) leavesFinally(n *ast.Node) bool {
 	what, label := "return", ""
 	switch n.Kind {
 	case ast.KindBreakStatement:
@@ -143,7 +141,6 @@ func (v *validator) leavesTry(n *ast.Node) bool {
 		label = n.Label().Text()
 		what += " " + label
 	}
-	what = "'" + what + "'"
 	for c, p := n, n.Parent; p != nil; c, p = p, p.Parent {
 		switch {
 		case ast.IsFunctionLike(p), p.Kind == ast.KindSourceFile:
@@ -158,18 +155,10 @@ func (v *validator) leavesTry(n *ast.Node) bool {
 		case n.Kind == ast.KindBreakStatement && p.Kind == ast.KindSwitchStatement:
 			return false
 		}
-		if p.Kind != ast.KindTryStatement {
-			continue
+		if p.Kind == ast.KindTryStatement && c == p.AsTryStatement().FinallyBlock {
+			v.report(diag.UnsupportedSyntax, n, "'%s' out of a 'finally' block is not supported: it would discard the pending exception or return value (or the 'break' or 'continue' that left the 'try' or 'catch' block), as ESLint's no-unsafe-finally warns. Move it after the 'try' statement.", what)
+			return true
 		}
-		switch t := p.AsTryStatement(); c {
-		case t.FinallyBlock:
-			v.report(diag.UnsupportedSyntax, n, "%s out of a 'finally' block is not supported: it would discard the exception that is on its way out, or the 'return', 'break' or 'continue' that left the 'try' or 'catch' block (ESLint's no-unsafe-finally). Move it after the 'try' statement.", what)
-		case t.CatchClause:
-			v.report(diag.UnsupportedSyntax, n, "%s out of a 'catch' block is not supported yet: set a variable and act on it after the 'try' statement instead.", what)
-		default:
-			v.report(diag.UnsupportedSyntax, n, "%s out of a 'try' block is not supported yet: set a variable and act on it after the 'try' statement instead.", what)
-		}
-		return true
 	}
 	return false
 }

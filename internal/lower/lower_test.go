@@ -1187,3 +1187,76 @@ console.log("after");
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+// TestTryExits checks both lowerings of a try statement (WSL-T-0017): the
+// simple rt.Try where no jump leaves the try or catch block, and rt.TryC
+// with completion codes and the dispatch after it where one does: the
+// returned value stored before finally runs, codes mapped through a nested
+// try statement, an if chain whose last branch has no condition when the
+// try statement cannot complete, and a single exit without a condition.
+func TestTryExits(t *testing.T) {
+	source := `function first(xs: number[], n: number): number {
+    let x = 1;
+    for (const v of xs) {
+        try {
+            try {
+                if (v === n) {
+                    return x;
+                }
+                if (v < 0) {
+                    continue;
+                }
+            } finally {
+                x = 2;
+            }
+        } catch {
+            break;
+        }
+    }
+    try {
+        x = 3;
+    } finally {
+        console.log("simple");
+    }
+    return -x;
+}
+function every(xs: number[]): number {
+    for (const v of xs) {
+        try {
+            if (v > 1) {
+                return v;
+            } else {
+                continue;
+            }
+        } finally {
+            console.log("every", v);
+        }
+    }
+    return 0;
+}
+function once(): number {
+    let y = 1;
+    try {
+        return y;
+    } finally {
+        y = 2;
+    }
+}
+console.log(first([0, 5, 6], 5), first([-1], 5), every([1, 2]), once());
+`
+	src := generate(t, source)
+	contains(t, src,
+		// The simple form is unchanged.
+		"\trt.Try(func() {\n\t\tx = 3\n\t}, nil, func() {\n\t\trt.ConsoleLog(\"simple\")\n\t})",
+		// The completion form: the result variable before the outermost
+		// try statement, codes mapped through the nested one.
+		"\t\tvar result float64\n\t\tif exit := rt.TryC(func() rt.Completion {\n\t\t\tif exit := rt.TryC(func() rt.Completion {\n\t\t\t\tif v == n {\n\t\t\t\t\tresult = x\n\t\t\t\t\treturn 1\n\t\t\t\t}",
+		"\t\t\t\treturn rt.Normal\n\t\t\t}, nil, func() {\n\t\t\t\tx = 2\n\t\t\t}); exit == 1 {\n\t\t\t\treturn 1\n\t\t\t} else if exit == 2 {\n\t\t\t\treturn 2\n\t\t\t}\n\t\t\treturn rt.Normal\n\t\t}, func(any) rt.Completion {\n\t\t\treturn 3\n\t\t}, nil); exit == 1 {\n\t\t\treturn result\n\t\t} else if exit == 2 {\n\t\t\tcontinue\n\t\t} else if exit == 3 {\n\t\t\tbreak\n\t\t}",
+		// Every path exits: no condition on the last branch.
+		"}); exit == 1 {\n\t\t\treturn result\n\t\t} else {\n\t\t\tcontinue\n\t\t}",
+		// A single exit, which always happens.
+		"\tvar result float64\n\trt.TryC(func() rt.Completion {\n\t\tresult = y\n\t\treturn 1\n\t}, nil, func() {\n\t\ty = 2\n\t})\n\treturn result\n}",
+	)
+	lacks(t, src, "switch", "panic(")
+	wantOutput(t, source, "simple\nevery 1\nevery 2\n2 -3 2 1\n")
+}

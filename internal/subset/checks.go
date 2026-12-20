@@ -528,11 +528,11 @@ func (v *validator) caseClause(n *ast.Node) bool {
 }
 
 // jump allows break and continue, with or without a label, that do not leave
-// a try statement's block (see leavesTry); tsc has checked that the label is
+// a finally block (see leavesFinally); tsc has checked that the label is
 // that of an enclosing statement (of a loop, for continue). The label is not
 // a reference to check.
 func (v *validator) jump(n *ast.Node) bool {
-	v.leavesTry(n)
+	v.leavesFinally(n)
 	return false
 }
 

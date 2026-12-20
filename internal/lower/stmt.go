@@ -130,13 +130,13 @@ func (l *lowerer) stmt(n *tsast.Node) []ast.Stmt {
 	case tsast.KindSwitchStatement:
 		return l.switchStmt(n)
 	case tsast.KindBreakStatement, tsast.KindContinueStatement:
-		return []ast.Stmt{at(l, l.jump(n), n)}
+		return []ast.Stmt{at(l, l.exitStmt(n, jumpTarget(n)), n)}
 	case tsast.KindReturnStatement:
 		return l.returnStmt(n)
 	case tsast.KindThrowStatement:
 		return []ast.Stmt{at(l, l.throwStmt(n), n)}
 	case tsast.KindTryStatement:
-		return []ast.Stmt{at(l, l.tryStmt(n), n)}
+		return l.tryStmt(n)
 	}
 	l.internal(n, "unexpected statement %s", describeKind(n))
 	return nil
@@ -522,7 +522,8 @@ func labelUsed(chain []*tsast.Node, inner *tsast.Node) bool {
 	return used
 }
 
-// jump lowers break and continue. With a label, it names the labelled
+// jump lowers break and continue (see exitStmt for one that leaves a try
+// statement). With a label, it names the labelled
 // statement's Go label: break and continue for a loop, break for a switch,
 // goto for a block.
 func (l *lowerer) jump(n *tsast.Node) ast.Stmt {
@@ -562,12 +563,16 @@ func labelTarget(n *tsast.Node) *tsast.Node {
 	return nil
 }
 
-// returnStmt lowers a return statement. In a function without a result,
+// returnStmt lowers a return statement (see returnFromTry for one in a try
+// or catch block). In a function without a result,
 // the returned expression (TypeScript allows a void call or undefined) is
 // evaluated as a statement before the return. A returned conditional (or
 // '&&' or '||' that returns an operand) returns from each branch (see
 // deliver).
 func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
+	if l.try != nil {
+		return l.returnFromTry(n)
+	}
 	r := l.fn.result
 	e := n.Expression()
 	if r.Kind() == typemap.KindVoid {

@@ -37,7 +37,8 @@
 // conversions between numbers and strings and the exact Math functions,
 // WSL-T-0025; and of WSL-I-0003, throw and new of Error, TypeError and
 // RangeError, WSL-T-0015, and try, catch, finally and instanceof,
-// WSL-T-0016).
+// WSL-T-0016, with return, break and continue out of try and catch
+// blocks, WSL-T-0017).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -69,11 +70,11 @@
 //     (catchBindingReference, WSL2002); narrowed by instanceof to an error,
 //     it is used as any error. instanceof takes Error, TypeError or
 //     RangeError on the right, and a catch binding or an error (which may
-//     be null or undefined) on the left. A return, break or continue that
-//     leaves a try or catch block is not supported yet, and one that leaves
-//     a finally block is not supported (it would discard the pending
-//     exception: ESLint's no-unsafe-finally); both are WSL2002 (leavesTry);
-//     one whose target is inside the block stays allowed;
+//     be null or undefined) on the left. A return, break or continue may
+//     leave a try or catch block (WSL-T-0017); one that leaves a finally
+//     block is not supported (it would discard the pending exception or
+//     return value: ESLint's no-unsafe-finally), WSL2002 (leavesFinally);
+//     one whose target is inside the finally block stays allowed;
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the

@@ -23,20 +23,7 @@ import (
 // requires (see implicitReturn), and a case clause that ends in a throw
 // does not fall through (see completes).
 //
-// The try statement (WSL-T-0016) runs its blocks as function literals:
-//
-//	try { a } catch (e) { b } finally { c }   rt.Try(func() { a }, func(e any) { b }, func() { c })
-//	try { a } catch { b }                     rt.Try(func() { a }, func(any) { b }, nil)
-//	try { a } finally { c }                   rt.Try(func() { a }, nil, func() { c })
-//	e instanceof TypeError                    rt.InstanceOfTypeError(e)
-//	e.message, e narrowed to Error            rt.AsError(e).Message
-//
-// The catch binding, of type unknown, is Go any (WSL-A-0003); a binding that
-// is never read is left out (func(any)). Where the checker has narrowed it
-// to an error, Rule 0 converts it with rt.AsError (typemap.AssertError). No
-// return, break or continue leaves a block (the subset rejects that until
-// WSL-T-0017), so the function literals have no result, and a jump inside
-// one targets a statement inside it.
+// The try statement is lowered in try.go.
 
 // errorConstructors maps the error constructors to their runtime functions.
 var errorConstructors = map[string]string{"Error": "NewError", "TypeError": "NewTypeError", "RangeError": "NewRangeError"}
@@ -74,39 +61,6 @@ func (l *lowerer) instanceOf(n *tsast.Node) value {
 		return bad(typemap.Bool)
 	}
 	return value{x: rtCall("InstanceOf"+name, v.x), rep: typemap.Bool, pure: v.pure}
-}
-
-// tryStmt lowers a try statement to rt.Try(body, catch, finally), each block
-// a function literal, nil for an absent clause.
-func (l *lowerer) tryStmt(n *tsast.Node) ast.Stmt {
-	t := n.AsTryStatement()
-	block := func(b *tsast.Node, params *ast.FieldList) *ast.FuncLit {
-		defer l.enter()()
-		return &ast.FuncLit{Type: &ast.FuncType{Params: params}, Body: &ast.BlockStmt{List: l.block(b.AsBlock().Statements.Nodes, false)}}
-	}
-	var catch, finally ast.Expr = ident("nil"), ident("nil")
-	if c := t.CatchClause; c != nil {
-		catch = l.catchClause(c)
-	}
-	if f := t.FinallyBlock; f != nil {
-		finally = block(f, &ast.FieldList{})
-	}
-	return &ast.ExprStmt{X: rtCall("Try", block(t.TryBlock, &ast.FieldList{}), catch, finally)}
-}
-
-// catchClause lowers a catch clause to func(e any) { … }, or func(any) { … }
-// when there is no binding or the block never reads it.
-func (l *lowerer) catchClause(n *tsast.Node) *ast.FuncLit {
-	c := n.AsCatchClause()
-	defer l.enter()()
-	param := &ast.Field{Type: ident("any")}
-	if d := c.VariableDeclaration; d != nil {
-		if sym := l.a.symbolOf(d); l.a.reads[sym] > 0 {
-			param.Names = []*ast.Ident{ident(l.declare(d, false))}
-		}
-	}
-	body := l.block(c.Block.AsBlock().Statements.Nodes, false)
-	return &ast.FuncLit{Type: &ast.FuncType{Params: &ast.FieldList{List: []*ast.Field{param}}}, Body: &ast.BlockStmt{List: body}}
 }
 
 // newError lowers new Error(message), new TypeError(message) or

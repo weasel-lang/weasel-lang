@@ -146,15 +146,15 @@ func init() {
 		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts string_for_of.ts", check: (*validator).forOfStatement},
 		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts truthiness.ts", check: (*validator).doStatement},
 		ast.KindLabeledStatement:        {conformance: "labels.ts switch.ts", check: (*validator).labeledStatement},
-		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts switch.ts try_finally.ts", check: (*validator).jump},
-		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts switch.ts try_finally.ts", check: (*validator).jump},
+		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts switch.ts try_finally.ts try_exits.ts try_exits_nested.ts", check: (*validator).jump},
+		ast.KindContinueStatement:       {conformance: "control_flow.ts labels.ts switch.ts try_finally.ts try_exits.ts try_exits_nested.ts", check: (*validator).jump},
 		ast.KindSwitchStatement:         {conformance: "switch.ts", check: (*validator).switchStatement},
 		ast.KindCaseBlock:               {conformance: "switch.ts"},
 		ast.KindCaseClause:              {conformance: "switch.ts", check: (*validator).caseClause},
 		ast.KindDefaultClause:           {conformance: "switch.ts", check: (*validator).caseClause},
-		ast.KindReturnStatement:         {conformance: "functions.ts try_catch.ts", check: (*validator).returnStatement},                                                                          // not out of a try statement's block
+		ast.KindReturnStatement:         {conformance: "functions.ts try_catch.ts try_exits.ts try_exits_nested.ts", check: (*validator).returnStatement},                                         // not out of a finally block
 		ast.KindThrowStatement:          {conformance: "uncaught_toplevel.ts uncaught_nested.ts uncaught_closure.ts uncaught_empty.ts never.ts try_catch.ts", check: (*validator).throwStatement}, // of Error, TypeError and RangeError, and rethrowing a catch binding
-		ast.KindTryStatement:            {conformance: "try_catch.ts try_finally.ts try_nested.ts"},                                                                                               // with no return, break or continue out of its blocks (see leavesTry)
+		ast.KindTryStatement:            {conformance: "try_catch.ts try_finally.ts try_nested.ts try_exits.ts try_exits_nested.ts"},                                                              // with no return, break or continue out of its finally block (see leavesFinally)
 		ast.KindCatchClause:             {conformance: "try_catch.ts try_nested.ts instanceof.ts", check: (*validator).catchClause},                                                               // with or without a binding
 
 		// Functions.

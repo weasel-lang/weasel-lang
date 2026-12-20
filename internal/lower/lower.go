@@ -87,6 +87,9 @@ type lowerer struct {
 	// noReturn holds the statements that call a function that never
 	// returns (see neverStmt), for completes.
 	noReturn map[ast.Stmt]bool
+	// try collects the exits of the try statement whose block is being
+	// lowered, if any, in the function being lowered (see tryStmt).
+	try *tryExits
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -98,6 +101,9 @@ type function struct {
 	// labels holds the Go labels of the function: a Go function has one
 	// namespace of labels, apart from its identifiers.
 	labels *names.Scope
+	// retVar is the Go name of the variable that a return out of a try
+	// statement assigns its value to (see tryStmt), while one is lowered.
+	retVar string
 }
 
 // value is a lowered expression.
@@ -329,9 +335,10 @@ func (l *lowerer) function(n *tsast.Node) (*ast.FuncType, *ast.BlockStmt) {
 // with more parameters, which the function ignores, or without a result,
 // where the function's result is dropped.
 func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *ast.BlockStmt) {
-	outerFn := l.fn
+	outerFn, outerTry := l.fn, l.try
 	l.fn = &function{result: sig.Result(), labels: names.NewScope(nil)}
-	defer func() { l.fn = outerFn }()
+	l.try = nil
+	defer func() { l.fn, l.try = outerFn, outerTry }()
 	defer l.enter()()
 
 	if params := n.Parameters(); len(params) > len(sig.Params()) {

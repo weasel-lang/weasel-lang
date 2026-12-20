@@ -57,6 +57,8 @@ var plannedCases = []string{
 	"toplevel.ts",
 	"truthiness.ts",
 	"try_catch.ts",
+	"try_exits.ts",
+	"try_exits_nested.ts",
 	"try_finally.ts",
 	"try_nested.ts",
 	"types.ts",
