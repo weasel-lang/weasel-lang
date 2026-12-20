@@ -1,0 +1,321 @@
+package subset_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/subset"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+)
+
+const tsconfig = `{
+    "compilerOptions": {
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "target": "esnext",
+        "module": "esnext"
+    }
+}
+`
+
+// validate writes a project with main.ts (source) into a temporary
+// directory, loads it, fails the test on any load diagnostic (every snippet
+// must be valid TypeScript), and returns the validator's diagnostics.
+func validate(t *testing.T, source string) []diag.Diagnostic {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": source} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, ds := tsc.Load(context.Background(), dir)
+	if p == nil || len(ds) != 0 {
+		t.Fatalf("loading the snippet:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	defer p.Close()
+	return subset.Validate(p)
+}
+
+// short renders diagnostics as "line:col CODE", one per element.
+func short(ds []diag.Diagnostic) []string {
+	out := make([]string, len(ds))
+	for i, d := range ds {
+		out[i] = fmt.Sprintf("%d:%d %s", d.Line, d.Col, d.Code)
+	}
+	return out
+}
+
+// allowed is a program that uses every construct of the slice. It must
+// validate without a diagnostic.
+const allowed = `export function sum(xs: number[]): number {
+    let total = 0;
+    for (const x of xs) {
+        total += x;
+    }
+    return total;
+}
+export const answer = 42;
+function outer(n: number): () => number {
+    let count = n;
+    function inner(): number { count++; return count; }
+    const add = (a: number, b: number) => a + b;
+    const block = (a: number): number => { return add(a, 1); };
+    return () => block(inner());
+}
+const xs: number[] = [1, 2, 3];
+const ys: readonly number[] = xs;
+const zs: Array<string> = ["a"];
+const empty: string[] = [];
+const nested: number[][] = [[1], []];
+xs.push(4, 5);
+xs[0] = 7;
+const first = xs[0];
+if (first !== undefined) { console.log(first + 1); }
+let s = "abc" + 1 + true;
+s += "x";
+s += 2;
+console.log(s.length, s[1], xs.length, ys.length, zs[0], empty.length, nested.length);
+const t = ` + "`n=${xs.length} s=${s} b=${true}`" + `;
+console.log(t, ` + "`plain`" + `);
+let i = 0;
+while (i < 10) {
+    i++;
+    if (i % 2 === 0) { continue; } else if (i > 7) { break; }
+}
+for (let j = 0; j < 3; j = j + 1) { --i; i--; ++i; }
+for (;;) { break; }
+const b: boolean = !(i >= 3) && (i <= 4 || i > 5);
+console.error(-i, +i, ~i, 2 ** 3, 7 / 2, 7 * 2, 7 - 2, 7 % 2, b);
+const lit: 1 | 2 = 1;
+const neg: -1 = -1;
+const dir: "up" | "down" = "up";
+const u: number | undefined = undefined;
+console.log(u === undefined, lit == 1, neg != -1, s == "b", b != false, dir);
+const f: (x: number) => void = (x) => { console.log(x); };
+const g: ((x: number) => number)[] = [(x) => x * 2];
+f(1);
+outer(1)();
+const c = 5 as const;
+let v: string | undefined;
+v = "q";
+console.log(v, c, g.length);
+const n2 = (1 + 2) * 3;
+i *= 2; i /= 2; i %= 3; i -= 1; i **= 2;
+console.log(n2, i, 0x1f, 1e3, true, false, sum([1, 2]));
+function noResult(): void { return; }
+noResult();
+function voidInferred() { console.log("x"); }
+voidInferred();
+function each(values: number[], fn: (x: number) => void): void {
+    for (const x of values) { fn(x); }
+}
+each(xs, (x) => console.log(x));
+let late: number;
+late = 1;
+console.log(late, undefined);
+console.log();
+"use strict";
+`
+
+func TestAllowed(t *testing.T) {
+	t.Parallel()
+	if ds := validate(t, allowed); len(ds) != 0 {
+		t.Errorf("the allowed program has diagnostics:\n%s", diag.FormatAll(ds))
+	}
+}
+
+// TestSum checks the example of WSL-A-0002, which the walking skeleton
+// compiles end to end.
+func TestSum(t *testing.T) {
+	t.Parallel()
+	src, err := os.ReadFile(filepath.Join("..", "tsc", "testdata", "sum", "main.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds := validate(t, string(src)); len(ds) != 0 {
+		t.Errorf("sum has diagnostics:\n%s", diag.FormatAll(ds))
+	}
+}
+
+var rejectCases = []struct {
+	name string
+	src  string
+	want []string // "line:col CODE", sorted by position
+	msg  string   // a substring of the first diagnostic's message, if not ""
+}{
+	// Deny rules.
+	{"any written", "let a: any = 1;\n", []string{"1:8 WSL2004"}, "The type 'any' is not allowed"},
+	{"any in an array type", "let a: any[] = [];\n", []string{"1:8 WSL2004"}, ""},
+	{"any as a parameter", "function f(x: any): void {}\n", []string{"1:15 WSL2004"}, ""},
+	{"any inferred from JSON.parse", "const v = JSON.parse(\"1\");\n", []string{"1:7 WSL2004", "1:11 WSL2003"}, "The type of variable 'v' is 'any'"},
+	{"any inferred without initializer", "let w;\nw = 3;\n", []string{"1:5 WSL2004"}, ""},
+	{"any[] inferred from an empty array", "const xs = [];\nxs.push(1);\n", []string{"1:7 WSL2004"}, "'any[]'"},
+	{"any as an inferred result", "function f(s: string) { return JSON.parse(s); }\n", []string{"1:10 WSL2004", "1:32 WSL2003"}, "the result of function 'f'"},
+	{"any-typed operands are not reported again", "let a: any = 1;\nif (a) {}\nconsole.log(a && true, a, `${a}`, -a);\n", []string{"1:8 WSL2004"}, ""},
+	{"any as a callback parameter", "JSON.parse(\"1\", (k, v) => v);\n", []string{"1:1 WSL2003", "1:21 WSL2004"}, ""},
+	{"eval", "eval(\"1 + 1\");\n", []string{"1:1 WSL2005"}, "'eval' is not allowed"},
+	{"eval in parentheses", "(eval)(\"1\");\n", []string{"1:1 WSL2005"}, ""},
+	{"globalThis.eval", "globalThis.eval(\"1\");\n", []string{"1:1 WSL2005"}, ""},
+	{"eval as a value", "const e: (x: string) => number = eval;\n", []string{"1:34 WSL2005"}, ""},
+	{"eval arguments are validated", "eval(String(1));\n", []string{"1:1 WSL2005", "1:6 WSL2003"}, ""},
+	{"new Function", "new Function(\"return 1\");\n", []string{"1:1 WSL2006"}, "'Function' constructor"},
+	{"Function call", "Function(\"return 1\");\n", []string{"1:1 WSL2006"}, ""},
+	{"as", "const s = (\"a\" as string);\n", []string{"1:12 WSL2007"}, "'as string'"},
+	{"angle-bracket assertion", "const n = <number>1;\n", []string{"1:11 WSL2007"}, "'<number>'"},
+	{"angle-bracket const", "const n = <const>1;\n", []string{"1:11 WSL2007"}, ""},
+	{"as any is one diagnostic", "const n = 1 as any;\n", []string{"1:11 WSL2007"}, ""},
+	{"eval's result is not reported as any", "const r = eval(\"1\");\n", []string{"1:11 WSL2005"}, ""},
+	{"nor a function's", "function f() { return eval(\"1\"); }\n", []string{"1:23 WSL2005"}, ""},
+	{"non-null", "const xs: number[] = [1];\nconst y: number = xs[0]!;\n", []string{"2:19 WSL2008"}, "non-null assertion"},
+	{"== with undefined", "const xs: number[] = [1];\nconst o = xs[0];\nconsole.log(o == undefined);\n", []string{"3:13 WSL2009"}, "Use '===' instead"},
+	{"!= with a union", "const xs: number[] = [1];\nconst o = xs[0];\nconsole.log(o != 1);\n", []string{"3:13 WSL2009"}, "Use '!==' instead"},
+	{"== between arrays", "const a: number[] = [];\nconsole.log(a == a);\n", []string{"2:13 WSL2009"}, ""},
+
+	// Declarations and modules.
+	{"class", "class C { m(): void { eval(\"x\"); } }\n", []string{"1:7 WSL2002"}, "Class declarations are not supported yet."},
+	{"interface", "interface I { a: number }\nfunction f(i: I): void {}\n", []string{"1:11 WSL2002"}, ""},
+	{"type alias", "type T = number;\nconst x: T = 1;\n", []string{"1:6 WSL2002"}, ""},
+	{"enum", "enum E { A }\n", []string{"1:6 WSL2002"}, ""},
+	{"namespace", "namespace N { }\n", []string{"1:11 WSL2002"}, ""},
+	{"export declaration", "const a = 1;\nexport { a };\n", []string{"2:1 WSL2002"}, ""},
+	{"default export", "export default function f(): void {}\n", []string{"1:8 WSL2002"}, ""},
+	{"declare", "declare const d: number;\n", []string{"1:1 WSL2002"}, ""},
+	{"export in a function", "function f(): void {}\nexport const g = f;\n", nil, ""},
+
+	// Variables.
+	{"using", "function f(d: Disposable): void {\n    using x = d;\n}\n", []string{"1:15 WSL2001", "2:5 WSL2002"}, "Type 'Disposable'"},
+	{"var", "var x = 1;\n", []string{"1:1 WSL2002"}, "'var' declarations are not supported yet"},
+	{"destructuring", "const [a, b] = [1, 2];\n", []string{"1:7 WSL2002"}, ""},
+	{"definite assignment", "let d!: number;\n", []string{"1:5 WSL2002"}, ""},
+	{"destructuring assignment", "let a = 1;\nlet b = 2;\n[a, b] = [b, a];\n", []string{"3:1 WSL2002"}, ""},
+
+	// Functions.
+	{"optional parameter", "function f(x?: number): void {}\n", []string{"1:12 WSL2002"}, "Optional parameters"},
+	{"default parameter", "function f(x: number = 1): void {}\n", []string{"1:12 WSL2002"}, ""},
+	{"rest parameter", "function f(...x: number[]): void {}\n", []string{"1:12 WSL2002"}, ""},
+	{"this parameter", "function f(this: number): void {}\n", []string{"1:12 WSL2002"}, ""},
+	{"generic function", "function id<T>(x: T): T { return x; }\n", []string{"1:10 WSL2002"}, ""},
+	{"async function", "async function f(): Promise<void> {}\n", []string{"1:16 WSL2002"}, ""},
+	{"async arrow", "const f = async () => 1;\n", []string{"1:11 WSL2002"}, ""},
+	{"generator", "function* g(): Generator<number> {}\n", []string{"1:11 WSL2002"}, ""},
+	{"overload", "function f(x: number): void;\nfunction f(x: number) {}\n", []string{"1:10 WSL2002"}, ""},
+	{"function expression", "const f = function () { return 1; };\n", []string{"1:7 WSL2002"}, ""}, // tsc's error span of an anonymous function expression is the variable's name
+	{"unsupported parameter type", "function f(m: Map<string, number>): void {}\n", []string{"1:15 WSL2001"}, "Type 'Map<string, number>' is not supported yet."},
+	{"unsupported result type", "function f(): null { return null; }\n", []string{"1:15 WSL2001", "1:29 WSL2002"}, ""},
+	{"undefined result", "const f = () => undefined;\n", []string{"1:11 WSL2001"}, ""},
+	{"function equality", "const f = (): void => {};\nconsole.log(f === f);\n", []string{"2:13 WSL2002"}, "Comparing functions"},
+
+	// Statements.
+	{"labelled break", "outer: while (true) { break outer; }\n", []string{"1:1 WSL2002"}, ""},
+	{"switch", "const n: number = 1;\nswitch (n) { case 1: break; }\n", []string{"2:1 WSL2002"}, ""},
+	{"do while", "do { } while (false);\n", []string{"1:1 WSL2002"}, ""},
+	{"for in", "const xs: number[] = [];\nfor (const k in xs) {}\n", []string{"2:1 WSL2002"}, ""},
+	{"for of a string", "for (const c of \"abc\") {}\n", []string{"1:17 WSL2002"}, "over a value of type 'string'"},
+	{"for of an existing variable", "let x = 0;\nconst xs: number[] = [];\nfor (x of xs) {}\n", []string{"3:6 WSL2002"}, ""},
+	{"throw and try", "try { throw 1; } catch { }\n", []string{"1:1 WSL2002"}, ""},
+	{"empty statement", ";\n", []string{"1:1 WSL2002"}, ""},
+	{"number condition", "const n: number = 1;\nif (n) {}\nwhile (n) {}\nfor (; n;) {}\n", []string{"2:5 WSL2002", "3:8 WSL2002", "4:8 WSL2002"}, "A condition of type 'number'"},
+
+	// Expressions and operators.
+	{"bitwise and", "console.log(1 & 2);\n", []string{"1:15 WSL2002"}, "The bitwise operator '&'"},
+	{"shift assignment", "let m = 1;\nm <<= 1;\n", []string{"2:3 WSL2002"}, ""},
+	{"nullish coalescing", "const xs: number[] = [];\nconst n = xs[0] ?? 0;\n", []string{"2:17 WSL2002"}, ""},
+	{"comma", "let a = 0;\na = (a++, a);\n", []string{"2:9 WSL2002"}, ""},
+	{"conditional", "const q = 1 > 0 ? 1 : 2;\n", []string{"1:11 WSL2002"}, ""},
+	{"object literal", "const o = { a: 1 };\n", []string{"1:11 WSL2002"}, "Object literals"},
+	{"null", "let n: number | null = null;\n", []string{"1:17 WSL2001", "1:24 WSL2002"}, ""},
+	{"new", "const m = new Map<string, number>();\n", []string{"1:11 WSL2002"}, ""},
+	{"optional chaining", "const xs: number[] = [];\nconsole.log(xs?.length);\n", []string{"2:13 WSL2002"}, ""},
+	{"spread", "const xs: number[] = [];\nconst ys = [...xs];\n", []string{"2:13 WSL2002"}, ""},
+	{"hole", "const xs = [1, , 2];\n", []string{"1:15 WSL2002"}, ""},
+	{"typeof", "console.log(typeof 1);\n", []string{"1:13 WSL2002"}, ""},
+	{"regex and bigint", "const r = /a/;\nconst b = 1n;\n", []string{"1:11 WSL2002", "2:11 WSL2002"}, ""},
+	{"tagged template", "const t = String.raw`x`;\n", []string{"1:11 WSL2002"}, ""},
+	{"&& on numbers", "console.log(1 && 2);\n", []string{"1:13 WSL2002"}, "take booleans only"},
+	{"! on a number", "console.log(!1);\n", []string{"1:13 WSL2002"}, ""},
+	{"unary minus on a string", "const s = \"1\";\nconsole.log(-s);\n", []string{"2:13 WSL2002"}, ""},
+	{"string comparison", "const a = \"a\";\nconsole.log(a < \"b\");\n", []string{"2:13 WSL2002"}, ""},
+	{"+ with undefined", "const xs: string[] = [];\nconsole.log(\"a\" + xs[0]);\n", []string{"2:13 WSL2002"}, ""},
+	{"template placeholder", "const xs: number[] = [];\nconsole.log(`${xs}`);\n", []string{"2:16 WSL2002"}, ""},
+	{"mixed array literal", "console.log([1, \"a\"].length);\n", []string{"1:13 WSL2001"}, ""},
+	{"tuple from as const", "const t = [1, 2] as const;\n", []string{"1:11 WSL2001"}, ""},
+
+	// Library globals and members.
+	{"Math.floor", "console.log(Math.floor(1.5));\n", []string{"1:13 WSL2003"}, "'Math.floor' is not supported yet."},
+	{"string method", "console.log(\"x\".toUpperCase());\n", []string{"1:13 WSL2003"}, "The string property 'toUpperCase'"},
+	{"array method", "const xs: number[] = [];\nconst ys = xs.map((x) => x + 1);\n", []string{"2:12 WSL2003"}, "The array property 'map'"},
+	{"number method", "const n = 1;\nconsole.log(n.toFixed(2));\n", []string{"2:13 WSL2003"}, ""},
+	{"global function", "console.log(parseInt(\"1\"));\n", []string{"1:13 WSL2003"}, "The global 'parseInt'"},
+	{"global value", "console.log(NaN);\n", []string{"1:13 WSL2003"}, ""},
+	{"console.info", "console.info(1);\n", []string{"1:1 WSL2003"}, ""},
+	{"console as a value", "const c = console;\n", []string{"1:11 WSL2003"}, ""},
+	{"console.log as a value", "const l = console.log;\n", []string{"1:11 WSL2003"}, ""},
+	{"push as a value", "const xs: number[] = [];\nconst p = xs.push;\n", []string{"2:11 WSL2003"}, ""},
+	{"length assignment", "const xs: number[] = [];\nxs.length = 0;\n", []string{"2:1 WSL2003"}, ""},
+	{"length increment", "const xs: number[] = [];\nxs.length++;\n", []string{"2:1 WSL2003"}, ""},
+	{"length assignment in parentheses", "const xs: number[] = [];\n(xs.length) = 1;\n", []string{"2:2 WSL2003"}, ""},
+	{"optional element access", "const xs: number[] = [];\nconsole.log(xs?.[0]);\n", []string{"2:13 WSL2002"}, ""},
+	{"arguments", "function f(): number { return arguments.length; }\n", []string{"1:31 WSL2003"}, "'arguments.length'"},
+	{"printing a function or undefined", "const fs: (() => void)[] = [];\nconsole.log(fs[0]);\n", []string{"2:13 WSL2003"}, ""},
+	{"printing an array", "const xs: number[] = [];\nconsole.log(xs);\n", []string{"2:13 WSL2003"}, "Printing a value of type 'number[]'"},
+	{"string-keyed index", "const xs: number[] = [];\nconsole.log(xs[\"length\"]);\n", []string{"2:16 WSL2002"}, ""},
+
+	// Types.
+	{"unknown", "let k: unknown;\n", []string{"1:8 WSL2001"}, ""},
+	{"tuple type", "let t: [number, string];\n", []string{"1:8 WSL2001"}, ""},
+	{"object type", "let o: { a: number };\n", []string{"1:8 WSL2001"}, ""},
+	{"ReadonlyArray", "let r: ReadonlyArray<number> = [];\n", []string{"1:8 WSL2001"}, ""},
+	{"union of primitives", "let u: number | string = 1;\n", []string{"1:8 WSL2001"}, ""},
+	{"generic function type", "let g: <T>(x: T) => T;\n", []string{"1:8 WSL2001"}, ""},
+	{"keyof", "let k: keyof number[];\n", []string{"1:8 WSL2001"}, ""},
+}
+
+func TestReject(t *testing.T) {
+	for _, tt := range rejectCases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ds := validate(t, tt.src)
+			if got := short(ds); !slices.Equal(got, tt.want) {
+				t.Errorf("got %q, want %q:\n%s\nsource:\n%s", got, tt.want, diag.FormatAll(ds), tt.src)
+			}
+			if tt.msg != "" && (len(ds) == 0 || !strings.Contains(ds[0].Message, tt.msg)) {
+				t.Errorf("want the first message to contain %q:\n%s", tt.msg, diag.FormatAll(ds))
+			}
+		})
+	}
+}
+
+// TestAllViolationsSorted checks that every violation of a file is reported,
+// in position order, although the walk finds them in another order (a
+// function's result type is checked after its body).
+func TestAllViolationsSorted(t *testing.T) {
+	t.Parallel()
+	src := `function f(s: string) {
+    var x = 1;
+    return JSON.parse(s);
+}
+class C {}
+console.log(Math.floor(1.5) & 1);
+const n: number = (1 as number)!;
+`
+	ds := validate(t, src)
+	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:7 WSL2002", "6:13 WSL2003", "6:29 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
+	if got := short(ds); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q:\n%s", got, want, diag.FormatAll(ds))
+	}
+	for _, d := range ds {
+		if !strings.HasSuffix(d.File, "/main.ts") || d.Category != diag.Error {
+			t.Errorf("unexpected file or category: %s", diag.Format(d))
+		}
+		if _, ok := diag.Lookup(d.Code); !ok {
+			t.Errorf("unregistered code %s", d.Code)
+		}
+	}
+}

@@ -1,0 +1,141 @@
+package subset
+
+import "github.com/microsoft/TypeScript/tsc/internal/ast"
+
+// entry is the allow-list entry of one node kind.
+type entry struct {
+	// conformance names the conformance cases (testdata/conformance/*.ts,
+	// separated by spaces) that cover the construct end to end, natively and
+	// on Node.js. The lowering tasks (WSL-T-0009, WSL-T-0010) create them.
+	conformance string
+	// check, if not nil, validates a node of this kind beyond its kind: its
+	// shape (no 'var', no label, no '?.'), its operand types, or which
+	// library member it uses. It reports any violation itself. It returns
+	// true if the validator should go on into the node's children, and
+	// false if it rejected the node (its subtree is skipped, see the cascade
+	// policy in the package documentation) or walked the children it
+	// wanted itself.
+	check func(v *validator, n *ast.Node) bool
+}
+
+// allowList is THE allow-list: the node kinds that the subset supports,
+// which is exactly the language slice of WSL-I-0001's goals. A node whose
+// kind is not here is reported as not supported yet (WSL2002, or WSL2001 for
+// a type node). Operator tokens are listed too: a binary operator is a child
+// node of its expression, and prefix and postfix operators are looked up
+// here by their token kind.
+//
+// The convention: an entry is added only together with the lowering that
+// supports the construct and a conformance case that covers it, natively and
+// on Node.js. The entry names that case. Everything else is rejected rather
+// than compiled by guesswork (WSL-V-0001).
+//
+// It is filled in by init, because the checks refer back to the walker,
+// which reads the table.
+var allowList map[ast.Kind]entry
+
+func init() {
+	allowList = map[ast.Kind]entry{
+		// The program body: top-level statements, the end of the file, and
+		// names (an identifier is checked for what it refers to).
+		ast.KindEndOfFile:           {conformance: "toplevel.ts"},
+		ast.KindExpressionStatement: {conformance: "toplevel.ts"},
+		ast.KindIdentifier:          {conformance: "toplevel.ts functions.ts", check: (*validator).identifier},
+
+		// Literals.
+		ast.KindNumericLiteral:                {conformance: "literals.ts arith.ts"},
+		ast.KindStringLiteral:                 {conformance: "literals.ts strings.ts"},
+		ast.KindNoSubstitutionTemplateLiteral: {conformance: "template.ts"},
+		ast.KindTrueKeyword:                   {conformance: "literals.ts logic.ts"},
+		ast.KindFalseKeyword:                  {conformance: "literals.ts logic.ts"},
+		ast.KindAsExpression:                  {conformance: "literals.ts", check: (*validator).asConst}, // 'as const' only; see the deny rules
+
+		// Template literals.
+		ast.KindTemplateExpression: {conformance: "template.ts"},
+		ast.KindTemplateHead:       {conformance: "template.ts"},
+		ast.KindTemplateSpan:       {conformance: "template.ts", check: (*validator).templateSpan},
+		ast.KindTemplateMiddle:     {conformance: "template.ts"},
+		ast.KindTemplateTail:       {conformance: "template.ts"},
+
+		// Expressions.
+		ast.KindParenthesizedExpression:  {conformance: "arith.ts"},
+		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts assign.ts strings.ts", check: (*validator).binary},
+		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts assign.ts", check: (*validator).prefixUnary},
+		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
+		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts arrays.ts", check: (*validator).call},
+		ast.KindPropertyAccessExpression: {conformance: "arrays.ts strings.ts console.ts", check: (*validator).propertyAccess},
+		ast.KindElementAccessExpression:  {conformance: "arrays.ts strings.ts", check: (*validator).elementAccess},
+		ast.KindArrayLiteralExpression:   {conformance: "arrays.ts", check: (*validator).arrayLiteral},
+		ast.KindArrowFunction:            {conformance: "closures.ts", check: (*validator).function},
+		ast.KindEqualsGreaterThanToken:   {conformance: "closures.ts"},
+
+		// Arithmetic operators, binary and unary.
+		ast.KindPlusToken:             {conformance: "arith.ts strings.ts"},
+		ast.KindMinusToken:            {conformance: "arith.ts"},
+		ast.KindAsteriskToken:         {conformance: "arith.ts"},
+		ast.KindSlashToken:            {conformance: "arith.ts"},
+		ast.KindPercentToken:          {conformance: "arith.ts"},
+		ast.KindAsteriskAsteriskToken: {conformance: "arith.ts"},
+		ast.KindTildeToken:            {conformance: "arith.ts"}, // unary only; the binary bitwise operators are not supported yet
+		ast.KindPlusPlusToken:         {conformance: "assign.ts"},
+		ast.KindMinusMinusToken:       {conformance: "assign.ts"},
+
+		// Comparison and equality.
+		ast.KindLessThanToken:                {conformance: "compare.ts"},
+		ast.KindLessThanEqualsToken:          {conformance: "compare.ts"},
+		ast.KindGreaterThanToken:             {conformance: "compare.ts"},
+		ast.KindGreaterThanEqualsToken:       {conformance: "compare.ts"},
+		ast.KindEqualsEqualsEqualsToken:      {conformance: "equality.ts"},
+		ast.KindExclamationEqualsEqualsToken: {conformance: "equality.ts"},
+		ast.KindEqualsEqualsToken:            {conformance: "equality.ts"}, // same primitive type only (deny rule)
+		ast.KindExclamationEqualsToken:       {conformance: "equality.ts"}, // same primitive type only (deny rule)
+
+		// Logical operators, on booleans.
+		ast.KindAmpersandAmpersandToken: {conformance: "logic.ts"},
+		ast.KindBarBarToken:             {conformance: "logic.ts"},
+		ast.KindExclamationToken:        {conformance: "logic.ts"},
+
+		// Assignment and compound assignment.
+		ast.KindEqualsToken:                 {conformance: "assign.ts arrays.ts"},
+		ast.KindPlusEqualsToken:             {conformance: "assign.ts strings.ts sum.ts"},
+		ast.KindMinusEqualsToken:            {conformance: "assign.ts"},
+		ast.KindAsteriskEqualsToken:         {conformance: "assign.ts"},
+		ast.KindSlashEqualsToken:            {conformance: "assign.ts"},
+		ast.KindPercentEqualsToken:          {conformance: "assign.ts"},
+		ast.KindAsteriskAsteriskEqualsToken: {conformance: "assign.ts"},
+
+		// Statements.
+		ast.KindBlock:                   {conformance: "control_flow.ts"},
+		ast.KindVariableStatement:       {conformance: "assign.ts"},
+		ast.KindVariableDeclarationList: {conformance: "assign.ts", check: (*validator).variableDeclarationList},
+		ast.KindVariableDeclaration:     {conformance: "assign.ts", check: (*validator).variableDeclaration},
+		ast.KindIfStatement:             {conformance: "control_flow.ts", check: (*validator).ifStatement},
+		ast.KindWhileStatement:          {conformance: "control_flow.ts", check: (*validator).whileStatement},
+		ast.KindForStatement:            {conformance: "control_flow.ts", check: (*validator).forStatement},
+		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts", check: (*validator).forOfStatement},
+		ast.KindBreakStatement:          {conformance: "control_flow.ts", check: (*validator).jump},
+		ast.KindContinueStatement:       {conformance: "control_flow.ts", check: (*validator).jump},
+		ast.KindReturnStatement:         {conformance: "functions.ts"},
+
+		// Functions.
+		ast.KindFunctionDeclaration: {conformance: "functions.ts closures.ts sum.ts", check: (*validator).function},
+		ast.KindParameter:           {conformance: "functions.ts closures.ts", check: (*validator).parameter},
+		ast.KindExportKeyword:       {conformance: "functions.ts sum.ts", check: (*validator).export},
+
+		// Types written in annotations. A type that the type mapping cannot
+		// represent is reported with WSL2001 where it is used, whatever its
+		// syntax.
+		ast.KindNumberKeyword:     {conformance: "types.ts"},
+		ast.KindStringKeyword:     {conformance: "types.ts"},
+		ast.KindBooleanKeyword:    {conformance: "types.ts"},
+		ast.KindVoidKeyword:       {conformance: "types.ts functions.ts"},
+		ast.KindUndefinedKeyword:  {conformance: "types.ts undefined.ts"},
+		ast.KindLiteralType:       {conformance: "types.ts", check: (*validator).literalType},
+		ast.KindUnionType:         {conformance: "types.ts undefined.ts"},
+		ast.KindParenthesizedType: {conformance: "types.ts"},
+		ast.KindArrayType:         {conformance: "arrays.ts types.ts"},
+		ast.KindTypeOperator:      {conformance: "arrays.ts", check: (*validator).typeOperator},  // readonly T[]
+		ast.KindTypeReference:     {conformance: "arrays.ts", check: (*validator).typeReference}, // Array<T>
+		ast.KindFunctionType:      {conformance: "closures.ts types.ts", check: (*validator).functionType},
+	}
+}

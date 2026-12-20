@@ -1,0 +1,549 @@
+package subset
+
+import (
+	"errors"
+
+	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/scanner"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
+)
+
+// The checks of the allow-list entries (see entry.check). Each returns true
+// to go on into the node's children, and false if it rejected the node or
+// walked the children itself.
+
+// --- Names ---
+
+// identifier checks a reference: it must be to the program's own
+// declarations, or to the library globals the subset supports (undefined,
+// and console as the receiver of console.log and console.error, which
+// propertyAccess has checked).
+func (v *validator) identifier(n *ast.Node) bool {
+	if ast.IsDeclarationName(n) {
+		return true
+	}
+	s := v.c.SymbolAtLocation(n)
+	if s.IsZero() {
+		if n.Text() == "undefined" {
+			return true
+		}
+		return v.reject(n, "The name '%s' is not supported yet.", n.Text())
+	}
+	if !isLibrary(s) {
+		return true
+	}
+	switch n.Text() {
+	case "undefined":
+		return true
+	case "console":
+		if p := n.Parent; p != nil && p.Kind == ast.KindPropertyAccessExpression && p.Expression() == n {
+			return true
+		}
+		v.report(diag.UnsupportedLibrary, n, "'console' is supported only in calls such as 'console.log(…)' and 'console.error(…)'.")
+		return false
+	}
+	v.report(diag.UnsupportedLibrary, n, "The global '%s' is not supported yet.", n.Text())
+	return false
+}
+
+// --- Declarations ---
+
+// variableDeclarationList allows let and const, not var, using or await
+// using.
+func (v *validator) variableDeclarationList(n *ast.Node) bool {
+	switch {
+	case n.Flags&ast.NodeFlagsUsing != 0:
+		return v.reject(n, "'using' declarations are not supported yet.")
+	case n.Flags&ast.NodeFlagsBlockScoped == 0:
+		return v.reject(n, "'var' declarations are not supported yet: declare the variable with 'let' or 'const'.")
+	}
+	return true
+}
+
+// variableDeclaration allows a plain name with an optional annotation and
+// initializer, and checks that the variable's type has a Go representation.
+func (v *validator) variableDeclaration(n *ast.Node) bool {
+	d := n.AsVariableDeclaration()
+	name := n.Name()
+	if !ast.IsIdentifier(name) {
+		return v.reject(name, "Destructuring declarations are not supported yet.")
+	}
+	if d.ExclamationToken != nil {
+		return v.reject(n, "Definite assignment assertions ('let %s!: …') are not supported yet.", name.Text())
+	}
+	m := v.mark()
+	v.walk(d.Type)
+	annotationFailed := v.since(m)
+	m, denials := v.mark(), v.denials
+	v.walk(d.Initializer)
+	initializerFailed, initializerDenied := v.since(m), v.denials > denials
+	// A type inferred from a rejected initializer is not reported again,
+	// unless it is any (that deny rule has precedence over "not supported
+	// yet"), and not even then if a deny rule rejected the initializer (as
+	// '1 as any' or 'eval(s)'): that diagnostic names the cause.
+	if !annotationFailed && !(d.Type == nil && initializerDenied) {
+		anyOnly := d.Type == nil && initializerFailed
+		v.checkType(name, d.Type, describe("variable", name), v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)), anyOnly, false)
+	}
+	return false
+}
+
+// function checks a function declaration or arrow function: no async,
+// generator, generic or bodiless (overload) functions; its parameters; and
+// that its result type has a Go representation.
+func (v *validator) function(n *ast.Node) bool {
+	kind := "function"
+	if n.Kind == ast.KindArrowFunction {
+		kind = "arrow function"
+	}
+	switch {
+	case ast.HasSyntacticModifier(n, ast.ModifierFlagsAsync):
+		return v.reject(n, "Async functions are not supported yet.")
+	case n.BodyData().AsteriskToken != nil:
+		return v.reject(n, "Generator functions are not supported yet.")
+	case len(n.TypeParameters()) > 0:
+		return v.reject(n, "Generic functions are not supported yet.")
+	case n.Body() == nil:
+		return v.reject(n, "Function declarations without a body (overload signatures) are not supported yet.")
+	}
+	if mods := n.Modifiers(); mods != nil {
+		v.walkAll(mods.Nodes)
+	}
+	m := v.mark()
+	v.walkAll(n.Parameters())
+	paramsFailed := v.since(m)
+	m = v.mark()
+	v.walk(n.Type())
+	annotationFailed := v.since(m)
+	m, denials := v.mark(), v.denials
+	v.walk(n.Body())
+	bodyFailed, bodyDenied := v.since(m), v.denials > denials
+
+	// An inferred result type is not reported again if it may derive from
+	// a rejected parameter or body, unless it is any and the body was not
+	// rejected by a deny rule (as for variables).
+	if annotationFailed || n.Type() == nil && (paramsFailed || bodyDenied) {
+		return false
+	}
+	at := n
+	if name := n.Name(); name != nil {
+		at = name
+	}
+	what := "the result of the " + kind
+	if name := n.Name(); name != nil && ast.IsIdentifier(name) {
+		what = "the result of " + describe(kind, name)
+	}
+	ret := v.c.ReturnTypeOfSignature(v.c.SignatureFromDeclaration(n))
+	v.checkType(at, n.Type(), what, ret, n.Type() == nil && bodyFailed, true)
+	return false
+}
+
+// parameter allows a plain, required parameter, and checks that its type
+// has a Go representation.
+func (v *validator) parameter(n *ast.Node) bool {
+	p := n.AsParameterDeclaration()
+	name := n.Name()
+	switch {
+	case p.DotDotDotToken != nil:
+		return v.reject(n, "Rest parameters are not supported yet.")
+	case !ast.IsIdentifier(name):
+		return v.reject(n, "Destructuring parameters are not supported yet.")
+	case name.Text() == "this":
+		return v.reject(n, "'this' parameters are not supported yet.")
+	case p.QuestionToken != nil:
+		return v.reject(n, "Optional parameters are not supported yet: give the parameter a type such as 'number | undefined' and pass undefined explicitly.")
+	case p.Initializer != nil:
+		return v.reject(n, "Default parameter values are not supported yet.")
+	}
+	if mods := n.Modifiers(); mods != nil {
+		v.walkAll(mods.Nodes)
+	}
+	m := v.mark()
+	v.walk(p.Type)
+	if !v.since(m) {
+		v.checkType(name, p.Type, describe("parameter", name), v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)), false, false)
+	}
+	return false
+}
+
+// export allows 'export' on top-level function declarations and variable
+// statements.
+func (v *validator) export(n *ast.Node) bool {
+	p := n.Parent
+	if p != nil && (p.Kind == ast.KindFunctionDeclaration || p.Kind == ast.KindVariableStatement) &&
+		p.Parent != nil && p.Parent.Kind == ast.KindSourceFile {
+		return true
+	}
+	return v.reject(n, "'export' is supported only on top-level function declarations and variable statements.")
+}
+
+// checkType reports t, the type of what (such as "variable 'x'"), if the type
+// mapping has no Go representation for it: with WSL2004 if the type is or
+// contains any, else with WSL2001. If anyOnly, only the first is reported.
+// result says t is a function's result type, which may also be void. The
+// diagnostic points at the annotation, if there is one, else at at.
+func (v *validator) checkType(at, annotation *ast.Node, what string, t tsc.Type, anyOnly, result bool) {
+	var err error
+	if result {
+		_, err = v.m.Result(t)
+	} else {
+		_, err = v.m.Of(t)
+	}
+	var u *typemap.Unsupported
+	if !errors.As(err, &u) {
+		return
+	}
+	if u.Subject == "any" || u.Part == "any" {
+		v.denied(diag.AnyType, at, "The type of %s is '%s', which is not allowed: 'any' switches off type checking, so weasel-ts cannot choose a Go representation. Write the specific type in a type annotation instead.", what, u.Subject)
+		return
+	}
+	if anyOnly {
+		return
+	}
+	if annotation != nil {
+		at = annotation
+	}
+	v.diags = append(v.diags, u.Diagnostic(tsc.PositionOf(at)))
+}
+
+// --- Statements ---
+
+func (v *validator) ifStatement(n *ast.Node) bool {
+	v.condition(n.AsIfStatement().Expression)
+	return true
+}
+
+func (v *validator) whileStatement(n *ast.Node) bool {
+	v.condition(n.AsWhileStatement().Expression)
+	return true
+}
+
+func (v *validator) forStatement(n *ast.Node) bool {
+	v.condition(n.AsForStatement().Condition)
+	return true
+}
+
+// condition requires a boolean condition: JavaScript's truthiness of
+// numbers, strings and undefined is not supported yet.
+func (v *validator) condition(e *ast.Node) {
+	if e == nil {
+		return
+	}
+	if t := v.typeOf(e); !v.isBoolean(t) && !v.anyIn(t) {
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported yet: conditions must be booleans. Compare explicitly instead, as in 'x !== 0' or 'x !== undefined'.", v.str(t))
+	}
+}
+
+// forOfStatement allows for (const x of xs) and for (let x of xs) over an
+// array.
+func (v *validator) forOfStatement(n *ast.Node) bool {
+	s := n.AsForInOrOfStatement()
+	if s.AwaitModifier != nil {
+		return v.reject(n, "'for await…of' loops are not supported yet.")
+	}
+	if s.Initializer.Kind != ast.KindVariableDeclarationList {
+		return v.reject(s.Initializer, "A 'for…of' loop that assigns an existing variable is not supported yet: declare the loop variable with 'const' or 'let'.")
+	}
+	if t := v.typeOf(s.Expression); !v.isArray(t) && !v.anyIn(t) {
+		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
+	}
+	return true
+}
+
+// jump allows break and continue without a label.
+func (v *validator) jump(n *ast.Node) bool {
+	if n.Label() != nil {
+		return v.reject(n, "Labelled 'break' and 'continue' are not supported yet.")
+	}
+	return true
+}
+
+// --- Expressions ---
+
+// asConst allows 'x as const'; other type assertions are denied (see deny).
+// The 'const' is not a type reference to validate.
+func (v *validator) asConst(n *ast.Node) bool {
+	v.walk(n.Expression())
+	return false
+}
+
+// templateSpan requires a primitive in a template literal placeholder.
+func (v *validator) templateSpan(n *ast.Node) bool {
+	e := n.AsTemplateSpan().Expression
+	if t := v.typeOf(e); !v.isPrimitive(t) && !v.anyIn(t) {
+		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings or booleans.", v.str(t))
+	}
+	return true
+}
+
+// binary checks the operand types of a binary operator. An operator that is
+// not on the allow-list is reported when its token is walked.
+func (v *validator) binary(n *ast.Node) bool {
+	b := n.AsBinaryExpression()
+	op := b.OperatorToken.Kind
+	if _, ok := allowList[op]; !ok {
+		return true
+	}
+	text := scanner.TokenToString(op)
+	switch op {
+	case ast.KindEqualsToken:
+		if l := ast.SkipParentheses(b.Left); l.Kind == ast.KindArrayLiteralExpression || l.Kind == ast.KindObjectLiteralExpression {
+			return v.reject(b.Left, "Destructuring assignments are not supported yet.")
+		}
+	case ast.KindAmpersandAmpersandToken, ast.KindBarBarToken:
+		for _, o := range []*ast.Node{b.Left, b.Right} {
+			if t := v.typeOf(o); !v.isBoolean(t) && !v.anyIn(t) {
+				v.report(diag.UnsupportedSyntax, o, "'%s' on an operand of type '%s' is not supported yet: '&&' and '||' take booleans only. Compare explicitly instead, as in 'x !== 0'.", text, v.str(t))
+				break
+			}
+		}
+	case ast.KindPlusToken, ast.KindPlusEqualsToken:
+		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
+		numbers := v.isNumber(lt) && v.isNumber(rt)
+		concat := (v.isString(lt) || v.isString(rt)) && v.isPrimitive(lt) && v.isPrimitive(rt)
+		if !numbers && !concat && !v.anyIn(lt, rt) {
+			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean or string.", text, v.str(lt), v.str(rt))
+		}
+	case ast.KindLessThanToken, ast.KindLessThanEqualsToken, ast.KindGreaterThanToken, ast.KindGreaterThanEqualsToken,
+		ast.KindMinusToken, ast.KindAsteriskToken, ast.KindSlashToken, ast.KindPercentToken, ast.KindAsteriskAsteriskToken,
+		ast.KindMinusEqualsToken, ast.KindAsteriskEqualsToken, ast.KindSlashEqualsToken, ast.KindPercentEqualsToken, ast.KindAsteriskAsteriskEqualsToken:
+		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
+		if (!v.isNumber(lt) || !v.isNumber(rt)) && !v.anyIn(lt, rt) {
+			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it takes numbers only.", text, v.str(lt), v.str(rt))
+		}
+	case ast.KindEqualsEqualsEqualsToken, ast.KindExclamationEqualsEqualsToken:
+		// WSL-A-0003 rejects function equality.
+		if v.isFunction(v.typeOf(b.Left)) || v.isFunction(v.typeOf(b.Right)) {
+			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
+		}
+	}
+	return true
+}
+
+func (v *validator) prefixUnary(n *ast.Node) bool {
+	u := n.AsPrefixUnaryExpression()
+	return v.unary(n, u.Operator, u.Operand)
+}
+
+func (v *validator) postfixUnary(n *ast.Node) bool {
+	u := n.AsPostfixUnaryExpression()
+	return v.unary(n, u.Operator, u.Operand)
+}
+
+// unary checks a prefix or postfix operator against the allow-list, and its
+// operand type: booleans for '!', numbers for the others.
+func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
+	text := scanner.TokenToString(op)
+	if _, ok := allowList[op]; !ok {
+		return v.reject(n, "The unary operator '%s' is not supported yet.", text)
+	}
+	t := v.typeOf(operand)
+	if v.anyIn(t) {
+		return true
+	}
+	if op == ast.KindExclamationToken {
+		if !v.isBoolean(t) {
+			v.report(diag.UnsupportedSyntax, n, "'!' on an operand of type '%s' is not supported yet: '!' takes booleans only. Compare explicitly instead, as in 'x === 0'.", v.str(t))
+		}
+	} else if !v.isNumber(t) {
+		v.report(diag.UnsupportedSyntax, n, "'%s' on an operand of type '%s' is not supported yet: it takes numbers only.", text, v.str(t))
+	}
+	return true
+}
+
+// call allows calls of the program's own functions, of console.log and
+// console.error (with primitive arguments), and of push on arrays. Which
+// callees are allowed is decided where the callee is checked: an identifier
+// of a library function and a library member are reported there, and a call
+// of a function value is allowed because every way to obtain one outside the
+// subset is reported where it is obtained.
+func (v *validator) call(n *ast.Node) bool {
+	if ast.IsOptionalChain(n) {
+		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
+	}
+	if len(n.TypeArguments()) > 0 {
+		return v.reject(n, "Explicit type arguments are not supported yet.")
+	}
+	if !v.isConsoleCall(n.Expression()) {
+		return true
+	}
+	v.walk(n.Expression())
+	for _, a := range n.Arguments() {
+		// An argument that was rejected itself is not reported again for
+		// its type.
+		m := v.mark()
+		v.walk(a)
+		if v.since(m) {
+			continue
+		}
+		if t := v.typeOf(a); !v.isPrintable(t) && !v.anyIn(t) {
+			v.report(diag.UnsupportedLibrary, a, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans and undefined only.", v.str(t))
+		}
+	}
+	return false
+}
+
+// isConsoleCall reports whether callee is console.log or console.error.
+func (v *validator) isConsoleCall(callee *ast.Node) bool {
+	if callee.Kind != ast.KindPropertyAccessExpression || !ast.IsIdentifier(callee.Name()) {
+		return false
+	}
+	recv, ok := v.global(callee.Expression())
+	member := callee.Name().Text()
+	return ok && recv == "console" && (member == "log" || member == "error")
+}
+
+// propertyAccess allows .length on arrays and strings, .push on arrays (as
+// a callee), and console.log and console.error (as callees). Any other
+// member is reported, by name.
+func (v *validator) propertyAccess(n *ast.Node) bool {
+	if ast.IsOptionalChain(n) {
+		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
+	}
+	recv, name := n.Expression(), n.Name()
+	if !ast.IsIdentifier(name) {
+		return v.reject(n, "Private names are not supported yet.")
+	}
+	member := name.Text()
+
+	if g, ok := v.global(ast.SkipParentheses(recv)); ok {
+		switch {
+		case g == "console" && (member == "log" || member == "error") && isCallee(n):
+			v.walk(recv)
+		case g == "console" && (member == "log" || member == "error"):
+			v.report(diag.UnsupportedLibrary, n, "'console.%s' is supported only when called directly, as in 'console.%s(…)'.", member, member)
+		case g == "console":
+			v.report(diag.UnsupportedLibrary, n, "'console.%s' is not supported yet: only 'console.log' and 'console.error' are.", member)
+		default:
+			v.report(diag.UnsupportedLibrary, n, "'%s.%s' is not supported yet.", g, member)
+		}
+		return false
+	}
+
+	t := v.typeOf(recv)
+	switch {
+	case v.isString(t) && member != "length":
+		v.report(diag.UnsupportedLibrary, n, "The string property '%s' is not supported yet.", member)
+		return false
+	case v.isArray(t) && member != "length" && member != "push":
+		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet.", member)
+		return false
+	case (v.isArray(t) || v.isString(t)) && member == "length":
+		if isWriteTarget(n) {
+			v.report(diag.UnsupportedLibrary, n, "Assigning to 'length' is not supported yet.")
+			return false
+		}
+	case v.isArray(t) && member == "push":
+		if !isCallee(n) {
+			v.report(diag.UnsupportedLibrary, n, "'push' is supported only when called directly, as in 'xs.push(x)'.")
+			return false
+		}
+	case !v.mappable(t):
+		// The receiver's type has no Go representation; that is reported
+		// where the receiver comes from (its declaration, or the
+		// library global or literal it is built from).
+		v.deferred++
+	default:
+		v.report(diag.UnsupportedLibrary, n, "The property '%s' of type '%s' is not supported yet.", member, v.str(v.c.BaseTypeOfLiteralType(t)))
+		return false
+	}
+	v.walk(recv)
+	return false
+}
+
+// elementAccess allows indexing arrays and strings with a number.
+func (v *validator) elementAccess(n *ast.Node) bool {
+	if ast.IsOptionalChain(n) {
+		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
+	}
+	e := n.AsElementAccessExpression()
+	t := v.typeOf(e.Expression)
+	if !v.isArray(t) && !v.isString(t) {
+		if !v.mappable(t) {
+			v.deferred++ // as in propertyAccess
+			return true
+		}
+		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays and strings can be indexed.", v.str(t))
+	}
+	if it := v.typeOf(e.ArgumentExpression); !v.isNumber(it) && !v.anyIn(it) {
+		return v.reject(e.ArgumentExpression, "An index of type '%s' is not supported yet: arrays and strings are indexed by numbers.", v.str(it))
+	}
+	return true
+}
+
+// arrayLiteral checks that an array literal's type has a Go representation,
+// unless its type is decided by its context: a declaration (whose type is
+// checked) or a contextual type (as of a parameter, checked where declared).
+func (v *validator) arrayLiteral(n *ast.Node) bool {
+	if p := n.Parent; p != nil && p.Kind == ast.KindVariableDeclaration && p.Initializer() == n {
+		return true
+	}
+	if !v.c.ContextualType(n).IsZero() {
+		return true
+	}
+	t := v.typeOf(n)
+	if _, err := v.m.ValueOf(t); err != nil {
+		v.checkType(n, nil, "the array literal", t, false, false)
+	}
+	return true
+}
+
+// --- Types ---
+
+// typeReference allows Array<T>. A reference to a type the program declares
+// is not reported: the declaration is (no type declaration is supported).
+func (v *validator) typeReference(n *ast.Node) bool {
+	r := n.AsTypeReferenceNode()
+	if ast.IsIdentifier(r.TypeName) {
+		s := v.c.SymbolAtLocation(r.TypeName)
+		if !s.IsZero() && !isLibrary(s) {
+			v.deferred++
+			return false
+		}
+		if r.TypeName.Text() == "Array" && len(n.TypeArguments()) == 1 {
+			v.walkAll(n.TypeArguments())
+			return false
+		}
+	}
+	v.report(diag.UnsupportedType, n, "Type '%s' is not supported yet.", scanner.GetTextOfNode(n))
+	return false
+}
+
+// typeOperator allows readonly T[].
+func (v *validator) typeOperator(n *ast.Node) bool {
+	o := n.AsTypeOperatorNode()
+	if o.Operator == ast.KindReadonlyKeyword && o.Type.Kind == ast.KindArrayType {
+		return true
+	}
+	v.report(diag.UnsupportedType, n, "Type '%s' is not supported yet.", scanner.GetTextOfNode(n))
+	return false
+}
+
+// literalType allows number, string and boolean literal types, -1
+// included, but not null.
+func (v *validator) literalType(n *ast.Node) bool {
+	lit := n.AsLiteralTypeNode().Literal
+	switch lit.Kind {
+	case ast.KindNumericLiteral, ast.KindStringLiteral, ast.KindNoSubstitutionTemplateLiteral, ast.KindTrueKeyword, ast.KindFalseKeyword:
+		return true
+	case ast.KindPrefixUnaryExpression:
+		if u := lit.AsPrefixUnaryExpression(); u.Operator == ast.KindMinusToken && u.Operand.Kind == ast.KindNumericLiteral {
+			return false
+		}
+	}
+	v.report(diag.UnsupportedType, n, "Type '%s' is not supported yet.", scanner.GetTextOfNode(n))
+	return false
+}
+
+// functionType allows non-generic function types; their parameters are
+// checked as parameters.
+func (v *validator) functionType(n *ast.Node) bool {
+	if len(n.TypeParameters()) > 0 {
+		v.report(diag.UnsupportedType, n, "Generic function types are not supported yet.")
+		return false
+	}
+	return true
+}

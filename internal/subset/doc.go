@@ -1,9 +1,75 @@
 // Package subset validates a TypeScript program against the language subset
-// weasel-ts supports.
+// weasel-ts supports, following the vision's principle "reject rather than
+// guess" (WSL-V-0001).
 //
-// It walks every node of the user's source files against an allow-list of
-// supported node kinds and checker-type shapes, and applies explicit deny
-// rules (any, eval, unchecked as, and the like). Anything not on the
-// allow-list is reported as not supported yet rather than compiled by
-// guesswork. Validation reports all diagnostics, not just the first.
+// Validate walks every node of the user's source files, in source order, and
+// reports every violation, sorted by position, not just the first. The
+// pipeline (internal/driver) runs it only on a program that tsc reported no
+// errors for, and stops before lowering if it reports any.
+//
+// # Deny rules
+//
+// Some constructs never belong in the subset, whatever the lowering
+// supports. Each deny rule has its own code and suggests a rewrite:
+//
+//	WSL2004  the type any, written or inferred (as from JSON.parse)
+//	WSL2005  eval
+//	WSL2006  new Function(...), Function(...)
+//	WSL2007  'as T' and '<T>x' type assertions, other than 'as const'
+//	WSL2008  non-null assertions x!
+//	WSL2009  '==' and '!=', except between operands of the same primitive type
+//
+// The deny rules are applied to a node before the allow-list, so that a
+// denied construct gets its specific diagnostic rather than "not supported
+// yet".
+//
+// # The allow-list
+//
+// Every other node must be on the allow-list (allowList, one table keyed by
+// node kind), which is exactly the language slice of WSL-I-0001. Adding an
+// entry requires lowering support and a conformance test; each entry names
+// the conformance cases that cover it. A node whose kind is not listed is
+// reported as not supported yet (WSL2002, or WSL2001 for a type written in an
+// annotation). An entry may have a check, which looks beyond the kind:
+//
+//   - names must refer to the program's own declarations, or to undefined or
+//     console (WSL2003 for other library globals, such as parseInt);
+//   - members are checked with the checker: only .length of arrays and
+//     strings, .push of arrays and console.log and console.error, the last
+//     two as callees (WSL2003, naming the member, for anything else);
+//   - operand types: '&&', '||', '!' and conditions take booleans; arithmetic
+//     and comparison take numbers; '+' adds numbers or concatenates a string
+//     with a primitive; console.log prints primitives and undefined;
+//   - the type of every variable, parameter and function result must have a
+//     Go representation (internal/typemap); if not, WSL2001 at the
+//     declaration, or WSL2004 if the type is or contains any.
+//
+// # Cascades
+//
+// One problem is reported once, where it is, and not again at each place it
+// affects:
+//
+//   - A node rejected as a whole (an unsupported kind, or a check that rejects
+//     the construct, such as a 'var' declaration, an optional parameter or
+//     Math.floor) is reported once, and its subtree is skipped: a class is one
+//     diagnostic, whatever its body holds. Fix it and validate again.
+//   - A denied node is reported, and the operands it wraps (the x of x!, the
+//     arguments of eval) are still validated, since they can hold violations
+//     of their own; the asserted type of 'x as T' is not.
+//   - An operand-type restriction (a number condition, '&&' on numbers) is
+//     reported at the operator or condition, and its operands are still
+//     validated.
+//   - A type that comes from something already reported is not reported
+//     again: a variable's inferred type when its initializer was rejected, a
+//     function's inferred result type when a parameter or its body was
+//     rejected, a reference to a type the program declares (the declaration
+//     is rejected), a member of a value whose type has no representation,
+//     and operands of type any. The exception is any itself: the type of a
+//     variable or result that is inferred as any is reported (WSL2004) even
+//     when its initializer was reported as not supported yet, because the
+//     deny rule has precedence; but not when the initializer was denied
+//     itself (as 'x as any' or 'eval(s)'), whose diagnostic names the cause.
+//
+// This package walks the syntax tree with tsc/internal/ast and reaches types
+// and symbols only through internal/tsc (see the dependency boundary there).
 package subset

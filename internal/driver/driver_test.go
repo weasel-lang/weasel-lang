@@ -124,6 +124,48 @@ func TestBuildNotImplemented(t *testing.T) {
 	}
 }
 
+// TestBuildOutputUnusable checks that a generation directory that weasel
+// must not replace is reported as WSL1004, before go build runs.
+func TestBuildOutputUnusable(t *testing.T) {
+	dir := writeProject(t, "console.log(\"hello\");\n")
+	foreign := t.TempDir()
+	if err := os.WriteFile(filepath.Join(foreign, "important.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pl := driver.Pipeline{Lower: lowerHello}
+	_, ds := pl.Build(context.Background(), driver.BuildOptions{Project: dir, GenDir: foreign, OutputDir: dir})
+	if len(ds) != 1 || ds[0].Code != diag.OutputUnusable.ID || driver.ExitCode(ds) != 1 {
+		t.Errorf("want one WSL1004 and exit code 1, got:\n%s", diag.FormatAll(ds))
+	}
+}
+
+// TestDefaultValidates checks that the default pipeline runs the subset
+// validator after tsc, and that its errors stop the build before lowering.
+func TestDefaultValidates(t *testing.T) {
+	ctx := context.Background()
+	dir := writeProject(t, "var x = 1;\nconsole.log(x);\n")
+	want := "main.ts(1,1): error WSL2002: 'var' declarations are not supported yet: declare the variable with 'let' or 'const'."
+	ds := driver.Default.Check(ctx, dir)
+	if len(ds) != 1 || ds[0].RelativeTo(dir).String() != want || driver.ExitCode(ds) != 1 {
+		t.Errorf("Check: got\n%s\nwant %s", diag.FormatAll(ds), want)
+	}
+	pl := driver.Default
+	pl.Lower = func(*tsc.Program) (*emit.Unit, []diag.Diagnostic) {
+		t.Error("Lower ran on a program that failed validation")
+		return nil, nil
+	}
+	_, ds = pl.Build(ctx, driver.BuildOptions{Project: dir, OutputDir: dir})
+	if len(ds) != 1 || ds[0].Code != diag.UnsupportedSyntax.ID {
+		t.Errorf("Build: got\n%s", diag.FormatAll(ds))
+	}
+	// tsc's errors come first and stop the pipeline before validation: the
+	// 'var' is not reported.
+	ds = driver.Default.Check(ctx, writeProject(t, "var x: string = 1;\n"))
+	if len(ds) != 1 || ds[0].Code != "TS2322" {
+		t.Errorf("Check with a type error: got\n%s", diag.FormatAll(ds))
+	}
+}
+
 func TestBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a Go program")

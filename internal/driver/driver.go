@@ -16,6 +16,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/emit"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/subset"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
 
@@ -38,12 +39,16 @@ type Pipeline struct {
 	Lower func(*tsc.Program) (*emit.Unit, []diag.Diagnostic)
 }
 
-// Default is the compiler's pipeline.
+// Default is the compiler's pipeline. Its Validate is the subset validator,
+// which runs only on a program that loaded without errors: any error from tsc
+// (or a WSL1xxx project error) stops the pipeline before validation, because
+// the checker's answers about a program with errors cannot be relied on. Any
+// validation error stops it before lowering.
 //
-// TODO(WSL-T-0006): set Validate to the subset validator.
 // TODO(WSL-T-0009): set Lower to the lowering.
 var Default = Pipeline{
-	Lower: lowerNotImplemented,
+	Validate: subset.Validate,
+	Lower:    lowerNotImplemented,
 }
 
 // lowerNotImplemented stands in for the lowering until it exists.

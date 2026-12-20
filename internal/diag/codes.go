@@ -46,6 +46,43 @@ var (
 	// (WSL-T-0006) continues the WSL2xxx numbering after it.
 	UnsupportedType = register("WSL2001", "A type is not supported yet: it has no Go representation in weasel-ts.")
 
+	// UnsupportedSyntax: a construct outside the subset's allow-list (see
+	// internal/subset), such as a class declaration, a 'var' declaration, a
+	// bitwise operator, or an operator applied to operand types the subset
+	// does not support. The message names the construct.
+	UnsupportedSyntax = register("WSL2002", "A language construct is not supported yet: it is outside the subset weasel-ts compiles.")
+
+	// UnsupportedLibrary: a global or member of the TypeScript standard
+	// library that the subset does not support, such as Math.floor,
+	// "s".toUpperCase() or parseInt. The message names it.
+	UnsupportedLibrary = register("WSL2003", "A standard library global or member is not supported yet.")
+
+	// The deny rules: constructs that never belong in the subset, whatever
+	// the lowering supports (WSL-V-0001 "Reject rather than guess",
+	// WSL-A-0003 "Rejected in the MVP"). Each message suggests a rewrite.
+
+	// AnyType: the type any, written or inferred (as for the result of
+	// JSON.parse).
+	AnyType = register("WSL2004", "The type 'any' is not allowed, written or inferred.")
+
+	// Eval: a call of, or reference to, the global eval.
+	Eval = register("WSL2005", "Calls to 'eval' are not allowed.")
+
+	// FunctionConstructor: new Function(...), Function(...), or a reference
+	// to the global Function.
+	FunctionConstructor = register("WSL2006", "The 'Function' constructor is not allowed.")
+
+	// TypeAssertion: an 'as T' or '<T>x' type assertion other than 'as
+	// const'.
+	TypeAssertion = register("WSL2007", "Type assertions other than 'as const' are not allowed.")
+
+	// NonNullAssertion: a non-null assertion x!.
+	NonNullAssertion = register("WSL2008", "Non-null assertions are not allowed.")
+
+	// LooseEquality: '==' or '!=' other than between operands of the same
+	// primitive type.
+	LooseEquality = register("WSL2009", "'==' and '!=' are not allowed except between operands of the same primitive type.")
+
 	// Internal: a bug in weasel-ts or an unexpected failure inside the
 	// TypeScript compiler.
 	Internal = register("WSL9001", "Internal compiler error.")
