@@ -3,7 +3,7 @@
 GO ?= go
 NODE ?= node
 
-.PHONY: all build test lint rt-tables
+.PHONY: all build test lint rt-tables bench
 
 all: build test lint
 
@@ -22,3 +22,10 @@ lint:
 # runtime's tests compare against. Needs the pinned Node.js; the tests don't.
 rt-tables:
 	$(NODE) rtsrc/rt/testdata/gen.mjs
+
+# Run the benchmarks (bench/README.md) and write bench/results.md. Needs the
+# pinned Node.js, and uses Bun if it is installed. Pass runner flags in
+# BENCHFLAGS, for example BENCHFLAGS='-run fib -runs 3'.
+BENCHFLAGS ?=
+bench: build
+	$(GO) run ./bench/run -o bench/results.md $(BENCHFLAGS)

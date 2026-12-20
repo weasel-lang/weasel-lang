@@ -58,6 +58,7 @@ and upgraded deliberately.
 make build   # go build ./... and write the weasel binary to bin/weasel
 make test    # go test ./...
 make lint    # go vet ./...
+make bench   # run the benchmarks and write bench/results.md (see bench/README.md)
 ```
 
 `make` with no target runs all three. The tests need Node.js 26 on `PATH`
@@ -176,6 +177,7 @@ rtsrc/             embeds the runtime source (rt/*.go) into the compiler
 rtsrc/rt/          runtime package rt imported by generated programs (standard library only)
 internal/harness/  differential (conformance), rejection and golden test harness
 testdata/          conformance/, reject/ and golden/ test programs (see "Test corpus")
+bench/             benchmark programs, their hand-written Go versions and the runner (see bench/README.md)
 ```
 
 ## Licence
