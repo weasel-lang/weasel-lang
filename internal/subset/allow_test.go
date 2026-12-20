@@ -47,6 +47,8 @@ var plannedCases = []string{
 	"control_flow.wsl.ts",
 	"do_while.wsl.ts",
 	"equality.wsl.ts",
+	"error_subclass.wsl.ts",
+	"error_subclass_catch.wsl.ts",
 	"errors.wsl.ts",
 	"for_of.wsl.ts",
 	"functions.wsl.ts",
@@ -91,6 +93,7 @@ var plannedCases = []string{
 	"uncaught_closure.wsl.ts",
 	"uncaught_empty.wsl.ts",
 	"uncaught_nested.wsl.ts",
+	"uncaught_subclass_named.wsl.ts",
 	"uncaught_toplevel.wsl.ts",
 	"undefined.wsl.ts",
 }

@@ -307,7 +307,10 @@ func (l *lowerer) classStmt(n *tsast.Node) []ast.Stmt {
 // properties, as JavaScript does once the base's constructor has
 // returned. A subclass without a constructor has JavaScript's implicit
 // one, constructor(...args) { super(...args); }: it passes its parameters,
-// those of its base's constructor, on.
+// those of its base's constructor, on. A subclass of Error is lowered as a
+// subclass even at the root of its hierarchy, whose super(…) runs Error's
+// constructor (see errorclasses.go); where it and its bases have implicit
+// constructors, they take the message (message ...string).
 func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 	cls := info.cls
 	if cls.Abstract() && len(info.children) == 0 {
@@ -336,16 +339,22 @@ func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 		prologue []ast.Stmt
 		list     []ast.Stmt
 	)
+	// A subclass of Error whose constructor, and those of its bases, are
+	// implicit passes its arguments on to Error's: a message at most.
+	implicitError := ctor == nil && l.errorConstructor(info)
 	switch {
 	case ctor != nil:
 		sig = l.signature(ctor)
 		params, prologue = l.parameters(ctor, sig)
+	case implicitError:
+		sig = typemap.FuncOf(nil, typemap.Void)
+		params = &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(l.scope.Fresh("message"))}, Type: &ast.Ellipsis{Elt: ident("string")}}}}
 	case info.base != nil:
 		sig, params = l.implicitParameters(info)
 	default:
 		sig = typemap.FuncOf(nil, typemap.Void)
 	}
-	if info.base == nil {
+	if info.base == nil && !info.cls.IsError() {
 		list = append(list, l.fieldInits(info)...)
 		list = append(list, prologue...)
 		list = append(list, l.parameterProperties(info)...)
@@ -355,6 +364,10 @@ func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 	switch {
 	case ctor != nil:
 		list = append(list, l.block(ctor.Body().AsBlock().Statements.Nodes, false)...)
+	case implicitError:
+		// constructor(message) { super(message); }
+		list = append(list, at(l, &ast.ExprStmt{X: l.errorInit(info, []ast.Expr{ident(params.List[0].Names[0].Name)}, true)}, info.decl))
+		list = append(list, l.fieldInits(info)...)
 	case info.base != nil:
 		// The implicit constructor: super(...args).
 		var args []ast.Expr
@@ -369,6 +382,11 @@ func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 	alloc := []ast.Stmt{at(l, assignStmt(ident(thisName), token.ASSIGN, &ast.UnaryExpr{Op: token.AND, X: &ast.CompositeLit{Type: cls.TypeName()}}), info.decl)}
 	if info.hier {
 		alloc = append(alloc, at(l, assignStmt(&ast.SelectorExpr{X: ident(thisName), Sel: ident(typemap.SelfField)}, token.ASSIGN, ident(thisName)), info.decl))
+	}
+	if cls.IsError() {
+		// rt.BindError(&this.Error, this, "C")
+		part := &ast.UnaryExpr{Op: token.AND, X: &ast.SelectorExpr{X: ident(thisName), Sel: ident(typemap.ErrorField)}}
+		alloc = append(alloc, at(l, &ast.ExprStmt{X: rtCall("BindError", part, ident(thisName), quote(cls.Name()))}, info.decl))
 	}
 	newType := func(params *ast.FieldList) *ast.FuncType {
 		return &ast.FuncType{Params: params, Results: &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(thisName)}, Type: l.goType(rep, pos)}}}}
@@ -388,6 +406,11 @@ func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 	}
 	newParams := &ast.FieldList{}
 	var args []ast.Expr
+	if implicitError {
+		newParams = &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(params.List[0].Names[0].Name)}, Type: &ast.Ellipsis{Elt: ident("string")}}}}
+		params = &ast.FieldList{}
+		args = []ast.Expr{ident(newParams.List[0].Names[0].Name)}
+	}
 	for i, f := range params.List {
 		nf := &ast.Field{Type: l.goType(sig.Params()[l.paramIndex(params, i)], pos)}
 		for _, n := range f.Names {
@@ -401,6 +424,9 @@ func (l *lowerer) constructorDecls(info *classInfo) []ast.Decl {
 		newParams.List = append(newParams.List, nf)
 	}
 	call := &ast.CallExpr{Fun: ident(info.init), Args: append([]ast.Expr{ident(thisName)}, args...)}
+	if implicitError {
+		call.Ellipsis = 1
+	}
 	body := append(alloc, at(l, &ast.ExprStmt{X: call}, pos), &ast.ReturnStmt{})
 	return append(out, at(l, &ast.FuncDecl{Name: ident(cls.ConstructorName()), Type: newType(newParams), Body: &ast.BlockStmt{List: body}}, pos))
 }
@@ -516,6 +542,14 @@ func (l *lowerer) thisValue(n *tsast.Node) value {
 // newClassObject lowers new C(…) of a class of the program: a call of its
 // constructor function, with the arguments as for a function call.
 func (l *lowerer) newClassObject(n *tsast.Node, info *classInfo) value {
+	if l.errorConstructor(info) {
+		// NewC(message...), as new Error(…) (see errorclasses.go).
+		args, ok := l.errorArgs(n.Arguments(), n)
+		if !ok {
+			return bad(classRep(info))
+		}
+		return value{x: &ast.CallExpr{Fun: l.classTDZ(ident(info.cls.ConstructorName()), info, n.Expression()), Args: args}, rep: classRep(info)}
+	}
 	sig, err := l.m.SignatureOf(l.c.ResolvedSignature(n))
 	if err != nil {
 		l.internal(n, "%v", err)
@@ -549,6 +583,9 @@ func (l *lowerer) classMember(n *tsast.Node) (*classInfo, typemap.Member, bool, 
 		info = l.classInfos[cls]
 	}
 	mem, ok := cls.Member(n.Name().Text(), static)
+	if !ok && !static && cls.IsError() && errorMemberNames[n.Name().Text()] {
+		return nil, typemap.Member{}, false, false // see errorClassMember
+	}
 	if !ok || info == nil {
 		l.internal(n, "the class %s has no member '%s'", cls.GoName(), n.Name().Text())
 		return nil, typemap.Member{}, false, false
@@ -648,6 +685,13 @@ func (l *lowerer) instanceOfClass(n *tsast.Node, info *classInfo) value {
 		return value{x: binary(&ast.CallExpr{Fun: ident(info.cls.CastName()), Args: []ast.Expr{x}}, token.NEQ, ident("nil")), rep: typemap.Bool}
 	case v.rep.Kind() == typemap.KindUnknown:
 		return value{x: &ast.CallExpr{Fun: &ast.IndexExpr{X: rtSel("InstanceOf"), Index: l.goType(classRep(info), n)}, Args: []ast.Expr{x}}, rep: typemap.Bool}
+	case isErrorRep(v.rep) && info.cls.IsError():
+		// An error, which may be the rt.Error inside an object of the
+		// class: asC(x.Self()) != nil.
+		v.x = x
+		e := l.errorRef(v, b.Left)
+		self := methodCall(operand(e.x, precPrimary), "Self")
+		return value{x: binary(&ast.CallExpr{Fun: ident(info.cls.CastName()), Args: []ast.Expr{self}}, token.NEQ, ident("nil")), rep: typemap.Bool}
 	case v.rep.Kind() == typemap.KindClass && v.rep.Class().Inherits(info.cls):
 		return value{x: binary(x, token.NEQ, ident("nil")), rep: typemap.Bool}
 	case v.rep.Kind() == typemap.KindNullish && v.rep.Elem().Kind() == typemap.KindClass && v.rep.Elem().Class().Inherits(info.cls):

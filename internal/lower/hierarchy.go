@@ -65,7 +65,10 @@ func (l *lowerer) linkClasses() {
 		}
 	}
 	for _, info := range l.classOrder {
-		info.hier = info.base != nil || len(info.children) > 0 || info.cls.Abstract()
+		// A subclass of Error is in a hierarchy even alone: a value of type
+		// Error, or a caught exception, may be one of its objects, which
+		// its cast function tells (see errorclasses.go).
+		info.hier = info.base != nil || len(info.children) > 0 || info.cls.Abstract() || info.cls.IsError()
 	}
 }
 
@@ -282,11 +285,22 @@ func isSuperStmt(n *tsast.Node) bool {
 // part, then the class's own field initializers and parameter properties.
 func (l *lowerer) superStmt(n *tsast.Node) []ast.Stmt {
 	info := l.ctor
-	if info == nil || info.base == nil {
+	if info == nil || info.base == nil && !info.cls.IsError() {
 		l.internal(n, "super(…) outside the constructor of a subclass")
 		return nil
 	}
 	call := skipParens(n.Expression())
+	if info.base == nil || l.errorConstructor(info.base) {
+		// The constructor of Error, directly or through implicit
+		// constructors (see errorclasses.go).
+		args, ok := l.errorArgs(call.Arguments(), call)
+		if !ok {
+			return nil
+		}
+		out := []ast.Stmt{at(l, &ast.ExprStmt{X: l.errorInit(info, args, false)}, n)}
+		out = append(out, l.fieldInits(info)...)
+		return append(out, l.parameterProperties(info)...)
+	}
 	sig, err := l.m.SignatureOf(l.c.ResolvedSignature(call))
 	if err != nil {
 		l.internal(n, "%v", err)

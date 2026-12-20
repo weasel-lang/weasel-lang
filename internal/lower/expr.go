@@ -169,6 +169,14 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 	}
 	conv, ok := typemap.Convert(declared, narrowed)
 	if !ok {
+		// A B | null | undefined (an rt.Nullish) narrowed to a subclass of
+		// B, or an Error | null | undefined to a subclass of Error.
+		if v, ok := l.convertClass(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
+			return v
+		}
+		if v, ok := l.convertError(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
+			return v
+		}
 		l.internal(id, "no conversion from the declared %s to the narrowed %s", declared, narrowed)
 		return bad(narrowed)
 	}
@@ -194,7 +202,10 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 		if w, ok := l.convertClass(v, to, node); ok {
 			return w
 		}
-		if involvesShape(to) {
+		if w, ok := l.convertError(v, to, node); ok {
+			return w
+		}
+		if involvesShape(to) || involvesClass(v.rep) {
 			l.rule5(node, v.rep, to)
 			return bad(to)
 		}
@@ -511,6 +522,13 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 			y = l.convert(y, asClass(y.rep, xc), b.Right)
 		}
 	}
+	// An error and an object of a subclass of Error: compare the rt.Error
+	// inside the object, which is the error if it is the same object.
+	if xc, yc := presentClass(x.rep), presentClass(y.rep); xc != nil && xc.IsError() && isErrorRep(y.rep) {
+		x = l.convert(x, asError(x.rep), b.Left)
+	} else if yc != nil && yc.IsError() && isErrorRep(x.rep) {
+		y = l.convert(y, asError(y.rep), b.Right)
+	}
 	switch {
 	case xLit && yLit:
 		same := loose || x.rep.Kind() == y.rep.Kind()
@@ -754,6 +772,10 @@ func (l *lowerer) toString(e *tsast.Node) value {
 		return value{x: rtCall("BoolToString", v.x), rep: typemap.String}
 	case typemap.KindError:
 		return value{x: methodCall(v.x, "String"), rep: typemap.String}
+	case typemap.KindClass:
+		if isErrorClass(v.rep) {
+			return value{x: methodCall(errorPart(v), "String"), rep: typemap.String}
+		}
 	}
 	l.internal(e, "converting a value of representation %s to a string", v.rep)
 	return bad(typemap.String)

@@ -18,6 +18,9 @@ import (
 //	e.message, e.name        e.Message, e.Name
 //	`${e}`, "x" + e          e.String()              (Error.prototype.toString)
 //
+// Subclasses of Error that the program declares are lowered in
+// errorclasses.go.
+//
 // rt.Throw never returns, but Go does not know that: a function with a
 // result whose end only throws gets the panic("unreachable") that Go
 // requires (see implicitReturn), and a case clause that ends in a throw
@@ -43,7 +46,9 @@ func (l *lowerer) throwStmt(n *tsast.Node) ast.Stmt {
 // to rt.InstanceOfError(x), rt.InstanceOfTypeError(x) or
 // rt.InstanceOfRangeError(x). x is a catch binding (Go any) or an error,
 // which may be nil: an *rt.Error in an any, which the runtime's checks
-// handle, nil included.
+// handle, nil included. An object of a subclass of Error, or an error that
+// may be null or undefined (an rt.Nullish), is passed as the *rt.Error that
+// may be nil (errorRef).
 func (l *lowerer) instanceOf(n *tsast.Node) value {
 	b := n.AsBinaryExpression()
 	right := skipParens(b.Right)
@@ -59,6 +64,9 @@ func (l *lowerer) instanceOf(n *tsast.Node) value {
 		return bad(typemap.Bool)
 	}
 	v := l.expr(b.Left)
+	if v.rep.Kind() == typemap.KindNullish || isErrorClass(v.rep) {
+		v = l.errorRef(v, b.Left)
+	}
 	if k := v.rep.Kind(); k != typemap.KindUnknown && k != typemap.KindError {
 		l.internal(b.Left, "'instanceof' on a value of representation %s", v.rep)
 		return bad(typemap.Bool)
@@ -109,6 +117,9 @@ func (l *lowerer) errorMember(n *tsast.Node) (value, bool) {
 	field := map[string]string{"message": "Message", "name": "Name"}[n.Name().Text()]
 	if field == "" {
 		return value{}, false
+	}
+	if v, ok := l.errorClassMember(n, field); ok {
+		return v, true
 	}
 	r, err := l.m.ValueOf(l.typeAt(n.Expression()))
 	if err != nil || r.Kind() != typemap.KindError {

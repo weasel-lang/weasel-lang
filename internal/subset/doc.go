@@ -41,7 +41,8 @@
 // blocks, WSL-T-0017; and of WSL-I-0005, data shapes, object literals and
 // property access, WSL-T-0031, printing objects, WSL-T-0032,
 // destructuring, object spread and optional chaining, WSL-T-0033,
-// classes, WSL-T-0034, and single inheritance, WSL-T-0035).
+// classes, WSL-T-0034, single inheritance, WSL-T-0035, and subclasses of
+// Error, WSL-T-0036).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -55,8 +56,8 @@
 //     undefined or a string that may be undefined: no message); any other
 //     'new' is not supported yet (WSL2002), nor are calling Error without
 //     'new', the options argument and spread arguments (WSL2003). Only an
-//     error can be thrown (WSL2002 for a string, a number or an error that
-//     may be undefined). message and name may be read, not written; stack
+//     error, or an object of a subclass of Error, can be thrown (WSL2002 for
+//     a string, a number or an error that may be undefined). message and name may be read, not written; stack
 //     and every other member are rejected (WSL2003). console.log and
 //     console.error of a value that holds an error are rejected (WSL2003),
 //     since Node.js prints its stack trace; an error may be a template
@@ -121,9 +122,9 @@
 //     all the same, as the narrowing may not hold);
 //   - classes (classes.go, WSL-T-0034): class declarations at the top
 //     level of the file (not in a function or block, WSL2002), named, not
-//     generic, extending at most a class the program declares, named by an
-//     identifier (not Error or another class of the library; implements
-//     clauses are tsc's alone), not
+//     generic, extending at most a class the program declares or Error,
+//     TypeError or RangeError, named by an identifier (not another class
+//     of the library; implements clauses are tsc's alone), not
 //     merged with an interface or namespace, and only where the program's
 //     class fields have JavaScript's semantics (useDefineForClassFields,
 //     target ES2022 or later). Members: fields (with or without an
@@ -180,6 +181,23 @@
 //     may override another (same kind, same Go representation, a
 //     redeclared field with an initializer) is the type mapping's decision,
 //     reported at the class (WSL2001);
+//   - subclasses of Error (errorclasses.go, WSL-T-0036): a class that
+//     extends Error, TypeError or RangeError, directly or through classes
+//     of the program, is a class like any other whose objects are errors:
+//     they may be thrown, narrowed with instanceof of the subclasses and of
+//     Error, TypeError and RangeError (also an error, or an error that may
+//     be null or undefined, with a subclass on the right), and used where
+//     an error is expected. message and name are read as an error's; the
+//     name may be assigned only by a statement this.name = … of a
+//     constructor of the class, outside arrow functions (isNameAssignment,
+//     WSL2003 elsewhere), and the early-this rule counts this.name and
+//     this.message as field accesses. Declaring an instance member named
+//     name, message, stack or cause is rejected (errorClassMembers,
+//     WSL2002). Where new C(…) or super(…) reaches Error's own constructor
+//     through implicit constructors (errorConstructorOf), the arguments are
+//     those of new Error(…) (errorArguments). Printing an object of such a
+//     class, alone or inside an array or object, is rejected as for errors
+//     (WSL2003);
 //   - names must refer to the program's own declarations, or to undefined,
 //     console, NaN and Infinity, the functions String, Number, parseInt,
 //     parseFloat, isNaN and isFinite as callees, or Math and Number as the

@@ -36,7 +36,9 @@ constructors and parameter properties, methods and `this`, arrow-function
 fields, getters and setters, static fields and methods, `#private` members,
 `instanceof` and printing as Node.js prints them, and single inheritance
 with `super`, overriding with virtual dispatch, abstract classes and
-methods, and JavaScript's construction order), to
+methods, and JavaScript's construction order, and subclasses of `Error`,
+`TypeError` and `RangeError` that can be thrown, caught, narrowed with
+`instanceof` and reported uncaught as Node.js reports them), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
@@ -124,8 +126,12 @@ unnoticed.
   1 and `Uncaught <name>: <message>` on standard error) must match Node.js's
   standard output and exit code exactly, and Node.js's standard error must
   contain the native report's name-and-message line (all of its lines, for a
-  message with line breaks) as a line of its own; the rest of standard error
-  (Node.js's source excerpt and stack trace) is not compared. A mismatch is
+  message with line breaks) as a line of its own. An error with properties
+  of its own (the fields of an object of a subclass of `Error`) is followed
+  in both reports by those properties in braces, after the stack trace or
+  the native position, and those lines must be identical too. The rest of
+  standard error (Node.js's source excerpt and stack trace) is not
+  compared. A mismatch is
   reported as `uncaught error differs`. Each program may run for 10 s (`-case-timeout`); a hang fails the
   case. Node.js major version 26 is required: if `node` is missing or another
   version, the test fails (`-node <path>` selects another binary). The
@@ -169,6 +175,37 @@ go test ./internal/harness -run 'TestConformance' -case-timeout 30s -node /path/
 `go test ./... -run Conformance` (or `Reject`, `Golden`) works too, but the
 flags above are defined only by `internal/harness`, so pass them with that
 package alone.
+
+## Known differences from Node.js
+
+weasel-ts behaves as Node.js does, or rejects the program at compile time
+([`WSL-V-0001`](.vloom/WSL-V-0001.md)). The differences that remain are
+listed here, each with a test that pins weasel's output.
+
+- **The stack trace of an uncaught exception.** A native program has no
+  JavaScript stack. Where Node.js prints the source line and the stack
+  frames of an uncaught error, weasel prints `Uncaught `, the same
+  name-and-message line, and `    at <file>:<line>` of the `throw`. Standard
+  output and the exit code (1) are the same; the conformance harness
+  compares the name-and-message line and the error's properties, not the
+  rest (see [Test corpus](#test-corpus)). Pinned by `TestRunUncaught` in
+  `rtsrc/rt` and `TestErrors` in `internal/lower`.
+- **An uncaught error whose fields hold a function or an error.** For an
+  uncaught object of a subclass of `Error`, Node.js lists the object's own
+  fields in braces after the stack trace, and weasel does too, exactly,
+  when every field of its class (and of the classes in its hierarchy) can
+  be printed. When a field holds a function or an error, or an object or
+  array that holds one, weasel reports the error without the property
+  block, where Node.js prints it: a nested error with its own JavaScript
+  stack trace, which a native program cannot produce (printing an error is
+  rejected for the same reason, WSL2003), and a function as
+  `[Function: name]` or `[Function (anonymous)]`, whose name depends on how
+  the function value was created at run time (an arrow function in a field
+  initializer is named after the field, one assigned with `this.f = …` is
+  anonymous), which Go function values do not carry. Standard output and
+  the exit code are the same. Pinned by `TestErrorSubclassUnprintableFields`
+  in `internal/lower`; the conformance harness reports such a program as
+  `uncaught error differs`.
 
 ## Usage
 

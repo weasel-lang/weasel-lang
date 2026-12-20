@@ -83,6 +83,25 @@ const (
 	// that may be: func() *D { if o := x; o != nil { return asD(o.self) };
 	// return nil }().
 	DowncastNullable
+	// ErrorUpcast: an object of a subclass of Error to *rt.Error, as
+	// &x.Error: the rt.Error that the root of its hierarchy embeds
+	// (WSL-T-0036). x is not nil.
+	ErrorUpcast
+	// ErrorUpcastNullable: ErrorUpcast of a value that may be nil, into a
+	// slot that may be: func() *rt.Error { if o := x; o != nil { return
+	// &o.Error }; return nil }().
+	ErrorUpcastNullable
+	// ErrorDowncast: an *rt.Error to an object of a subclass of Error, as
+	// asD(x.Self()): the object that the error is part of (rt.Error.Self),
+	// converted by the class's cast function. Rule 0, after the checker has
+	// narrowed the value to the subclass (x instanceof D). Self is nil-safe,
+	// and so is the cast, so x may be nil.
+	ErrorDowncast
+	// AssertClass: Go any (a catch binding of type unknown) to an object of
+	// a subclass of Error, as asD(x). Rule 0, after narrowing the binding
+	// with e instanceof D: the thrown value is the object itself (see
+	// rt.Throw).
+	AssertClass
 )
 
 var conversionNames = [...]string{
@@ -106,6 +125,11 @@ var conversionNames = [...]string{
 	UpcastNullable:   "upcast-nullable",
 	Downcast:         "downcast",
 	DowncastNullable: "downcast-nullable",
+
+	ErrorUpcast:         "error-upcast",
+	ErrorUpcastNullable: "error-upcast-nullable",
+	ErrorDowncast:       "error-downcast",
+	AssertClass:         "assert-class",
 }
 
 func (c Conversion) String() string {
@@ -158,6 +182,15 @@ func Convert(from, to Rep) (Conversion, bool) {
 		}
 	case from.Kind() == KindUnknown && to.Kind() == KindError:
 		return AssertError, true
+	case from.Kind() == KindUnknown && to.Kind() == KindClass && to.class.IsError():
+		return AssertClass, true
+	case from.Kind() == KindClass && to.Kind() == KindError && from.class.IsError():
+		if from.absent != KindInvalid && to.absent != KindInvalid {
+			return ErrorUpcastNullable, true
+		}
+		return ErrorUpcast, true
+	case from.Kind() == KindError && to.Kind() == KindClass && to.class.IsError():
+		return ErrorDowncast, true
 	case from.Kind() == KindClass && to.Kind() == KindClass:
 		nullable := from.absent != KindInvalid && to.absent != KindInvalid
 		switch {
@@ -253,6 +286,10 @@ func (m *Mapper) Conversion(from, to tsc.Type) (Conversion, error) {
 //	UpcastNullable    func() *B { if o := x; o != nil { return &o.B }; return nil }()
 //	Downcast          asD(x.self)
 //	DowncastNullable  func() *D { if o := x; o != nil { return asD(o.self) }; return nil }()
+//	ErrorUpcast       &x.Error
+//	ErrorUpcastNullable func() *rt.Error { if o := x; o != nil { return &o.Error }; return nil }()
+//	ErrorDowncast     asD(x.Self())
+//	AssertClass       asD(x)
 //
 // NoneOf, Nil, NullishNull and NullishUndefined drop x, which stands for an
 // absent value: the caller must not pass an x whose evaluation has side
@@ -295,11 +332,22 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 		return upcast(x, to.class)
 	case Downcast:
 		return downcast(x, to.class)
-	case UpcastNullable, DowncastNullable:
+	case ErrorUpcast:
+		return errorPart(x)
+	case ErrorDowncast:
+		return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{method(x, "Self")}}
+	case AssertClass:
+		return &ast.CallExpr{Fun: ast.NewIdent(to.class.CastName()), Args: []ast.Expr{x}}
+	case UpcastNullable, DowncastNullable, ErrorUpcastNullable:
 		o := ast.NewIdent("o")
-		conv := upcast(o, to.class)
-		if c == DowncastNullable {
+		var conv ast.Expr
+		switch c {
+		case UpcastNullable:
+			conv = upcast(o, to.class)
+		case DowncastNullable:
 			conv = downcast(o, to.class)
+		default:
+			conv = errorPart(o)
 		}
 		body := []ast.Stmt{
 			&ast.IfStmt{
@@ -319,6 +367,12 @@ func (c Conversion) Apply(x ast.Expr, to Rep) ast.Expr {
 // a subclass of b) that is b's struct.
 func upcast(x ast.Expr, b *Class) ast.Expr {
 	return &ast.UnaryExpr{Op: token.AND, X: &ast.SelectorExpr{X: primary(x), Sel: b.TypeName().(*ast.Ident)}}
+}
+
+// errorPart returns &x.Error, the rt.Error inside the object x of a
+// subclass of Error.
+func errorPart(x ast.Expr) ast.Expr {
+	return &ast.UnaryExpr{Op: token.AND, X: &ast.SelectorExpr{X: primary(x), Sel: ast.NewIdent(ErrorField)}}
 }
 
 // downcast returns asD(x.self): the object x (a pointer to the struct of a

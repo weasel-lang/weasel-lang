@@ -109,7 +109,7 @@ func init() {
 
 		// The conditional operator, with a condition tested for truthiness,
 		// and '??' on a value that may be undefined.
-		ast.KindNewExpression:         {conformance: "errors.wsl.ts uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts classes.wsl.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError, and of the program's classes
+		ast.KindNewExpression:         {conformance: "errors.wsl.ts uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts classes.wsl.ts error_subclass.wsl.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError, and of the program's classes
 		ast.KindConditionalExpression: {conformance: "conditional.wsl.ts truthiness.wsl.ts", check: (*validator).conditional},
 		ast.KindQuestionToken:         {conformance: "conditional.wsl.ts"},
 		ast.KindColonToken:            {conformance: "conditional.wsl.ts"},
@@ -118,7 +118,7 @@ func init() {
 		// instanceof, of a catch binding or an error, with Error, TypeError
 		// or RangeError, and of a catch binding or a class instance with
 		// its class (see instanceOf).
-		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts class_types.wsl.ts"},
+		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts class_types.wsl.ts error_subclass_catch.wsl.ts"},
 
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
@@ -153,10 +153,10 @@ func init() {
 		ast.KindCaseBlock:               {conformance: "switch.wsl.ts"},
 		ast.KindCaseClause:              {conformance: "switch.wsl.ts", check: (*validator).caseClause},
 		ast.KindDefaultClause:           {conformance: "switch.wsl.ts", check: (*validator).caseClause},
-		ast.KindReturnStatement:         {conformance: "functions.wsl.ts try_catch.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts", check: (*validator).returnStatement},                                                 // not out of a finally block
-		ast.KindThrowStatement:          {conformance: "uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts never.wsl.ts try_catch.wsl.ts", check: (*validator).throwStatement}, // of Error, TypeError and RangeError, and rethrowing a catch binding
-		ast.KindTryStatement:            {conformance: "try_catch.wsl.ts try_finally.wsl.ts try_nested.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts"},                                                                  // with no return, break or continue out of its finally block (see leavesFinally)
-		ast.KindCatchClause:             {conformance: "try_catch.wsl.ts try_nested.wsl.ts instanceof.wsl.ts", check: (*validator).catchClause},                                                                           // with or without a binding
+		ast.KindReturnStatement:         {conformance: "functions.wsl.ts try_catch.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts", check: (*validator).returnStatement},                                                                                                            // not out of a finally block
+		ast.KindThrowStatement:          {conformance: "uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts never.wsl.ts try_catch.wsl.ts error_subclass_catch.wsl.ts uncaught_subclass_named.wsl.ts", check: (*validator).throwStatement}, // of Error, TypeError and RangeError and their subclasses, and rethrowing a catch binding
+		ast.KindTryStatement:            {conformance: "try_catch.wsl.ts try_finally.wsl.ts try_nested.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts"},                                                                                                                             // with no return, break or continue out of its finally block (see leavesFinally)
+		ast.KindCatchClause:             {conformance: "try_catch.wsl.ts try_nested.wsl.ts instanceof.wsl.ts", check: (*validator).catchClause},                                                                                                                                      // with or without a binding
 
 		// Functions.
 		ast.KindFunctionDeclaration: {conformance: "functions.wsl.ts closures.wsl.ts sum.wsl.ts", check: (*validator).function},
@@ -203,7 +203,7 @@ func init() {
 		// Classes without inheritance (see classes.go): fields, parameter
 		// properties, a constructor, methods, accessors, static fields and
 		// methods, private names, and 'this'.
-		ast.KindClassDeclaration:      {conformance: "classes.wsl.ts class_order.wsl.ts class_types.wsl.ts class_print.wsl.ts class_inherit.wsl.ts class_inherit_types.wsl.ts", check: (*validator).classDeclaration},
+		ast.KindClassDeclaration:      {conformance: "classes.wsl.ts class_order.wsl.ts class_types.wsl.ts class_print.wsl.ts class_inherit.wsl.ts class_inherit_types.wsl.ts error_subclass.wsl.ts", check: (*validator).classDeclaration},
 		ast.KindPropertyDeclaration:   {conformance: "classes.wsl.ts class_order.wsl.ts class_private.wsl.ts", check: (*validator).propertyDeclaration},
 		ast.KindConstructor:           {conformance: "classes.wsl.ts class_order.wsl.ts", check: (*validator).constructorDeclaration},
 		ast.KindMethodDeclaration:     {conformance: "classes.wsl.ts class_private.wsl.ts class_statics.wsl.ts", check: (*validator).methodDeclaration},
@@ -221,7 +221,7 @@ func init() {
 		// in the constructor, super.m(…) and super.x, overriding, and
 		// abstract classes and methods.
 		// The extends clause itself is checked by classDeclaration.
-		ast.KindSuperKeyword:    {conformance: "class_inherit.wsl.ts class_inherit_order.wsl.ts class_abstract.wsl.ts", check: (*validator).superKeyword},
+		ast.KindSuperKeyword:    {conformance: "class_inherit.wsl.ts class_inherit_order.wsl.ts class_abstract.wsl.ts error_subclass.wsl.ts", check: (*validator).superKeyword},
 		ast.KindAbstractKeyword: {conformance: "class_abstract.wsl.ts", check: (*validator).memberModifier},
 		ast.KindOverrideKeyword: {conformance: "class_inherit.wsl.ts class_inherit_print.wsl.ts class_inherit_types.wsl.ts", check: (*validator).memberModifier},
 	}

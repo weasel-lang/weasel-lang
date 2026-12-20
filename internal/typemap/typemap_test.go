@@ -1185,3 +1185,91 @@ class Leaf extends Mid {
 		t.Errorf("Upcast: %s", got)
 	}
 }
+
+func TestErrorSubclass(t *testing.T) {
+	p := load(t, `
+class NotFound extends Error {
+    Error = 1;
+    code = 404;
+}
+class Gone extends NotFound {}
+class Bad extends TypeError {}
+class Point { x = 1; }
+declare const u: Gone | TypeError;
+declare const v: Gone | Bad;
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	nf, err := m.Of(typeOf("NotFound"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, _ := m.Of(typeOf("Gone"))
+	bad, _ := m.Of(typeOf("Bad"))
+	point, _ := m.Of(typeOf("Point"))
+	for _, tt := range []struct {
+		r    typemap.Rep
+		base string
+	}{{nf, "Error"}, {gone, "Error"}, {bad, "TypeError"}, {point, ""}} {
+		if got := tt.r.Class().ErrorBase(); got != tt.base || tt.r.Class().IsError() != (tt.base != "") {
+			t.Errorf("%s: ErrorBase %q, want %q", tt.r.Class().Name(), got, tt.base)
+		}
+	}
+	if gone.Class().Base() != nf.Class() || nf.Class().Base() != nil {
+		t.Errorf("the chain of bases is wrong")
+	}
+	// The field named Error does not take the embedded rt.Error's name.
+	if f := nf.Class().Fields(); len(f) != 2 || f[0].GoName == typemap.ErrorField {
+		t.Errorf("NotFound's fields: %+v", f)
+	}
+	structOf := func(r typemap.Rep) ast.Expr { return r.Class().GoDecl().Specs[0].(*ast.TypeSpec).Type }
+	decl := printed(t, structOf(nf))
+	if !strings.Contains(decl, "\trt.Error\n") || strings.Contains(printed(t, structOf(gone)), "rt.Error") {
+		t.Errorf("only the root embeds rt.Error:\n%s", decl)
+	}
+	// A union of an error class with an error type of the library is an
+	// error; of classes alone, not (yet).
+	if r, err := m.ValueOf(c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers("u")[0]))); err != nil || !r.Equal(typemap.Error) {
+		t.Errorf("Gone | TypeError = %v, %v; want *rt.Error", r, err)
+	}
+	if _, err := m.ValueOf(c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers("v")[0]))); err == nil {
+		t.Errorf("Gone | Bad has a representation")
+	}
+	for _, tt := range []struct {
+		from, to typemap.Rep
+		want     typemap.Conversion
+		ok       bool
+	}{
+		{gone, typemap.Error, typemap.ErrorUpcast, true},
+		{gone.OrAbsent(typemap.Undefined), typemap.Error.OrAbsent(typemap.Undefined), typemap.ErrorUpcastNullable, true},
+		{typemap.Error, gone, typemap.ErrorDowncast, true},
+		{typemap.Error.OrAbsent(typemap.Null), gone.OrAbsent(typemap.Null), typemap.ErrorDowncast, true},
+		{typemap.Unknown, gone, typemap.AssertClass, true},
+		{point, typemap.Error, 0, false},
+		{typemap.Unknown, point, 0, false},
+	} {
+		if got, ok := typemap.Convert(tt.from, tt.to); ok != tt.ok || ok && got != tt.want {
+			t.Errorf("Convert(%s, %s) = %v, %v; want %v, %v", tt.from.Describe(), tt.to.Describe(), got, ok, tt.want, tt.ok)
+		}
+	}
+	gone.Class().SetCastName("asGone")
+	for _, tt := range []struct {
+		conv typemap.Conversion
+		to   typemap.Rep
+		want string
+	}{
+		{typemap.ErrorUpcast, typemap.Error, "&g.Error"},
+		{typemap.ErrorDowncast, gone, "asGone(g.Self())"},
+		{typemap.AssertClass, gone, "asGone(g)"},
+	} {
+		if got := printed(t, tt.conv.Apply(ast.NewIdent("g"), tt.to)); got != tt.want {
+			t.Errorf("%v: %s, want %s", tt.conv, got, tt.want)
+		}
+	}
+	if got := printed(t, typemap.ErrorUpcastNullable.Apply(ast.NewIdent("g"), typemap.Error.OrAbsent(typemap.Undefined))); !strings.Contains(got, "return &o.Error") {
+		t.Errorf("ErrorUpcastNullable: %s", got)
+	}
+}

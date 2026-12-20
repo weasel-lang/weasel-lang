@@ -1538,3 +1538,42 @@ console.log(xs);
 	lacks(t, src, "func asBase(", "func initLeaf(")
 	wantOutput(t, source, "16 2\n12 0\n[ Leaf { n: 5, extra: 2 }, Mid { n: 1, extra: 2 } ]\n")
 }
+
+// TestErrorSubclassUnprintableFields pins weasel's uncaught report of an
+// object of a subclass of Error whose fields cannot be printed (WSL-T-0036,
+// a known difference from Node.js listed in README.md): a field holding a
+// function or an error. Node.js lists the error's own properties after
+// its stack, a function as [Function: f] and an error with its JavaScript
+// stack trace; weasel reports the header and the position only, without
+// the property block, and exits with code 1 as Node.js does. A class
+// whose fields can all be printed gets the block (the contrast).
+func TestErrorSubclassUnprintableFields(t *testing.T) {
+	for _, tt := range []struct {
+		name, class, stderr string
+	}{
+		{"function field", `class E extends Error {
+    code = 1;
+    f = (n: number): number => n * 2;
+}`, "Uncaught E [Error]: boom\n    at main.wsl.ts:5\n"},
+		{"error field", `class E extends Error {
+    constructor(message: string, public inner: Error) {
+        super(message);
+        this.name = "Wrapped";
+    }
+}`, "Uncaught Wrapped: boom\n    at main.wsl.ts:7\n"},
+		{"printable fields", `class E extends Error {
+    code = 1;
+    tags = ["a"];
+}`, "Uncaught E [Error]: boom\n    at main.wsl.ts:5 {\n  code: 1,\n  tags: [ 'a' ]\n}\n"},
+	} {
+		args := `"boom"`
+		if strings.Contains(tt.class, "inner") {
+			args = `"boom", new TypeError("inner")`
+		}
+		source := tt.class + "\nthrow new E(" + args + ");\n"
+		stdout, stderr, code := run(t, source)
+		if code != 1 || stdout != "" || stderr != tt.stderr {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 1, stderr %q", tt.name, code, stdout, stderr, tt.stderr)
+		}
+	}
+}

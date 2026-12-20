@@ -112,6 +112,19 @@
 // which generated code acts on after the call. An exception that nothing
 // catches reaches Main, which reports it as "Uncaught <name>: <message>",
 // with its position, and exits with UncaughtExitCode, 1, as Node.js does.
+// A subclass of Error that the program declares embeds Error in its
+// struct: its constructor binds the Error to the object (BindError) and
+// initializes it where JavaScript runs Error's constructor (InitError,
+// InitTypeError, InitRangeError); Self returns the object from its Error,
+// and Throw throws the object itself. Its uncaught report is Node.js's:
+// the header names the class where the name is still the inherited one
+// ("NotFound [Error]: gone"), and the object's fields follow the position
+// in braces, as Node.js lists an error's own properties after its stack.
+// One difference remains: a class with a field that the program cannot
+// print (a function, an error, or an object or array holding one) is
+// reported without its properties, where Node.js lists them (see
+// uncaughtReport, and "Known differences from Node.js" in README.md); the
+// conformance harness reports that as a mismatch.
 // The panics stay on the goroutine that throws, so Try works on any
 // goroutine. The runtime throws itself where JavaScript's library does and
 // the subset can reproduce the exception exactly: the RangeErrors of

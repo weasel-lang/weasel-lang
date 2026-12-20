@@ -32,13 +32,16 @@ func (v *validator) isError(t tsc.Type) bool {
 }
 
 // holdsError reports whether a value of type t is or holds an error: an
-// error type, one that may be null or undefined, or an array of such.
+// error type or a subclass of Error, one that may be null or undefined, or
+// an array of such.
 func (v *validator) holdsError(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
 	for err == nil {
-		switch r.Kind() {
-		case typemap.KindError:
+		switch {
+		case r.Kind() == typemap.KindError, r.Kind() == typemap.KindClass && r.Class().IsError():
 			return true
+		}
+		switch r.Kind() {
 		case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
 			r = r.Elem()
 			continue
@@ -48,7 +51,7 @@ func (v *validator) holdsError(t tsc.Type) bool {
 	return false
 }
 
-// throwStatement allows throw e where e is an error (see isError), or a
+// throwStatement allows throw e where e is an error (see isErrorValue), or a
 // catch binding of type unknown, which is rethrown (its reference is
 // checked by catchBindingReference). Throwing any other value, a string, a
 // number or an error that may be undefined, is not supported yet: it waits
@@ -60,8 +63,8 @@ func (v *validator) throwStatement(n *ast.Node) bool {
 	if v.since(m) {
 		return false
 	}
-	if t := v.typeOf(e); t.Kind() != tsc.KindUnknown && !v.isError(t) && !v.anyIn(t) {
-		v.report(diag.UnsupportedSyntax, e, "Throwing a value of type '%s' is not supported yet: only Error, TypeError and RangeError values can be thrown, as in 'throw new Error(\"…\")'.", v.str(t))
+	if t := v.typeOf(e); t.Kind() != tsc.KindUnknown && !v.isErrorValue(t) && !v.anyIn(t) {
+		v.report(diag.UnsupportedSyntax, e, "Throwing a value of type '%s' is not supported yet: only Error, TypeError and RangeError values, and objects of their subclasses, can be thrown, as in 'throw new Error(\"…\")'.", v.str(t))
 	}
 	return false
 }
@@ -90,32 +93,7 @@ func (v *validator) newExpression(n *ast.Node) bool {
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
 	}
-	args := n.Arguments()
-	for i, a := range args {
-		switch {
-		case a.Kind == ast.KindSpreadElement:
-			v.report(diag.UnsupportedLibrary, a, "A spread argument to 'new %s' is not supported yet.", name)
-			return false
-		case i > 0:
-			v.report(diag.UnsupportedLibrary, a, "The options argument of 'new %s' (an error's cause) is not supported yet: pass the message only.", name)
-			return false
-		}
-	}
-	if len(args) == 0 {
-		return false
-	}
-	m := v.mark()
-	v.walk(args[0])
-	if v.since(m) {
-		return false
-	}
-	t := v.typeOf(args[0])
-	if v.anyIn(t) {
-		return false
-	}
-	if r, err := v.m.ValueOf(t); err != nil || !isMessage(r) {
-		v.report(diag.UnsupportedLibrary, args[0], "A message of type '%s' for 'new %s' is not supported yet: it must be a string, or undefined for none.", v.str(t), name)
-	}
+	v.errorArguments(n.Arguments(), "new "+name)
 	return false
 }
 

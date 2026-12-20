@@ -61,7 +61,7 @@ func (v *validator) catchBindingReference(n *ast.Node) bool {
 	}
 	t := v.typeOf(n)
 	if t.Kind() != tsc.KindUnknown {
-		if v.isError(t) {
+		if v.isErrorValue(t) {
 			return true
 		}
 		return v.reject(n, "The catch binding '%s' narrowed to the type '%s' is not supported yet: narrow it with 'instanceof Error', 'instanceof TypeError' or 'instanceof RangeError'.", n.Text(), v.str(t))
@@ -110,7 +110,7 @@ func (v *validator) instanceOf(n *ast.Node) bool {
 	if t.Kind() == tsc.KindUnknown {
 		return false // a catch binding, checked as a reference
 	}
-	if r, err := v.m.ValueOf(t); (err != nil || r.Kind() != typemap.KindError) && !v.anyIn(t) {
+	if r, err := v.m.ValueOf(t); (err != nil || r.Kind() != typemap.KindError && !isErrorClassRep(r)) && !v.anyIn(t) {
 		v.report(diag.UnsupportedSyntax, b.Left, "'instanceof' on a value of type '%s' is not supported yet: its left operand must be a caught exception or an error.", v.str(t))
 	}
 	return false

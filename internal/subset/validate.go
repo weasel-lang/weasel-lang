@@ -182,6 +182,10 @@ func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 		return true
 	case typemap.KindClass:
 		c := r.Class()
+		if c.IsError() {
+			// Node.js prints an error with its stack trace.
+			return false
+		}
 		if seen[c] {
 			return true
 		}

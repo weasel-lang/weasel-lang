@@ -188,7 +188,9 @@ func (v *validator) superKeyword(n *ast.Node) bool {
 // subclass's field initializers right after it as JavaScript does. No
 // statement before it may return: JavaScript throws a ReferenceError for a
 // derived constructor that returns without calling super. The arguments
-// are checked as a call's.
+// are checked as a call's, or as those of new Error(…) where the call runs
+// Error's own constructor: in a class that extends Error, TypeError or
+// RangeError, or through implicit constructors (errorConstructorOf).
 func (v *validator) superCall(n, call, member *ast.Node, arrows []*ast.Node) bool {
 	stmt := call.Parent
 	for stmt != nil && stmt.Kind == ast.KindParenthesizedExpression {
@@ -208,6 +210,12 @@ func (v *validator) superCall(n, call, member *ast.Node, arrows []*ast.Node) boo
 		if r := findReturn(s); r != nil {
 			v.reject(r, "A 'return' before 'super(…)' is not supported: JavaScript throws a ReferenceError when a subclass's constructor returns without calling 'super'.")
 		}
+	}
+	cls := v.enclosingClass(n)
+	base, _ := v.c.BaseClass(cls)
+	if _, ok := v.errorConstructorOf(base); ok || isErrorConstructor(base) {
+		v.errorArguments(call.Arguments(), "super")
+		return false
 	}
 	v.walkAll(call.Arguments())
 	return false

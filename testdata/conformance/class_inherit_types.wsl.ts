@@ -39,6 +39,9 @@ for (let i = 0; i < 3; i++) {
     if (x instanceof B) {
         console.log("a B", x.who());
     }
+    if (z instanceof B) {
+        console.log("z is a B", z.who());
+    }
     z = x;
     console.log(z === x, z === y);
 }

@@ -62,18 +62,38 @@ func TestUncaughtReport(t *testing.T) {
 		stderr string
 		code   int
 		want   []string // nil: not an uncaught exception
+		props  []string
 	}{
-		{"Uncaught TypeError: boom\n    at main.wsl.ts:3\n", 1, []string{"TypeError: boom"}},
-		{"Uncaught Error\n", 1, []string{"Error"}},
-		{"Uncaught RangeError: multi\nline\n    at main.wsl.ts:1\n", 1, []string{"RangeError: multi", "line"}},
-		{"Uncaught x\nwarning\nUncaught TypeError: boom\n    at main.wsl.ts:3\n", 1, []string{"TypeError: boom"}},
-		{"Uncaught TypeError: boom\n    at main.wsl.ts:3\n", 70, nil},
-		{"weasel: runtime error: boom\n", 1, nil},
-		{"", 1, nil},
+		{"Uncaught TypeError: boom\n    at main.wsl.ts:3\n", 1, []string{"TypeError: boom"}, nil},
+		{"Uncaught Error\n", 1, []string{"Error"}, nil},
+		{"Uncaught RangeError: multi\nline\n    at main.wsl.ts:1\n", 1, []string{"RangeError: multi", "line"}, nil},
+		{"Uncaught x\nwarning\nUncaught TypeError: boom\n    at main.wsl.ts:3\n", 1, []string{"TypeError: boom"}, nil},
+		{"Uncaught TypeError: boom\n    at main.wsl.ts:3\n", 70, nil, nil},
+		{"weasel: runtime error: boom\n", 1, nil, nil},
+		{"", 1, nil, nil},
+		{"Uncaught NotFound [Error]: gone\n    at main.wsl.ts:3 {\n  code: 404,\n  at: { x: 1 }\n}\n", 1, []string{"NotFound [Error]: gone"}, []string{"  code: 404,", "  at: { x: 1 }", "}"}},
+		{"Uncaught <ref *1> E: two\nlines\n    at main.wsl.ts:3 {\n  me: [Circular *1]\n}\n", 1, []string{"<ref *1> E: two", "lines"}, []string{"  me: [Circular *1]", "}"}},
 	} {
-		got, ok := uncaughtReport(&Outcome{Stderr: tt.stderr, ExitCode: tt.code})
-		if ok != (tt.want != nil) || !slices.Equal(got, tt.want) {
-			t.Errorf("uncaughtReport(%q, %d) = %q, %v; want %q", tt.stderr, tt.code, got, ok, tt.want)
+		got, props, ok := uncaughtReport(&Outcome{Stderr: tt.stderr, ExitCode: tt.code})
+		if ok != (tt.want != nil) || !slices.Equal(got, tt.want) || !slices.Equal(props, tt.props) {
+			t.Errorf("uncaughtReport(%q, %d) = %q, %q, %v; want %q, %q", tt.stderr, tt.code, got, props, ok, tt.want, tt.props)
+		}
+	}
+}
+
+func TestNodeProperties(t *testing.T) {
+	frames := "file:///x.js:3\nthrow new E();\n^\n\nE [Error]: gone\n    at file:///x.js:3:7\n    at node:internal/main/run_main_module:33:47"
+	for _, tt := range []struct {
+		stderr string
+		want   []string
+	}{
+		{frames + "\n\nNode.js v26.15.1\n", nil},
+		{frames + " {\n  code: 404\n}\n\nNode.js v26.15.1\n", []string{"  code: 404", "}"}},
+		{"TypeError: boom\n", nil},
+		{"", nil},
+	} {
+		if got := nodeProperties(tt.stderr); !slices.Equal(got, tt.want) {
+			t.Errorf("nodeProperties(%q) = %q; want %q", tt.stderr, got, tt.want)
 		}
 	}
 }
@@ -92,6 +112,37 @@ func TestLimitLines(t *testing.T) {
 	} {
 		if got := limitLines(tt.s, tt.n); got != tt.want {
 			t.Errorf("limitLines(%q, %d) = %q, want %q", tt.s, tt.n, got, tt.want)
+		}
+	}
+}
+
+func TestCompareUncaughtProperties(t *testing.T) {
+	node := func(header, props string) string {
+		s := "file:///x.js:3\nthrow new E();\n^\n\n" + header + "\n    at file:///x.js:3:7\n    at node:internal/main/run_main_module:33:47"
+		if props != "" {
+			s += " {\n" + props + "\n}"
+		}
+		return s + "\n\nNode.js v26.15.1\n"
+	}
+	for _, tt := range []struct {
+		name, native, node string
+		differs            bool
+	}{
+		{"no properties", "Uncaught E [Error]: gone\n    at main.wsl.ts:3\n", node("E [Error]: gone", ""), false},
+		{"same properties", "Uncaught E [Error]: gone\n    at main.wsl.ts:3 {\n  code: 404\n}\n", node("E [Error]: gone", "  code: 404"), false},
+		{"different value", "Uncaught E [Error]: gone\n    at main.wsl.ts:3 {\n  code: 404\n}\n", node("E [Error]: gone", "  code: 410"), true},
+		{"only node", "Uncaught E [Error]: gone\n    at main.wsl.ts:3\n", node("E [Error]: gone", "  code: 404"), true},
+		{"only native", "Uncaught E [Error]: gone\n    at main.wsl.ts:3 {\n  code: 404\n}\n", node("E [Error]: gone", ""), true},
+		{"header differs", "Uncaught E: gone\n    at main.wsl.ts:3\n", node("E [Error]: gone", ""), true},
+	} {
+		res := &Result{Reference: &Outcome{Stderr: tt.node, ExitCode: 1}}
+		report, props, ok := uncaughtReport(&Outcome{Stderr: tt.native, ExitCode: 1})
+		if !ok {
+			t.Fatalf("%s: no uncaught report in %q", tt.name, tt.native)
+		}
+		compareUncaught(res, report, props)
+		if res.Has(UncaughtDiffers) != tt.differs {
+			t.Errorf("%s: uncaught error differs = %v, want %v: %v", tt.name, res.Has(UncaughtDiffers), tt.differs, res.Problems)
 		}
 	}
 }

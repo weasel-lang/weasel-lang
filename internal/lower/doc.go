@@ -407,6 +407,20 @@
 // class of a printed hierarchy gets JSSelf, so that the runtime prints and
 // identifies a base part as the whole object.
 //
+// Subclasses of Error (errorclasses.go, WSL-T-0036) are classes of a
+// hierarchy, even alone, whose root embeds rt.Error. NewC binds it to the
+// object and its class's name (rt.BindError), and super(m) at the root, or
+// the implicit constructor of a class whose constructor and bases' are all
+// implicit (NewC(message ...string)), is rt.InitError(&this.Error, m) (or
+// InitTypeError, InitRangeError). An object flows into an Error slot as
+// &x.Error, and back with asC(e.Self()); a caught value, which rt.Throw
+// makes the object itself, narrows with asC(e). message and name read
+// x.Error.Message and x.Error.Name, this.name = v in a constructor assigns
+// x.Error.Name, and `${e}` is x.Error.String(). The hierarchies whose
+// fields can all be printed get print tables, so that rt.Main reports an
+// uncaught object with its properties as Node.js does
+// (reportErrorClasses).
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

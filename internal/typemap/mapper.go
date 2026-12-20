@@ -258,9 +258,10 @@ func (m *Mapper) union(t tsc.Type) result {
 		return m.unsupported(t, "")
 	case len(rest) == 1:
 		base = m.of(rest[0])
-	case allErrors(rest):
+	case m.allErrors(rest):
 		// TypeError | RangeError, as the type of c ? new TypeError(…) :
-		// new RangeError(…).
+		// new RangeError(…), or NotFound | TypeError with a subclass of
+		// Error, which flows in as the rt.Error inside it.
 		base = result{rep: Error}
 	default:
 		prim, ok := primitiveOfAll(rest)
@@ -448,12 +449,23 @@ func IsErrorType(t tsc.Type) bool {
 	return ok
 }
 
-// allErrors reports whether every type in ts is an error type.
-func allErrors(ts []tsc.Type) bool {
+// allErrors reports whether every type in ts is an error type (see
+// IsErrorType) or a subclass of Error that the program declares (see
+// Class.ErrorBase), and at least one is an error type. A union of classes
+// alone is not an error type: unions of classes are WSL-T-0038's.
+func (m *Mapper) allErrors(ts []tsc.Type) bool {
+	lib := false
 	for _, t := range ts {
-		if !IsErrorType(t) {
+		if IsErrorType(t) {
+			lib = true
+			continue
+		}
+		if sym := t.Symbol(); t.Kind() != tsc.KindObject || !sym.IsClass() || sym.IsInDeclarationFile() {
+			return false
+		}
+		if r := m.of(t); r.err != nil || r.rep.Kind() != KindClass || !r.rep.Class().IsError() {
 			return false
 		}
 	}
-	return true
+	return lib
 }

@@ -29,11 +29,128 @@ func TestNewError(t *testing.T) {
 	}
 }
 
-// subError stands for a later TypeScript subclass of TypeError, which embeds
+// subError stands for a TypeScript subclass of TypeError, which embeds
 // Error.
 type subError struct {
 	Error
 	extra int
+}
+
+// newSubError constructs a subError as generated code does: bound to the
+// object, then initialized as super(message) does.
+func newSubError(message ...string) *subError {
+	s := &subError{}
+	BindError(&s.Error, s, "SubError")
+	InitTypeError(&s.Error, message...)
+	return s
+}
+
+// subErrorObject is a subclass of Error with a field, which describes itself
+// to the runtime as generated code does for a class whose objects can be
+// printed.
+type subErrorObject struct {
+	Error
+	code float64
+	tags *Array[string]
+}
+
+var subErrorObjectType = ObjectType{Name: "NotFound", Props: []Prop{{Name: "code"}, {Name: "tags"}, {Name: "secret", Hidden: true}}}
+
+func (o *subErrorObject) JSObject() *ObjectType {
+	if o == nil {
+		return nil
+	}
+	return &subErrorObjectType
+}
+
+func (o *subErrorObject) JSProp(i int) any {
+	switch i {
+	case 0:
+		return o.code
+	case 1:
+		return o.tags
+	}
+	return "secret"
+}
+
+func TestErrorSubclass(t *testing.T) {
+	s := newSubError("bad")
+	if s.Name != "TypeError" || s.Message != "bad" || s.String() != "TypeError: bad" {
+		t.Errorf("subclass: name %q, message %q, String() %q", s.Name, s.Message, s.String())
+	}
+	if got := s.Error.Self(); got != any(s) {
+		t.Errorf("Self() = %v, want the object", got)
+	}
+	if got := NewError("e"); got.Self() != any(got) {
+		t.Errorf("Self() of a built-in error = %v, want the error", got.Self())
+	}
+	var nilErr *Error
+	if got := nilErr.Self(); got != nil {
+		t.Errorf("Self() of nil = %v, want nil", got)
+	}
+	if !InstanceOfTypeError(s) || InstanceOfRangeError(s) || AsError(s) != &s.Error {
+		t.Errorf("subclass of TypeError: InstanceOfTypeError %v, InstanceOfRangeError %v", InstanceOfTypeError(s), InstanceOfRangeError(s))
+	}
+	empty := newSubError()
+	if empty.Message != "" || empty.String() != "TypeError" {
+		t.Errorf("subclass without a message: %q", empty.String())
+	}
+	// Throwing the embedded Error throws the object.
+	r := recovered(func() { Throw(&s.Error) })
+	if th, ok := r.(*Thrown); !ok || th.Value != any(s) {
+		t.Errorf("Throw(&s.Error) panicked with %#v, want a *Thrown holding the object", r)
+	}
+	e := NewRangeError("r")
+	if th, ok := recovered(func() { Throw(e) }).(*Thrown); !ok || th.Value != any(e) {
+		t.Errorf("Throw of a built-in error did not throw it as it is")
+	}
+}
+
+func TestImproveStack(t *testing.T) {
+	for _, c := range []struct{ stack, constructor, name, want string }{
+		{"Error: gone", "NotFound", "Error", "NotFound [Error]: gone"},
+		{"Error", "NotFound", "Error", "NotFound [Error]"},
+		{"Error: a\nb", "NotFound", "Error", "NotFound [Error]: a\nb"},
+		{"TypeError: t", "Leaf", "TypeError", "Leaf [TypeError]: t"},
+		{"Error: m", "NotFoundError", "Error", "NotFoundError: m"},
+		{"TypeError", "StrictTypeError", "TypeError", "StrictTypeError"},
+		{"XError: m", "A", "XError", "A [XError]: m"},
+		{"AError: m", "A", "AError", "A [AError]: m"},
+		{"NotFound: gone", "Gone", "NotFound", "NotFound: gone"},
+		{"m", "A", "", "m"},
+		{"", "A", "", ""},
+		{"Error: m", "Error", "Error", "Error: m"},
+		{"RangeError: r", "RangeError", "RangeError", "RangeError: r"},
+		{"MyErrorish: m", "A", "MyError", "MyErrorish: m"},
+	} {
+		if got := improveStack(c.stack, c.constructor, c.name); got != c.want {
+			t.Errorf("improveStack(%q, %q, %q) = %q, want %q", c.stack, c.constructor, c.name, got, c.want)
+		}
+	}
+}
+
+func TestUncaughtReport(t *testing.T) {
+	plain := newSubError("")
+	named := newSubError("x")
+	named.Name = "Custom"
+	obj := &subErrorObject{code: 404, tags: NewArray("a", "b")}
+	BindError(&obj.Error, obj, "NotFound")
+	InitError(&obj.Error, "gone")
+	for _, c := range []struct {
+		desc string
+		v    any
+		pos  string
+		want string
+	}{
+		{"built-in", NewTypeError("t"), "main.wsl.ts:3", "TypeError: t\n    at main.wsl.ts:3"},
+		{"subclass, name kept", plain, "main.wsl.ts:1", "SubError [TypeError]\n    at main.wsl.ts:1"},
+		{"subclass, name changed", named, "", "Custom: x"},
+		{"properties", obj, "main.wsl.ts:9", "NotFound [Error]: gone\n    at main.wsl.ts:9 {\n  code: 404,\n  tags: [ 'a', 'b' ]\n}"},
+	} {
+		if got := uncaughtReport(asError(c.v), c.v, c.pos); got != c.want {
+			t.Errorf("%s: uncaughtReport = %q, want %q", c.desc, got, c.want)
+		}
+	}
 }
 
 func TestInstanceOf(t *testing.T) {

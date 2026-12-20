@@ -162,6 +162,15 @@
 // object of a subclass, it points at the C embedded in the subclass's
 // struct (see the Upcast and Downcast conversions).
 //
+// A class that extends the library's Error, TypeError or RangeError
+// (WSL-T-0036) has no base Class but an ErrorBase; the root of its
+// hierarchy embeds rt.Error (the member name Error is reserved for it), and
+// its objects are errors: they flow into a slot of type Error as the
+// rt.Error inside them (ErrorUpcast, &x.Error), and back where the checker
+// has narrowed an error to the class (ErrorDowncast, asC(x.Self())) or a
+// catch binding (AssertClass, asC(x)). A union of library error types and
+// such classes, at least one of the former, is *rt.Error.
+//
 // # Rule 0
 //
 // A variable is represented by its declared type, and each reference by its

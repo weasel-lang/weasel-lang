@@ -1,6 +1,9 @@
 package rt
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // errorKind says which built-in constructor created an Error.
 type errorKind uint8
@@ -12,19 +15,32 @@ const (
 )
 
 // Error is a JavaScript Error, TypeError or RangeError: a TypeScript value of
-// one of these types is an *Error. Generated code reads Name and Message,
-// which the subset does not let the program write.
+// one of these types is an *Error. Generated code reads Name and Message;
+// the subset lets the program write only the name, in the constructor of a
+// subclass (this.name = "NotFound").
 //
-// A later subclass of Error, written in TypeScript, will embed Error; the
-// InstanceOf checks already accept such a type.
+// A subclass of Error, TypeError or RangeError that the program declares
+// (WSL-T-0036) embeds Error in the struct of the root of its hierarchy:
+// type NotFound struct { rt.Error; … }. Its constructor binds the Error to
+// the object (BindError) and initializes it where the TypeScript
+// constructor calls super(message) (InitError, InitTypeError,
+// InitRangeError). A value of type Error that holds an object of a subclass
+// is a pointer to the Error inside it, from which Self returns the object;
+// Throw throws the object, so that a catch clause sees it as its own class,
+// and the InstanceOf checks accept it, as embedding promotes errorBase.
 type Error struct {
 	// Name is the error's name, "Error", "TypeError" or "RangeError" for
-	// the built-in constructors.
+	// the built-in constructors and the subclasses that do not assign it.
 	Name string
 	// Message is the error's message, "" when none was given.
 	Message string
 
 	kind errorKind
+	// self is the object of a subclass that embeds the Error, or nil for
+	// an error of a built-in constructor; class is the name of the
+	// object's class, as its constructor's name.
+	self  any
+	class string
 }
 
 // NewError returns new Error(message), or new Error() when message is left
@@ -47,11 +63,65 @@ func NewRangeError(message ...string) *Error {
 }
 
 func newError(kind errorKind, name string, message []string) *Error {
-	e := &Error{Name: name, kind: kind}
+	e := &Error{}
+	e.init(kind, name, message)
+	return e
+}
+
+// init sets the kind, the name and the message of e, as the constructor
+// Error, TypeError or RangeError does.
+func (e *Error) init(kind errorKind, name string, message []string) {
+	e.kind, e.Name, e.Message = kind, name, ""
 	if len(message) > 0 {
 		e.Message = message[0]
 	}
+}
+
+// InitError initializes e, the Error embedded in an object of a subclass of
+// Error, as super(message) does in the subclass's constructor: the name is
+// "Error", the name its prototype gives, and the message as for NewError.
+func InitError(e *Error, message ...string) { e.init(kindError, "Error", message) }
+
+// InitTypeError is InitError for a subclass of TypeError.
+func InitTypeError(e *Error, message ...string) { e.init(kindTypeError, "TypeError", message) }
+
+// InitRangeError is InitError for a subclass of RangeError.
+func InitRangeError(e *Error, message ...string) { e.init(kindRangeError, "RangeError", message) }
+
+// BindError binds e, the Error embedded in self, a new object of a subclass
+// of Error whose class is named class, to the object: Self returns self, and
+// an uncaught report names the class (see Main).
+func BindError(e *Error, self any, class string) {
+	e.self, e.class = self, class
+}
+
+// Self returns the object that holds e: the object of a subclass that e is
+// embedded in (see BindError), else e itself, or nil if e is nil. Generated
+// code converts it to a subclass with the subclass's cast function, which
+// gives nil for an object of another class.
+func (e *Error) Self() any {
+	switch {
+	case e == nil:
+		return nil
+	case e.self != nil:
+		return e.self
+	}
 	return e
+}
+
+// constructorName returns the name of the constructor of e's object: its
+// class, or the built-in constructor that created it.
+func (e *Error) constructorName() string {
+	if e.class != "" {
+		return e.class
+	}
+	switch e.kind {
+	case kindTypeError:
+		return "TypeError"
+	case kindRangeError:
+		return "RangeError"
+	}
+	return "Error"
 }
 
 // String returns the error as Error.prototype.toString formats it: the name
@@ -86,8 +156,9 @@ func asError(v any) *Error {
 // that embeds Error. It is the conversion of a caught value (Go any) that
 // InstanceOfError, InstanceOfTypeError or InstanceOfRangeError has accepted
 // to the *Error that its narrowed type is represented by; unlike the type
-// assertion v.(*Error), it also accepts a later subclass of Error, which
-// embeds it. It panics if v holds no error, which the narrowing rules out.
+// assertion v.(*Error), it also accepts an object of a subclass of Error,
+// which embeds it, and returns the Error inside it. It panics if v holds no
+// error, which the narrowing rules out.
 func AsError(v any) *Error {
 	if e := asError(v); e != nil {
 		return e
@@ -139,11 +210,16 @@ func (t *Thrown) Error() string {
 
 // Throw is the statement throw v: it panics with a *Thrown holding v and the
 // position of the innermost caller outside package rt, found as a trap finds
-// its position (see Trap.Pos).
+// its position (see Trap.Pos). An *Error that an object of a subclass
+// embeds is thrown as that object (see Error.Self), which is what a catch
+// clause receives.
 //
 // Go does not know that Throw never returns: where Go requires a
 // terminating statement after it, generated code must supply one.
 func Throw(v any) {
+	if e, ok := v.(*Error); ok && e != nil && e.self != nil {
+		v = e.self
+	}
 	panic(&Thrown{Value: v, Pos: callerPos()})
 }
 
@@ -259,4 +335,92 @@ func runFinally(finally func()) {
 		}()
 	}
 	panic(r)
+}
+
+// uncaughtDepth is the depth to which Node.js's report of an uncaught
+// exception shows the error's properties: util.inspect's, with depth
+// max(inspect.defaultOptions.depth, 5) (fatalExceptionStackEnhancers in
+// Node.js 26's lib/internal/errors.js).
+const uncaughtDepth = 5
+
+// uncaughtReport returns the report of the uncaught error e, thrown as v
+// (the object of a subclass that embeds e, or e) at pos, as Node.js prints
+// it with util.inspect, after its source excerpt, minus its stack frames:
+//
+//	<name>: <message>          the error's header (see improveStack)
+//	    at <pos>               in place of the stack frames
+//
+// followed, for an object of a subclass that has fields (its own
+// enumerable properties), by the properties in braces, one per line, as
+// util.inspect's formatRaw lays out an error's properties (the stack holds
+// line breaks, so they never share its line):
+//
+//	    at <pos> {
+//	  code: 404
+//	}
+//
+// The name, which an assignment this.name = … makes an own property, is
+// never among them: util.inspect leaves out a name that the stack shows,
+// and the stack always shows it. A subclass whose objects the program
+// cannot print (a field holds a function or an error, or an object or
+// array that does) has no table of its properties, and its report ends
+// with the position: a difference from Node.js, which prints them, an error
+// with its stack trace. So the error itself is never met again inside its
+// properties, which would print it as [Circular *1] and the header as
+// <ref *1> ….
+func uncaughtReport(e *Error, v any, pos string) string {
+	base := improveStack(e.String(), e.constructorName(), e.Name)
+	if pos != "" {
+		base += "\n    at " + pos
+	}
+	var o jsObject
+	switch x := v.(type) {
+	case Object:
+		t := x.JSObject()
+		if t == nil {
+			return base
+		}
+		o = jsObject{o: x, t: t}
+	default:
+		return base
+	}
+	props := o.props()
+	if len(props) == 0 {
+		return base
+	}
+	c := inspector{depth: uncaughtDepth, seen: []any{o.o}, currentDepth: 1}
+	output := make([]string, len(props))
+	for i, p := range props {
+		var s string
+		if _, ok := p.value.(UndefinedType); ok {
+			s = "undefined"
+		} else {
+			c.indentation += 2
+			s = c.value(p.value, 1)
+			c.indentation -= 2
+		}
+		output[i] = inspectKey(p.name) + ": " + s
+	}
+	return base + " {\n  " + strings.Join(output, ",\n  ") + "\n}"
+}
+
+// improveStack returns the header of an error's stack, stack (the error as
+// Error.prototype.toString formats it, with the name it has when the stack
+// is first read), as util.inspect shows it (improveStack in Node.js 26's
+// lib/internal/util/inspect.js): a name that ends in "Error" and is not the
+// name of the error's constructor gets the constructor's name before it,
+// as "NotFound [Error]: gone", or in its place where the constructor's name
+// contains it, as "NotFoundError: gone" for a class NotFoundError whose
+// name is "Error". Any other name, such as one that a subclass assigns
+// ("NotFound: gone"), is shown as it is.
+func improveStack(stack, constructor, name string) string {
+	n := len(name)
+	if !strings.HasSuffix(name, "Error") || !strings.HasPrefix(stack, name) ||
+		len(stack) != n && stack[n] != ':' && stack[n] != '\n' || name == constructor {
+		return stack
+	}
+	if strings.Contains(constructor, name) {
+		return constructor + stack[n:]
+	}
+	return constructor + " [" + name + "]" + stack[n:]
 }

@@ -244,6 +244,11 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 		return l.assignElement(n, op, lhs, rhs, asValue)
 
 	case tsast.KindPropertyAccessExpression:
+		if op == tsast.KindEqualsToken && !asValue {
+			if stmts, ok := l.nameAssignment(n, lhs, rhs); ok {
+				return stmts, value{}
+			}
+		}
 		if info, mem, static, ok := l.classMember(lhs); ok {
 			switch {
 			case static:

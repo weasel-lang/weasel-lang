@@ -67,6 +67,10 @@ type Class struct {
 	// records that generated code calls it.
 	cast     string
 	castUsed bool
+	// errorBase is "Error", "TypeError" or "RangeError" for a class that
+	// extends that class of the standard library (WSL-T-0036), "" for any
+	// other; see ErrorBase.
+	errorBase string
 }
 
 // Member is a member of a class: a field, a method or an accessor, static
@@ -110,6 +114,11 @@ const SelfField = "self"
 // SelfMethod is the method of the classes of a hierarchy that returns the
 // most-derived object (rt.SelfObject), which no member takes either.
 const SelfMethod = "JSSelf"
+
+// ErrorField is the name of the field of rt.Error that the root of a
+// hierarchy of subclasses of Error embeds (see Class.ErrorBase), which no
+// member takes.
+const ErrorField = "Error"
 
 // Name returns the class's name in TypeScript.
 func (c *Class) Name() string { return c.tsc.Name() }
@@ -174,8 +183,20 @@ func (c *Class) OwnMember(name string, static bool) (Member, bool) {
 	return Member{}, false
 }
 
-// Base returns the class that c extends, or nil.
+// Base returns the class that c extends, or nil: nil also for a class
+// that extends Error, TypeError or RangeError (see ErrorBase).
 func (c *Class) Base() *Class { return c.base }
+
+// ErrorBase returns "Error", "TypeError" or "RangeError" if c is a subclass
+// of that class of the standard library, directly or through classes of the
+// program, else "". The root of such a class's hierarchy embeds rt.Error
+// (ErrorField), and a value of the class is an error: it may be thrown, and
+// flows into a slot of type Error as the rt.Error inside it (ErrorUpcast).
+func (c *Class) ErrorBase() string { return c.Root().errorBase }
+
+// IsError reports whether c is a subclass of Error, TypeError or RangeError
+// (see ErrorBase).
+func (c *Class) IsError() bool { return c.ErrorBase() != "" }
 
 // Abstract reports whether c is an abstract class.
 func (c *Class) Abstract() bool { return c.abstract }
@@ -234,6 +255,9 @@ func (c *Class) GoDecl() *ast.GenDecl {
 	if c.base != nil {
 		st.Fields.List = append(st.Fields.List, &ast.Field{Type: c.base.TypeName()})
 	}
+	if c.errorBase != "" {
+		st.Fields.List = append(st.Fields.List, &ast.Field{Type: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent(ErrorField)}})
+	}
 	for _, f := range c.fields[c.own:] {
 		st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(f.GoName)}, Type: f.Rep.GoType()})
 	}
@@ -283,19 +307,23 @@ func (m *Mapper) class(t tsc.Type) result {
 		return result{err: err}
 	}
 	if bs, _ := m.c.BaseClass(sym); !bs.IsZero() {
-		if !bs.IsClass() || bs.ClassDeclaration() == nil || bs.IsInDeclarationFile() {
+		if name, ok := ErrorName(bs); ok {
+			c.errorBase = name
+		} else if !bs.IsClass() || bs.ClassDeclaration() == nil || bs.IsInDeclarationFile() {
 			return fail(&Unsupported{Subject: m.c.TypeToString(t), Reason: fmt.Sprintf("extending '%s' is not supported yet: a class can extend only a class that the program declares", bs.Name())})
 		}
-		r := m.of(m.c.DeclaredTypeOfSymbol(bs))
-		if r.err != nil {
-			u := m.because(t, r.err).err
-			u.Reason = fmt.Sprintf("its base class '%s' is not supported", bs.Name())
-			if r.err.Reason != "" {
-				u.Reason += ": " + r.err.Reason
+		if c.errorBase == "" {
+			r := m.of(m.c.DeclaredTypeOfSymbol(bs))
+			if r.err != nil {
+				u := m.because(t, r.err).err
+				u.Reason = fmt.Sprintf("its base class '%s' is not supported", bs.Name())
+				if r.err.Reason != "" {
+					u.Reason += ": " + r.err.Reason
+				}
+				return fail(u)
 			}
-			return fail(u)
+			c.base = r.rep.Class()
 		}
-		c.base = r.rep.Class()
 	}
 	accessors := map[string]int{} // the index in members of an accessor, by name
 	for _, cm := range m.c.ClassMembers(sym) {
@@ -387,6 +415,9 @@ func (m *Mapper) layout(c *Class) {
 		scope = names.NewScope(nil)
 		for _, n := range []string{ObjectMethod, PropMethod, OrderMethod, OrderField, SelfField, SelfMethod} {
 			scope.Reserve(n)
+		}
+		if c.errorBase != "" {
+			scope.Reserve(ErrorField)
 		}
 	} else {
 		scope = names.NewScope(c.base.scope)

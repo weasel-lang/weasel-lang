@@ -261,7 +261,7 @@ func (v *validator) condition(e *ast.Node) {
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an array is always truthy, even when it is empty, so the condition would always hold. Test its length instead, as in 'xs.length > 0'.", v.str(t))
 	case v.isFunction(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
-	case v.isError(t):
+	case v.isErrorValue(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an error is always truthy, so the condition would always hold.", v.str(t))
 	case v.isShape(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an object is always truthy, so the condition would always hold. Test an object only where it may be null or undefined.", v.str(t))
@@ -689,7 +689,7 @@ func loneSurrogate(s string) (rune, bool) {
 // literal placeholder.
 func (v *validator) templateSpan(n *ast.Node) bool {
 	e := n.AsTemplateSpan().Expression
-	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isError(t) && !v.anyIn(t) {
+	if t := v.typeOf(e); !v.isPrimitive(t) && !v.isErrorValue(t) && !v.anyIn(t) {
 		v.report(diag.UnsupportedSyntax, e, "A template literal placeholder of type '%s' is not supported yet: placeholders must be numbers, strings, booleans or errors.", v.str(t))
 	}
 	return true
@@ -717,7 +717,7 @@ func (v *validator) binary(n *ast.Node) bool {
 	case ast.KindPlusToken, ast.KindPlusEqualsToken:
 		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
 		numbers := v.isNumber(lt) && v.isNumber(rt)
-		concat := (v.isString(lt) || v.isString(rt)) && (v.isPrimitive(lt) || v.isError(lt)) && (v.isPrimitive(rt) || v.isError(rt))
+		concat := (v.isString(lt) || v.isString(rt)) && (v.isPrimitive(lt) || v.isErrorValue(lt)) && (v.isPrimitive(rt) || v.isErrorValue(rt))
 		if !numbers && !concat && !v.anyIn(lt, rt) {
 			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it adds numbers, or concatenates a string with a number, boolean, string or error.", text, v.str(lt), v.str(rt))
 		}
@@ -782,6 +782,14 @@ func (v *validator) samePresent(a, b tsc.Type) bool {
 		// An object of a class and one of its base class: the same object
 		// is both (the lowering compares the base's part).
 		return pa.Class().Inherits(pb.Class()) || pb.Class().Inherits(pa.Class())
+	}
+	if pa.Kind() == typemap.KindClass && pb.Kind() == typemap.KindError {
+		pa, pb = pb, pa
+	}
+	if pa.Kind() == typemap.KindError && pb.Kind() == typemap.KindClass {
+		// An error and an object of a subclass of Error: the lowering
+		// compares the rt.Error inside the object.
+		return pb.Class().IsError()
 	}
 	return pa.Equal(pb)
 }

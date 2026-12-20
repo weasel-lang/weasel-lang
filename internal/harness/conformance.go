@@ -213,10 +213,10 @@ func (cfg Config) compare(res *Result) {
 	if d := Diff("node (expected)", ref.Stdout, "native", nat.Stdout); d != "" {
 		res.add(StdoutDiffers, "%s", limitLines(d, maxReportLines))
 	}
-	report, uncaught := uncaughtReport(nat)
+	report, props, uncaught := uncaughtReport(nat)
 	switch {
 	case uncaught:
-		compareUncaught(res, report)
+		compareUncaught(res, report, props)
 	case nodeUncaught(ref):
 		res.add(UncaughtDiffers, "Node.js ended with an uncaught exception, the native program did not; Node.js's standard error:\n%s", limitLines(ref.Stderr, maxReportLines))
 		fallthrough
@@ -239,12 +239,17 @@ func (cfg Config) compare(res *Result) {
 // for each line of the message: Node.js prints a message that holds line
 // breaks as it is, over several lines.
 //
+// The report of an error with properties of its own (the fields of an
+// object of a subclass of Error) ends as Node.js's does: the position line
+// ends with " {", and the properties follow, one per line, then "}" (see
+// rt.Main). Those lines, after the position line, are returned as props.
+//
 // The report is taken to start at the last line of standard error that
 // begins with "Uncaught ". If the message itself holds such a line, only
 // what follows it is compared; no conformance case does that.
-func uncaughtReport(o *Outcome) ([]string, bool) {
+func uncaughtReport(o *Outcome) (report, props []string, ok bool) {
 	if o.ExitCode != uncaughtExitCode {
-		return nil, false
+		return nil, nil, false
 	}
 	lines := strings.Split(strings.TrimSuffix(o.Stderr, "\n"), "\n")
 	start := -1
@@ -254,34 +259,86 @@ func uncaughtReport(o *Outcome) ([]string, bool) {
 		}
 	}
 	if start < 0 {
-		return nil, false
+		return nil, nil, false
 	}
-	report := lines[start:]
-	if last := len(report) - 1; last > 0 && strings.HasPrefix(report[last], "    at ") {
-		report = report[:last]
+	report = lines[start:]
+	if at := lastFrame(report); at > 0 {
+		props = propertyLines(report, at)
+		report = report[:at]
 	}
 	report[0] = strings.TrimPrefix(report[0], uncaughtPrefix)
-	return report, true
+	return report, props, true
+}
+
+// lastFrame returns the index in lines of the last line that is a frame of
+// a stack trace ("    at …"), or -1. The lines of an error's properties,
+// which follow the stack trace, never start so: they are indented by two
+// spaces for each level, before a key and a colon, or a quoted string.
+func lastFrame(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "    at ") {
+			return i
+		}
+	}
+	return -1
+}
+
+// propertyLines returns the lines of an error's own properties that follow
+// the stack frame lines[at] if that ends with " {", up to the closing "}",
+// or nil if it does not.
+func propertyLines(lines []string, at int) []string {
+	if !strings.HasSuffix(lines[at], " {") {
+		return nil
+	}
+	return lines[at+1:]
+}
+
+// nodeProperties returns the lines of the error's own properties in
+// Node.js's report of an uncaught exception, o.Stderr (see propertyLines),
+// without the blank line and the version line that end the report.
+func nodeProperties(stderr string) []string {
+	lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
+	if n := len(lines); n >= 2 && strings.HasPrefix(lines[n-1], "Node.js v") && lines[n-2] == "" {
+		lines = lines[:n-2]
+	}
+	at := lastFrame(lines)
+	if at < 0 {
+		return nil
+	}
+	return propertyLines(lines, at)
 }
 
 // compareUncaught compares the run of a native program that ended with an
 // uncaught exception with Node.js's, beyond standard output and the exit
 // code, which must match exactly as for any program: Node.js's standard
 // error must hold the name and message of the native report (the lines of
-// uncaughtReport) as lines of their own, in sequence. The rest of standard
-// error, Node.js's source excerpt and stack trace and the native position,
-// is not compared; nor is what the program wrote to standard error before.
-func compareUncaught(res *Result, report []string) {
+// uncaughtReport) as lines of their own, in sequence, and the properties
+// that Node.js lists after the stack trace, for an error that has
+// properties of its own, must be those of the native report (props). The
+// rest of standard error, Node.js's source excerpt and stack trace and the
+// native position, is not compared; nor is what the program wrote to
+// standard error before.
+func compareUncaught(res *Result, report, props []string) {
 	ref := res.Reference
-	if containsLines(ref.Stderr, report) {
-		return
-	}
 	stderr := limitLines(ref.Stderr, maxReportLines)
 	if stderr == "" {
 		stderr = "(nothing)"
 	}
-	res.add(UncaughtDiffers, "the native program ended with the uncaught exception\n%s\nwhich Node.js's standard error does not report as a line of its own:\n%s",
-		strings.TrimSuffix(indent(strings.Join(report, "\n")), "\n"), stderr)
+	if !containsLines(ref.Stderr, report) {
+		res.add(UncaughtDiffers, "the native program ended with the uncaught exception\n%s\nwhich Node.js's standard error does not report as a line of its own:\n%s",
+			strings.TrimSuffix(indent(strings.Join(report, "\n")), "\n"), stderr)
+		return
+	}
+	if want := nodeProperties(ref.Stderr); !slices.Equal(want, props) {
+		text := func(lines []string) string {
+			if len(lines) == 0 {
+				return ""
+			}
+			return strings.Join(lines, "\n") + "\n"
+		}
+		d := Diff("node (expected)", text(want), "native", text(props))
+		res.add(UncaughtDiffers, "the properties of the uncaught error differ:\n%s", limitLines(d, maxReportLines))
+	}
 }
 
 // containsLines reports whether s holds want as whole lines, one after the

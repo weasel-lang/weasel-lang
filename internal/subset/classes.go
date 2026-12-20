@@ -45,7 +45,9 @@ var reservedMemberNames = map[string]string{
 }
 
 // classDeclaration checks a class declaration: at the top level of the
-// file, named, not generic, extending at most a class the program declares,
+// file, named, not generic, extending at most a class the program declares
+// or the library's Error, TypeError or RangeError (WSL-T-0036, whose
+// subclasses may not declare the members an error has, errorClassMembers),
 // named by an identifier (implements clauses are only checked by tsc, and
 // not walked), not merged with an interface or a namespace, in a program
 // whose class fields have JavaScript's semantics (useDefineForClassFields).
@@ -75,8 +77,10 @@ func (v *validator) classDeclaration(n *ast.Node) bool {
 			return v.reject(elem, "Extending a generic class is not supported yet.")
 		case !ast.IsIdentifier(e):
 			return v.reject(e, "A class can extend only a class named by an identifier, which the program declares at the top level.")
+		case isErrorConstructor(base):
+			// A subclass of Error, TypeError or RangeError (WSL-T-0036).
 		case !base.IsZero() && isLibrary(base):
-			return v.reject(e, "Extending '%s', which the library declares, is not supported yet: a class can extend only a class that the program declares.", e.Text())
+			return v.reject(e, "Extending '%s', which the library declares, is not supported yet: a class can extend only a class that the program declares, or Error, TypeError or RangeError.", e.Text())
 		case !base.IsClass() || base.ClassDeclaration() == nil:
 			return v.reject(e, "Extending '%s' is not supported: a class can extend only a class that the program declares.", e.Text())
 		}
@@ -85,6 +89,9 @@ func (v *validator) classDeclaration(n *ast.Node) bool {
 		v.walkAll(mods.Nodes)
 	}
 	reported := len(v.diags)
+	if v.errorBaseOf(s) != "" {
+		v.errorClassMembers(n)
+	}
 	for _, member := range d.Members.Nodes {
 		v.walk(member)
 	}
@@ -306,12 +313,20 @@ func (v *validator) staticInitializerUse(n, p *ast.Node) bool {
 }
 
 // newClass checks new C(…) of a class the program declares: no type
-// arguments, and the arguments as a call's.
+// arguments, and the arguments as a call's, or as those of new Error(…)
+// for a subclass of Error that passes them on to Error's constructor (see
+// errorConstructorOf).
 func (v *validator) newClass(n *ast.Node) bool {
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
 	}
 	v.walk(n.Expression())
+	if cls, ok := v.programClass(ast.SkipParentheses(n.Expression())); ok {
+		if _, ok := v.errorConstructorOf(cls); ok {
+			v.errorArguments(n.Arguments(), "new "+cls.Name())
+			return false
+		}
+	}
 	v.walkAll(n.Arguments())
 	return false
 }
@@ -344,6 +359,10 @@ func (v *validator) classOf(t tsc.Type) (*typemap.Class, bool) {
 func (v *validator) classMember(n *ast.Node, cls *typemap.Class, static bool) bool {
 	name := n.Name().Text()
 	mem, ok := cls.Member(name, static)
+	if !ok && !static && cls.IsError() && ast.IsIdentifier(n.Name()) {
+		// A member that an error has from the library.
+		return v.errorClassMember(n, name)
+	}
 	what := "class '" + cls.Name() + "'"
 	if static {
 		what = "the class '" + cls.Name() + "' itself"
@@ -396,6 +415,10 @@ func (v *validator) instanceOfClass(n *ast.Node, cls tsc.Symbol) bool {
 	if err != nil {
 		v.deferred++ // the class is reported at its declaration
 		return false
+	}
+	if r, err := v.m.ValueOf(t); err == nil && want.Class().IsError() && (r.Kind() == typemap.KindError ||
+		r.Kind() == typemap.KindNullish && r.Elem().Kind() == typemap.KindError) {
+		return false // an error, which may be an object of the subclass
 	}
 	if c, ok := v.classOf(t); !ok || !c.Inherits(want.Class()) && !want.Class().Inherits(c) {
 		v.report(diag.UnsupportedSyntax, b.Left, "'instanceof %s' on a value of type '%s' is not supported: it is never an instance of '%s'. 'instanceof' with a class is supported on a value of that class, of one of its base classes or of one of its subclasses, which may be null or undefined, and on a caught exception.", cls.Name(), v.str(t), cls.Name())
@@ -523,6 +546,10 @@ func (v *validator) isFieldAccess(n *ast.Node) bool {
 		return false
 	}
 	mem, ok := cls.Member(p.Name().Text(), false)
+	if !ok && cls.IsError() && (p.Name().Text() == "name" || p.Name().Text() == "message") {
+		// The error's name or message, which runs no code.
+		return true
+	}
 	if !ok || mem.Kind != tsc.MemberField {
 		return false
 	}

@@ -123,7 +123,9 @@ const UncaughtExitCode = 1
 // TrapExitCode. When the body throws an error that nothing catches, Main
 // reports it the same way, with the first line "Uncaught <name>: <message>"
 // (only "Uncaught <name>" when the message is empty, as Node.js prints
-// "<name>" then), and exits with UncaughtExitCode. Any other panic is a bug in
+// "<name>" then), and exits with UncaughtExitCode; for an object of a
+// subclass of Error, the line and the properties that follow the position
+// are those of Node.js's report (see uncaughtReport). Any other panic is a bug in
 // the compiler or the runtime: Main flushes the output and lets the panic go
 // on, so Go prints it with its stack and exits with code 2.
 func Main(body func()) {
@@ -144,7 +146,7 @@ func run(body func()) (code int) {
 			return
 		case *Thrown:
 			if e := asError(r.Value); e != nil {
-				report("Uncaught "+e.String(), r.Pos)
+				report("Uncaught "+uncaughtReport(e, r.Value, r.Pos), "")
 				code = UncaughtExitCode
 				return
 			}

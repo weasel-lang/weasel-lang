@@ -290,8 +290,9 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
 	}
-	if fc, tc := innerClass(from), innerClass(to); fc != nil && tc != nil && fc != tc && (fc.Inherits(tc) || tc.Inherits(fc)) {
-		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: an object of the class '%s' can be used as one of '%s' (weasel-ts converts it to the part of its Go struct that is the other class's), but not inside an array or another value, which JavaScript shares as it is: its Go value holds the objects as '%s', which cannot also be the same value holding them as '%s'. Give the array (or value) the type it is used with from the start, such as '%s'.", src, dst, fc.Name(), tc.Name(), fc.Name(), tc.Name(), dst)
+	fn, tn := relatedClasses(from, to)
+	if fn != "" {
+		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: an object of the class '%s' can be used as one of '%s' (weasel-ts converts it to the part of its Go struct that is the other class's), but not inside an array or another value, which JavaScript shares as it is: its Go value holds the objects as '%s', which cannot also be the same value holding them as '%s'. Give the array (or value) the type it is used with from the start, such as '%s'.", src, dst, fn, tn, fn, tn, dst)
 		return
 	}
 	if involvesClass(from) || involvesClass(to) {
@@ -325,6 +326,31 @@ func involvesClass(r typemap.Rep) bool {
 		return involvesClass(r.Result())
 	}
 	return false
+}
+
+// relatedClasses returns the names of the classes inside from and to (see
+// innerClass), if they are different classes of one hierarchy, or a
+// subclass of Error and Error itself (which a subclass of TypeError or
+// RangeError is too), or "" and "".
+func relatedClasses(from, to typemap.Rep) (string, string) {
+	fc, tc := innerClass(from), innerClass(to)
+	switch {
+	case fc != nil && tc != nil && fc != tc && (fc.Inherits(tc) || tc.Inherits(fc)):
+		return fc.Name(), tc.Name()
+	case fc != nil && fc.IsError() && innerKind(to) == typemap.KindError:
+		return fc.Name(), "Error"
+	case tc != nil && tc.IsError() && innerKind(from) == typemap.KindError:
+		return "Error", tc.Name()
+	}
+	return "", ""
+}
+
+// innerKind returns the kind of r, or of its elements or present value.
+func innerKind(r typemap.Rep) typemap.Kind {
+	for r.Kind() == typemap.KindArray || r.Kind() == typemap.KindOpt || r.Kind() == typemap.KindNullish {
+		r = r.Elem()
+	}
+	return r.Kind()
 }
 
 // innerClass returns the class of r, or of its elements or present value,

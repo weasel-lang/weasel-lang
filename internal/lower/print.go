@@ -193,6 +193,7 @@ func (l *lowerer) analyzeObjects() {
 			}
 		}
 	})
+	l.reportErrorClasses()
 	l.decideOrders()
 }
 
