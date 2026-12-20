@@ -270,6 +270,43 @@ func (v *validator) asConst(n *ast.Node) bool {
 	return false
 }
 
+// stringValue checks the value of a string literal, a no-substitution
+// template or a template head, middle or tail, as tsc's scanner cooked it:
+// it must not hold a lone surrogate, which a UTF-8 Go string cannot represent
+// (WSL-A-0004).
+func (v *validator) stringValue(n *ast.Node) bool {
+	r, ok := loneSurrogate(n.Text())
+	if !ok {
+		return true
+	}
+	what := "template literal"
+	if n.Kind == ast.KindStringLiteral {
+		what = "string literal"
+	}
+	return v.reject(n, msgLoneSurrogate, what, r)
+}
+
+// msgLoneSurrogate is the message for a literal that holds a lone surrogate,
+// given the kind of literal and the surrogate.
+const msgLoneSurrogate = `This %s holds the lone surrogate '\u%04X', which weasel-ts cannot represent: weasel-ts strings are UTF-8 Go strings, and UTF-8 has no encoding for a surrogate that is not part of a pair. Write a character above U+FFFF as one escape, as in '\u{1F600}', or as both halves of its surrogate pair in the same literal, as in '\uD83D\uDE00'.`
+
+// loneSurrogate returns the first lone surrogate in s, the value of a literal
+// as tsc's scanner holds it. The scanner joins a surrogate pair written as two
+// escapes ("\uD83D\uDE00", "\u{D83D}\u{DE00}") into the UTF-8 encoding of
+// its code point, and stores each surrogate it cannot join on its own, as the
+// three bytes UTF-8 would use if it could encode surrogates (0xED, then
+// 0xA0–0xBF, then a continuation byte; WTF-8). So every such sequence in a
+// literal's value is a lone surrogate. 0xED is never a continuation byte, so
+// the bytes can be searched directly.
+func loneSurrogate(s string) (rune, bool) {
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xBF && s[i+2]&0xC0 == 0x80 {
+			return 0xD000 | rune(s[i+1]&0x3F)<<6 | rune(s[i+2]&0x3F), true
+		}
+	}
+	return 0, false
+}
+
 // templateSpan requires a primitive in a template literal placeholder.
 func (v *validator) templateSpan(n *ast.Node) bool {
 	e := n.AsTemplateSpan().Expression

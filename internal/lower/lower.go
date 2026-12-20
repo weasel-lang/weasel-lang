@@ -376,28 +376,14 @@ func (l *lowerer) mathCall(name string, args ...ast.Expr) *ast.CallExpr {
 	return &ast.CallExpr{Fun: &ast.SelectorExpr{X: ident("math"), Sel: ident(name)}, Args: args}
 }
 
-// quote returns the Go literal for a JavaScript string value held as WTF-8
-// (as tsc's scanner holds string literals): printable characters as they
-// are, and the bytes of lone surrogates, which are not valid UTF-8, as \x
-// escapes.
+// quote returns the Go literal for a JavaScript string value as tsc's
+// scanner holds it, which is UTF-8: the scanner joins a surrogate pair
+// written as escapes into its code point, and the subset validator rejects a
+// literal that holds a lone surrogate (WSL-A-0004), the only value that
+// UTF-8 cannot represent. Joining such values (adjacent literal texts of a
+// concatenation) keeps them UTF-8.
 func quote(s string) *ast.BasicLit {
-	return &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(normalizeWTF8(s))}
-}
-
-// normalizeWTF8 joins a high surrogate followed by a low surrogate, each
-// encoded on its own (as CESU-8 encodes them), into the four-byte encoding of
-// their code point, so that equal JavaScript strings are equal Go strings
-// (see rt.StrConcat).
-func normalizeWTF8(s string) string {
-	for i := 0; i+6 <= len(s); i++ {
-		if s[i] == 0xED && s[i+1] >= 0xA0 && s[i+1] <= 0xAF && s[i+3] == 0xED && s[i+4] >= 0xB0 && s[i+4] <= 0xBF {
-			hi := rune(s[i+1]&0x0F)<<6 | rune(s[i+2]&0x3F) + 0xD800
-			lo := rune(s[i+4]&0x0F)<<6 | rune(s[i+5]&0x3F) + 0xDC00
-			r := 0x10000 + (hi-0xD800)<<10 + (lo - 0xDC00)
-			return s[:i] + string(r) + normalizeWTF8(s[i+6:])
-		}
-	}
-	return s
+	return &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(s)}
 }
 
 // describeKind names a node kind for internal error messages.

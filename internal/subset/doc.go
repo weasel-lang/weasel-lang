@@ -40,6 +40,9 @@
 //   - arrays can be indexed, by numbers. A string's .length and indexing
 //     are not available (WSL2003): they depend on the encoding, and
 //     weasel-ts strings are UTF-8 (WSL-A-0004);
+//   - the value of a string literal or of a template literal's text must not
+//     hold a lone surrogate, which UTF-8 cannot represent (WSL2002,
+//     WSL-A-0004); a surrogate pair written as two escapes is one code point;
 //   - operand types: '&&', '||', '!' and conditions take booleans; arithmetic
 //     and comparison take numbers; '+' adds numbers or concatenates a string
 //     with a primitive; console.log prints primitives and undefined;

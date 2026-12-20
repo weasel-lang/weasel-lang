@@ -44,18 +44,18 @@ func init() {
 
 		// Literals.
 		ast.KindNumericLiteral:                {conformance: "literals.ts arith.ts"},
-		ast.KindStringLiteral:                 {conformance: "literals.ts strings.ts"},
-		ast.KindNoSubstitutionTemplateLiteral: {conformance: "template.ts"},
+		ast.KindStringLiteral:                 {conformance: "literals.ts strings.ts", check: (*validator).stringValue},
+		ast.KindNoSubstitutionTemplateLiteral: {conformance: "template.ts", check: (*validator).stringValue},
 		ast.KindTrueKeyword:                   {conformance: "literals.ts logic.ts"},
 		ast.KindFalseKeyword:                  {conformance: "literals.ts logic.ts"},
 		ast.KindAsExpression:                  {conformance: "literals.ts", check: (*validator).asConst}, // 'as const' only; see the deny rules
 
 		// Template literals.
 		ast.KindTemplateExpression: {conformance: "template.ts"},
-		ast.KindTemplateHead:       {conformance: "template.ts"},
+		ast.KindTemplateHead:       {conformance: "template.ts", check: (*validator).stringValue},
 		ast.KindTemplateSpan:       {conformance: "template.ts", check: (*validator).templateSpan},
-		ast.KindTemplateMiddle:     {conformance: "template.ts"},
-		ast.KindTemplateTail:       {conformance: "template.ts"},
+		ast.KindTemplateMiddle:     {conformance: "template.ts", check: (*validator).stringValue},
+		ast.KindTemplateTail:       {conformance: "template.ts", check: (*validator).stringValue},
 
 		// Expressions.
 		ast.KindParenthesizedExpression:  {conformance: "arith.ts"},

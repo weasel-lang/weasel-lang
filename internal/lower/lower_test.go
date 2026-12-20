@@ -310,6 +310,22 @@ console.log(sum([1]), Sum(), len("ab"), type, $el);
 	wantOutput(t, source, "1 other ab! t 1\n")
 }
 
+// TestStringLiterals checks that string literals and template texts are Go
+// string literals holding UTF-8: a surrogate pair written as escapes, in
+// either form, is its code point, and escapes become characters (or Go
+// escapes for unprintable ones). Lone surrogates are rejected before
+// lowering (WSL-A-0004).
+func TestStringLiterals(t *testing.T) {
+	source := `const n = 1;
+const pair = "\uD83D\uDE00";
+console.log(pair, "\u{1F600}", "\u{D83D}\u{DE00}" + "é\t\x41\u00e9", ` + "`<\\uD83D\\uDE00${n}\\u{1F600}>`" + `);
+`
+	src := generate(t, source)
+	contains(t, src, `pair := "😀"`, `rt.ConsoleLog(pair, "😀", "😀é\tAé", rt.StrConcat("<😀", rt.NumberToString(n), "😀>"))`)
+	lacks(t, src, `\x`, `\u`)
+	wantOutput(t, source, "😀 😀 😀é\tAé <😀1😀>\n")
+}
+
 // TestUnusedVariables checks that a local that is never read is used with
 // _ = x, as Go requires.
 func TestUnusedVariables(t *testing.T) {

@@ -8,10 +8,10 @@ console.log(one === alsoOne, one !== alsoOne, one === two, nan === nan, nan !== 
 let a = "a";
 let b = "b";
 console.log(a === "a", a === b, a !== b, a == "a", a != b, "" === "");
-const pair = "\uD83D" + "\uDE00";
-let hi = "\uD83D";
-let lo = "\uDE00";
-console.log(pair === "😀", hi + lo === "😀", hi + lo === pair, hi + lo !== "\uD83D\uDE00");
+const pair = "\uD83D\uDE00";
+let face = "\u{1F600}";
+let accent = "e\u0301";
+console.log(pair === "😀", face === pair, face + face === "😀😀", face !== "\uD83D\uDE01", accent === "é", accent !== "\u00e9", accent == "e" + "\u0301");
 
 function flag(b: boolean): boolean {
     return b;

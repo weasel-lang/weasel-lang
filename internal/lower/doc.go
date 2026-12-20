@@ -49,8 +49,8 @@
 //
 // String concatenation and template literals are one call of rt.StrConcat,
 // which joins surrogate halves; numbers convert with rt.NumberToString and
-// booleans with rt.BoolToString. String literals are WTF-8, with lone
-// surrogates as \x escapes.
+// booleans with rt.BoolToString. String literals are UTF-8: the subset
+// rejects lone surrogates (WSL-A-0004).
 //
 // # Assignments as values
 //

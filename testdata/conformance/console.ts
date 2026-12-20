@@ -10,7 +10,7 @@ console.log("%d", "not a number", "%s");
 console.log("100%", "done", "%");
 console.log("", "");
 console.log("multi\nline", "tab\t|");
-console.log("lone \uD800 surrogate");
+console.log("pair \uD83D\uDE00 and \u{1F600}", "e\u0301", "日本");
 
 function opt(x: number | undefined, s: string | undefined, b: boolean | undefined): void {
     console.log(x, s, b);

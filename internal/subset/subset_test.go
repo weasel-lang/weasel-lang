@@ -248,6 +248,21 @@ var rejectCases = []struct {
 	{"mixed array literal", "console.log([1, \"a\"].length);\n", []string{"1:13 WSL2001"}, ""},
 	{"tuple from as const", "const t = [1, 2] as const;\n", []string{"1:11 WSL2001"}, ""},
 
+	// Lone surrogates in literal values (WSL-A-0004); a pair written as two
+	// escapes is one code point.
+	{"lone high surrogate", "console.log(\"\\uD83D\");\n", []string{"1:13 WSL2002"}, `This string literal holds the lone surrogate '\uD83D', which weasel-ts cannot represent: weasel-ts strings are UTF-8 Go strings`},
+	{"lone low surrogate", "const s = \"a\\uDE00b\";\n", []string{"1:11 WSL2002"}, `lone surrogate '\uDE00'`},
+	{"lone surrogate lower case", "const s = \"\\udfff\";\n", []string{"1:11 WSL2002"}, `lone surrogate '\uDFFF'`},
+	{"lone surrogate in braces", "const s = \"\\u{D83D}\";\n", []string{"1:11 WSL2002"}, `lone surrogate '\uD83D'`},
+	{"lone surrogates first named", "const s = \"\\uD800!\\uDC00\";\n", []string{"1:11 WSL2002"}, `lone surrogate '\uD800'`},
+	{"swapped pair", "const s = \"\\uDE00\\uD83D\";\n", []string{"1:11 WSL2002"}, `lone surrogate '\uDE00'`},
+	{"halves concatenated", "const s = \"\\uD83D\" + \"\\uDE00\";\n", []string{"1:11 WSL2002", "1:22 WSL2002"}, ""},
+	{"lone surrogate in a no-substitution template", "const s = `\\uD83D`;\n", []string{"1:11 WSL2002"}, `This template literal holds the lone surrogate '\uD83D'`},
+	{"lone surrogates in template parts", "const n = 1;\nconsole.log(`a\\uD83D${n}b\\uDC00${n}\\uDBFF`);\n", []string{"2:13 WSL2002", "2:24 WSL2002", "2:35 WSL2002"}, "template literal"},
+	{"lone surrogate in a literal type", "const s: \"\\uD800\" = \"\\uD800\";\n", []string{"1:10 WSL2002", "1:21 WSL2002"}, ""},
+	{"lone surrogate in a placeholder", "console.log(`${\"\\uD83D\"}`);\n", []string{"1:16 WSL2002"}, ""},
+	{"surrogate pairs", "const s = \"\\uD83D\\uDE00\" + \"\\u{1F600}\" + \"\\u{D83D}\\u{DE00}\" + \"\\uD83D\\u{DE00}\" + \"\\ud83d\\ude00\" + \"😀\";\nconst n = 1;\nconsole.log(s, `\\uD83D\\uDE00${n}\\u{1F600}${n}\\uDBFF\\uDFFF`, `\\uD800\\uDC00`, \"\\uD7FF\\uE000\");\n", nil, ""},
+
 	// Library globals and members.
 	{"Math.floor", "console.log(Math.floor(1.5));\n", []string{"1:13 WSL2003"}, "'Math.floor' is not supported yet."},
 	{"string method", "console.log(\"x\".toUpperCase());\n", []string{"1:13 WSL2003"}, "The string property 'toUpperCase'"},
