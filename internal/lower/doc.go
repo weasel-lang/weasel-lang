@@ -53,6 +53,15 @@
 // rt.BoolToString. String literals are Go string literals of their UTF-8
 // value: the subset rejects lone surrogates, which UTF-8 cannot hold.
 //
+// The string methods (strings.go) lower to Go's strings.Contains,
+// strings.HasPrefix and strings.HasSuffix (includes, startsWith, endsWith)
+// and to rt.StrRepeat, rt.StrReplace, rt.StrReplaceAll, rt.StrSplit and
+// rt.StrTrim, rt.StrTrimStart and rt.StrTrimEnd. for (const ch of s) is
+// for ch := range rt.StrValues(s), over the code points. <, <=, > and >= on
+// strings compare in UTF-16 code-unit order, as rt.CompareUTF16(a, b) < 0,
+// or as Go's a < b where an operand is a literal with characters below
+// U+D800 only, which makes the two orders agree.
+//
 // # Conditionals and nullish coalescing
 //
 // Go has no conditional expression. c ? a : b lowers to if statements that

@@ -46,7 +46,9 @@
 //     array methods of arrayMethods (at, concat, every, fill, filter, find,
 //     findIndex, findLast, findLastIndex, forEach, includes, indexOf, join,
 //     lastIndexOf, map, pop, push, reduce, reverse, shift, slice, some,
-//     sort, splice, unshift) and console.log and console.error, all but
+//     sort, splice, unshift), the string methods of stringMethods
+//     (endsWith, includes, repeat, replace, replaceAll, split, startsWith,
+//     trim, trimEnd, trimStart) and console.log and console.error, all but
 //     length as callees (WSL2003, naming the member, for anything else);
 //   - array method calls (arrayCall, WSL2003): reduce needs an initial
 //     value (JavaScript throws on an empty array, and there are no
@@ -59,9 +61,19 @@
 //     representation or single elements, and on an array of arrays only
 //     arrays (JavaScript spreads every array argument); and the call's
 //     result must have a Go representation (map to void has none);
-//   - arrays can be indexed, by numbers. A string's .length and indexing
-//     are not available (WSL2003): they depend on the encoding, and
-//     weasel-ts strings are UTF-8 (WSL-A-0004);
+//   - string method calls (stringCall, WSL2003, WSL-T-0024): the methods
+//     whose results are the same in UTF-8 and UTF-16 (WSL-A-0004, class 1),
+//     without what counts UTF-16 code units: no position argument to
+//     includes, startsWith and endsWith, no split with the empty string
+//     literal as separator, nor replaceAll with it as pattern (an empty
+//     string only known at run time is handled there, trapping where the
+//     result would split a surrogate pair); not supported yet: split with
+//     a limit, replacement functions, spread arguments;
+//   - arrays can be indexed, by numbers. A string's .length, indexing and
+//     the methods that count positions (encodingMembers: at, charAt,
+//     charCodeAt, codePointAt, indexOf, lastIndexOf, padEnd, padStart,
+//     search, slice, substr, substring) are not available (WSL2003): they
+//     depend on the encoding, and weasel-ts strings are UTF-8 (WSL-A-0004);
 //   - the value of a string literal or of a template literal's text must not
 //     hold a lone surrogate, which UTF-8 cannot represent (WSL2002,
 //     WSL-A-0004); a surrogate pair written as two escapes is one code point;
@@ -79,9 +91,9 @@
 //     checker has narrowed it to a type that never decides the result (b ||
 //     n with b narrowed to false), weasel-ts rejects the expression rather
 //     than rely on the narrowing;
-//   - operand types: arithmetic, comparison and the bitwise and shift
-//     operators take numbers; '+' adds numbers or concatenates a string with
-//     a primitive; console.log prints primitives, null, undefined, and
+//   - operand types: arithmetic and the bitwise and shift operators take
+//     numbers; comparison ('<', '<=', '>', '>=') two numbers or two strings;
+//     '+' adds numbers or concatenates a string with a primitive; console.log prints primitives, null, undefined, and
 //     arrays of these (or of arrays); '===' and '!==' compare values whose
 //     types agree apart from null and undefined (tsc also allows a
 //     'number | null' with a 'string | null', equal only as null, which is

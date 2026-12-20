@@ -424,7 +424,7 @@ func (v *validator) leftFits(left *ast.Node, t tsc.Type, or bool) bool {
 }
 
 // forOfStatement allows for (const x of xs) and for (let x of xs) over an
-// array.
+// array or a string (whose code points it yields, as strings).
 func (v *validator) forOfStatement(n *ast.Node) bool {
 	s := n.AsForInOrOfStatement()
 	if s.AwaitModifier != nil {
@@ -433,8 +433,8 @@ func (v *validator) forOfStatement(n *ast.Node) bool {
 	if s.Initializer.Kind != ast.KindVariableDeclarationList {
 		return v.reject(s.Initializer, "A 'for…of' loop that assigns an existing variable is not supported yet: declare the loop variable with 'const' or 'let'.")
 	}
-	if t := v.typeOf(s.Expression); !v.isArray(t) && !v.anyIn(t) {
-		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
+	if t := v.typeOf(s.Expression); !v.isArray(t) && !v.isString(t) && !v.anyIn(t) {
+		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays and strings can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
 	}
 	return true
 }
@@ -702,8 +702,14 @@ func (v *validator) binary(n *ast.Node) bool {
 		}
 	case ast.KindQuestionQuestionToken, ast.KindQuestionQuestionEqualsToken:
 		return v.nullish(n)
-	case ast.KindLessThanToken, ast.KindLessThanEqualsToken, ast.KindGreaterThanToken, ast.KindGreaterThanEqualsToken,
-		ast.KindMinusToken, ast.KindAsteriskToken, ast.KindSlashToken, ast.KindPercentToken, ast.KindAsteriskAsteriskToken,
+	case ast.KindLessThanToken, ast.KindLessThanEqualsToken, ast.KindGreaterThanToken, ast.KindGreaterThanEqualsToken:
+		// Numbers, or strings in UTF-16 code-unit order (WSL-A-0004 as
+		// amended).
+		lt, rt := v.typeOf(b.Left), v.typeOf(b.Right)
+		if !(v.isNumber(lt) && v.isNumber(rt)) && !(v.isString(lt) && v.isString(rt)) && !v.anyIn(lt, rt) {
+			v.report(diag.UnsupportedSyntax, n, "'%s' on operands of type '%s' and '%s' is not supported yet: it compares two numbers or two strings.", text, v.str(lt), v.str(rt))
+		}
+	case ast.KindMinusToken, ast.KindAsteriskToken, ast.KindSlashToken, ast.KindPercentToken, ast.KindAsteriskAsteriskToken,
 		ast.KindMinusEqualsToken, ast.KindAsteriskEqualsToken, ast.KindSlashEqualsToken, ast.KindPercentEqualsToken, ast.KindAsteriskAsteriskEqualsToken,
 		ast.KindAmpersandToken, ast.KindBarToken, ast.KindCaretToken,
 		ast.KindLessThanLessThanToken, ast.KindGreaterThanGreaterThanToken, ast.KindGreaterThanGreaterThanGreaterThanToken,
@@ -780,8 +786,8 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 }
 
 // call allows calls of the program's own functions, of console.log and
-// console.error (with primitive arguments), and of the array methods (see
-// arrayCall). Which
+// console.error (with primitive arguments), of the array methods (see
+// arrayCall) and of the string methods (see stringCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
 // of a library function and a library member are reported there, and a call
 // of a function value is allowed because every way to obtain one outside the
@@ -796,6 +802,10 @@ func (v *validator) call(n *ast.Node) bool {
 	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
 		v.isArray(v.typeOf(callee.Expression())) && arrayMethods[callee.Name().Text()] {
 		return v.arrayCall(n, callee.Name().Text())
+	}
+	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
+		v.isString(v.typeOf(callee.Expression())) && stringMethods[callee.Name().Text()] {
+		return v.stringCall(n, callee.Name().Text())
 	}
 	if !v.isConsoleCall(n.Expression()) {
 		return true
@@ -832,19 +842,12 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 	return ok && recv == "console" && (member == "log" || member == "error")
 }
 
-// Messages for the string operations that depend on the encoding, which
-// are not available (WSL-A-0004, class 2): a JavaScript string counts UTF-16
-// code units, a weasel-ts string is UTF-8.
-const (
-	msgStringLength = "The string property 'length' is not available: weasel-ts strings are UTF-8 Go strings, and operations that depend on the encoding, such as a length in UTF-16 code units, are not available."
-	msgStringIndex  = "Indexing a string is not available: weasel-ts strings are UTF-8 Go strings, and operations that depend on the encoding, such as reading a UTF-16 code unit, are not available."
-)
-
 // propertyAccess allows .length on arrays, the array methods of
-// arrayMethods (as callees, see arrayCall), and console.log and
-// console.error (as callees). Any other member is
-// reported, by name; .length on a string is reported as not available
-// (msgStringLength).
+// arrayMethods (as callees, see arrayCall), the string methods of
+// stringMethods (as callees, see stringMember and stringCall), and
+// console.log and console.error (as callees). Any other member is
+// reported, by name; .length and the other members of strings that depend
+// on the encoding are reported as not available (see stringMember).
 func (v *validator) propertyAccess(n *ast.Node) bool {
 	if ast.IsOptionalChain(n) {
 		return v.reject(n, "Optional chaining ('?.') is not supported yet.")
@@ -871,12 +874,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 
 	t := v.typeOf(recv)
 	switch {
-	case v.isString(t) && member == "length":
-		v.report(diag.UnsupportedLibrary, n, msgStringLength)
-		return false
 	case v.isString(t):
-		v.report(diag.UnsupportedLibrary, n, "The string property '%s' is not supported yet.", member)
-		return false
+		return v.stringMember(n, member)
 	case v.isArray(t) && member == "length":
 		if isWriteTarget(n) {
 			v.report(diag.UnsupportedLibrary, n, "Assigning to 'length' is not supported yet.")

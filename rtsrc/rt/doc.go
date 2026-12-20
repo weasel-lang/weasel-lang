@@ -52,6 +52,15 @@
 // never holds a lone surrogate. BoolToString and NumberToString convert
 // booleans and numbers as JavaScript does.
 //
+// The string methods (strmethods.go) are those whose results are the same
+// over UTF-8 and UTF-16: StrRepeat, StrReplace and StrReplaceAll (with
+// JavaScript's $ patterns), StrSplit, StrTrim, StrTrimStart and StrTrimEnd
+// (JavaScript's white space and line terminators), and StrValues, the
+// code points that for…of yields. An empty search string or separator
+// matches between the two halves of a surrogate pair in JavaScript; where
+// that would leave a lone surrogate in the result, StrReplaceAll and
+// StrSplit trap. CompareUTF16 orders strings as JavaScript's < does.
+//
 // Output (ConsoleLog, ConsoleError) is written as valid UTF-8: a byte that is
 // not valid UTF-8 is written as U+FFFD, as Go reads it. Where util.inspect
 // counts UTF-16 code units, to cut a long string, the runtime counts them

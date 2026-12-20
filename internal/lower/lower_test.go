@@ -945,3 +945,31 @@ console.log(xs.sort((a, b) => a - b), xs.fill(0, 1));
 	)
 	wantOutput(t, source, "[ 6, 2, 4 ] [ 3, 1 ] [ 3, 2 ] [ 1 ]\n5 1 1 true\n[ 1, 2 ] [ 3, 1, 2 ] undefined undefined undefined  [ 'a', null ]\n[] []\n")
 }
+
+// TestStringMethods checks the lowering of the string methods, of for…of
+// over a string and of string comparison (WSL-T-0024): Go's own comparison
+// where an operand is a literal below U+D800, rt.CompareUTF16 elsewhere.
+func TestStringMethods(t *testing.T) {
+	source := `const s: string = " a,b ";
+const t: string = "😀";
+console.log(s.includes("a"), s.startsWith(" "), s.endsWith(t), s.repeat(2), s.replace("a", "$&$&"), s.replaceAll(",", ";"));
+console.log(s.split(","), s.trim(), s.trimStart(), s.trimEnd());
+for (const ch of t + "é") console.log(ch);
+for (const _ of s) {}
+console.log(s < t, s >= "b", "\uFF61" > t, t < "\uFF61");
+`
+	contains(t, generate(t, source),
+		"\"strings\"",
+		`rt.ConsoleLog(strings.Contains(s, "a"), strings.HasPrefix(s, " "), strings.HasSuffix(s, t), rt.StrRepeat(s, 2), rt.StrReplace(s, "a", "$&$&"), rt.StrReplaceAll(s, ",", ";"))`,
+		`rt.ConsoleLog(rt.StrSplit(s, ","), rt.StrTrim(s), rt.StrTrimStart(s), rt.StrTrimEnd(s))`,
+		"for ch := range rt.StrValues(t + \"é\") {",
+		"for range rt.StrValues(s) {",
+		`rt.ConsoleLog(rt.CompareUTF16(s, t) < 0, s >= "b", rt.CompareUTF16("｡", t) > 0, rt.CompareUTF16(t, "｡") < 0)`,
+	)
+	wantOutput(t, source, "true true false  a,b  a,b   aa,b   a;b \n[ ' a', 'b ' ] a,b a,b   a,b\n😀\né\ntrue false true true\n")
+	stdout, stderr, code := run(t, "const e: string = \"\";\nconsole.log(\"ab\".split(e));\nconsole.log(\"a😀\".split(e));\n")
+	if code != 70 || stdout != "[ 'a', 'b' ]\n" || !strings.HasPrefix(stderr, "weasel: runtime error: split with an empty separator would split the character U+1F600") ||
+		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

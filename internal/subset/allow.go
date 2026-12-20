@@ -61,11 +61,11 @@ func init() {
 
 		// Expressions.
 		ast.KindParenthesizedExpression:  {conformance: "arith.ts"},
-		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts logical_operands.ts assign.ts strings.ts", check: (*validator).binary},
+		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts logical_operands.ts assign.ts strings.ts string_compare.ts", check: (*validator).binary},
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts truthiness.ts assign.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
-		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts array_callbacks.ts array_methods.ts array_sort.ts", check: (*validator).call},
-		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts", check: (*validator).propertyAccess}, // length and the methods of arrayMethods
+		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts", check: (*validator).call},
+		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts", check: (*validator).propertyAccess}, // length and the methods of arrayMethods and stringMethods
 		ast.KindElementAccessExpression:  {conformance: "arrays.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.ts spread.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
@@ -92,10 +92,10 @@ func init() {
 		ast.KindGreaterThanGreaterThanGreaterThanToken: {conformance: "bitwise.ts"},
 
 		// Comparison and equality.
-		ast.KindLessThanToken:                {conformance: "compare.ts"},
-		ast.KindLessThanEqualsToken:          {conformance: "compare.ts"},
-		ast.KindGreaterThanToken:             {conformance: "compare.ts"},
-		ast.KindGreaterThanEqualsToken:       {conformance: "compare.ts"},
+		ast.KindLessThanToken:                {conformance: "compare.ts string_compare.ts"},
+		ast.KindLessThanEqualsToken:          {conformance: "compare.ts string_compare.ts"},
+		ast.KindGreaterThanToken:             {conformance: "compare.ts string_compare.ts"},
+		ast.KindGreaterThanEqualsToken:       {conformance: "compare.ts string_compare.ts"},
 		ast.KindEqualsEqualsEqualsToken:      {conformance: "equality.ts null.ts"},
 		ast.KindExclamationEqualsEqualsToken: {conformance: "equality.ts null.ts"},
 		ast.KindEqualsEqualsToken:            {conformance: "equality.ts null.ts"}, // same primitive type, or with null (deny rule)
@@ -138,7 +138,7 @@ func init() {
 		ast.KindIfStatement:             {conformance: "control_flow.ts truthiness.ts", check: (*validator).ifStatement},
 		ast.KindWhileStatement:          {conformance: "control_flow.ts truthiness.ts", check: (*validator).whileStatement},
 		ast.KindForStatement:            {conformance: "control_flow.ts truthiness.ts", check: (*validator).forStatement},
-		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts", check: (*validator).forOfStatement},
+		ast.KindForOfStatement:          {conformance: "for_of.ts sum.ts string_for_of.ts", check: (*validator).forOfStatement},
 		ast.KindDoStatement:             {conformance: "do_while.ts labels.ts truthiness.ts", check: (*validator).doStatement},
 		ast.KindLabeledStatement:        {conformance: "labels.ts switch.ts", check: (*validator).labeledStatement},
 		ast.KindBreakStatement:          {conformance: "control_flow.ts labels.ts switch.ts", check: (*validator).jump},

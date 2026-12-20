@@ -300,6 +300,12 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 		vs := l.numberOperands(b.Left, b.Right)
 		return l.arith(op, vs[0], vs[1])
 	case tsast.KindLessThanToken, tsast.KindLessThanEqualsToken, tsast.KindGreaterThanToken, tsast.KindGreaterThanEqualsToken:
+		if l.baseKind(b.Left) == tsc.KindString {
+			vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value {
+				return l.convert(l.expr(e), typemap.String, e)
+			})
+			return stringCompare(vs[0], goOp[op], vs[1])
+		}
 		vs := l.numberOperands(b.Left, b.Right)
 		return value{x: binary(vs[0].x, goOp[op], vs[1].x), rep: typemap.Bool, pure: vs[0].pure && vs[1].pure}
 	case tsast.KindEqualsEqualsEqualsToken, tsast.KindEqualsEqualsToken, tsast.KindExclamationEqualsEqualsToken, tsast.KindExclamationEqualsToken:
@@ -695,7 +701,7 @@ func (l *lowerer) toString(e *tsast.Node) value {
 // --- Calls and members ---
 
 // call lowers a call: console.log and console.error, an array method (see
-// arrayMethod), or a call of a function value (a function's name, a variable, any
+// arrayMethod), a string method (see stringMethod), or a call of a function value (a function's name, a variable, any
 // expression).
 func (l *lowerer) call(n *tsast.Node) value {
 	callee := skipParens(n.Expression())
@@ -734,6 +740,9 @@ func (l *lowerer) call(n *tsast.Node) value {
 				call.Ellipsis = 1
 			}
 			return value{x: call, rep: typemap.Void}
+		}
+		if l.baseKind(recv) == tsc.KindString {
+			return l.stringMethod(n, recv, member, args)
 		}
 		return l.arrayMethod(n, recv, member, args)
 	}

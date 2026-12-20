@@ -80,6 +80,8 @@ type lowerer struct {
 	fn *function
 	// usesMath records that the generated code calls package math.
 	usesMath bool
+	// usesStrings records that the generated code calls package strings.
+	usesStrings bool
 }
 
 // function is what lowering needs to know about the function whose body it
@@ -241,6 +243,7 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	l.a = analyze(l.c, l.file)
 	l.pkg = names.NewScope(nil)
 	l.pkg.Reserve("math")
+	l.pkg.Reserve("strings")
 	l.scope = l.pkg
 
 	stmts := l.file.Statements.Nodes
@@ -280,6 +283,9 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	imports := &ast.GenDecl{Tok: token.IMPORT}
 	if l.usesMath {
 		imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit("math")})
+	}
+	if l.usesStrings {
+		imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit("strings")})
 	}
 	imports.Specs = append(imports.Specs, &ast.ImportSpec{Path: strLit(emit.RTImportPath)})
 	if len(imports.Specs) > 1 {

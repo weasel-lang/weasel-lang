@@ -15,8 +15,9 @@ constructs of [`WSL-I-0004`](.vloom/WSL-I-0004.md) (`?:`, `??` and `??=`,
 `do…while`, labels, the bitwise and shift operators, JavaScript's truthiness
 in conditions, `&&` and `||` that return an operand, `switch`, `null` with
 `T | null` and `T | null | undefined`, `console.log` of arrays, optional,
-default and rest parameters, spread of arrays, and the common `Array`
-methods), to
+default and rest parameters, spread of arrays, the common `Array` methods,
+and the string methods, `for…of` over strings and string comparison that do
+not depend on the encoding), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

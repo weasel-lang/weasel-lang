@@ -10,6 +10,9 @@
 //                 and join and sort without a comparator
 //   sort.json     Array.prototype.sort with comparators: the sequence of
 //                 comparator calls V8 makes, and the result
+//   strings.json  String.prototype methods (includes, startsWith, endsWith,
+//                 replace, replaceAll, split, trim, trimStart, trimEnd,
+//                 repeat) and the comparison s < t
 //
 // Run it with the pinned Node.js (see README.md) from the repository root:
 //
@@ -453,3 +456,78 @@ for (const n of [1000, 2000]) {
   }
 }
 write('sort.json', sortCases);
+
+// ---- string methods ------------------------------------------------------------
+//
+// strings.json: each case applies the method op to the string s with the
+// arguments args (strings, or a number for repeat) and gives the result out
+// (a string, a boolean, an array of strings, or -1, 0 or 1 for compare,
+// which is s < t), or error, the message of the RangeError it throws, or
+// lone: true where the result holds a lone surrogate, which weasel-ts cannot
+// represent and traps on.
+
+const stringCases = [];
+function stringCase(op, s, ...args) {
+  let out;
+  try {
+    switch (op) {
+      case 'compare': out = s < args[0] ? -1 : s > args[0] ? 1 : 0; break;
+      default: out = s[op](...args);
+    }
+  } catch (e) {
+    stringCases.push({ op, s, args, error: String(e) });
+    return;
+  }
+  const strs = Array.isArray(out) ? out : typeof out === 'string' ? [out] : [];
+  if (strs.some((x) => !x.isWellFormed())) {
+    stringCases.push({ op, s, args, lone: true });
+    return;
+  }
+  stringCases.push({ op, s, args, out });
+}
+const texts = [
+  '', 'a', 'b', 'ab', 'aa', 'aaa', 'abcabc', 'A', 'é', 'e\u0301', '\u0301', 'héllo wörld', 'ß',
+  '😀', 'a😀b😀', '😀😀', '\u{10000}', '\u{10FFFF}', '\uE000', '\uFF61', '\uFFFF', '\uFFFD', '\u07FF', '\u0800',
+  ',', ',a,,b,', 'a, b, c', '$', 'x$&y', '$$', "$'", '$`', '$1', '$<n>', 'a$', ' \t a b \n', '\u00A0x\u3000',
+  '\uFEFFx\u2028', '\u200Bx\u180E', '\u0085x',
+];
+const pairTexts = [
+  '', 'a', 'ab', 'aa', 'abcabc', 'A', 'é', 'e\u0301', '\u0301', 'héllo wörld', '😀', 'a😀b😀', '😀😀',
+  '\u{10000}', '\u{10FFFF}', '\uE000', '\uFF61', '\uFFFF', '\u07FF', '\u0800', ',a,,b,', '$',
+];
+for (const s of pairTexts) {
+  for (const t of pairTexts) {
+    for (const op of ['includes', 'startsWith', 'endsWith', 'compare']) stringCase(op, s, t);
+  }
+}
+const patterns = ['', 'a', 'ab', 'aa', 'b', 'é', '😀', '\u0301', ',', '$', 'zz'];
+const replacements = ['', '-', '[$`|$&|$\']', '$1$0$<n>$$$a$', '$$$&$', '😀', '$&', "$'$`", "$'-$&$`"];
+for (const s of ['', 'aaa', 'abcabc', 'e\u0301e', 'a😀b😀', ',a,,b,', 'x$y', 'aé\uFF61']) {
+  for (const p of patterns) {
+    for (const r of replacements) {
+      stringCase('replace', s, p, r);
+      stringCase('replaceAll', s, p, r);
+    }
+  }
+}
+for (const s of texts) {
+  for (const sep of ['', ',', 'a', 'aa', ', ', 'é', '😀', '\u0301', '$', 'zz', s]) stringCase('split', s, sep);
+}
+const spaces = [];
+for (let c = 0; c <= 0x3000; c++) {
+  if (/\s/.test(String.fromCodePoint(c)) || c === 0x180E || c === 0x200B || c === 0x85) spaces.push(String.fromCodePoint(c));
+}
+spaces.push('\uFEFF');
+for (const s of [...texts, spaces.join(''), `${spaces.join('')}x y${spaces.join('')}`, ...spaces.map((w) => `${w}x${w}`)]) {
+  for (const op of ['trim', 'trimStart', 'trimEnd']) stringCase(op, s);
+}
+for (const s of ['', 'ab', 'é😀']) {
+  for (const n of [0, -0, 1, 2, 3, 2.9, -0.5, -1e-7, NaN, -1, -1.5, -1e21, Infinity, -Infinity, 1e10, 2 ** 28, 1e300]) {
+    stringCase('repeat', s, n);
+  }
+}
+write('strings.json', stringCases.map((c) => ({
+  ...c,
+  args: c.args.map(encodeArg),
+  ...(typeof c.out === 'string' || Array.isArray(c.out) ? { out: encodeArg(c.out) } : {}),
+})));

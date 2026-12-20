@@ -313,7 +313,9 @@ func isSimple(s ast.Stmt) bool {
 }
 
 // forOfStmt lowers for (const x of xs) to for x := range xs.Values(), whose
-// iterator re-reads the length at every step, as JavaScript does.
+// iterator re-reads the length at every step, as JavaScript does, and
+// for (const ch of s) over a string to for ch := range rt.StrValues(s),
+// which yields its code points as strings.
 func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 	f := n.AsForInOrOfStatement()
 	defer l.enter()()
@@ -326,14 +328,21 @@ func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 	name := l.declare(d, false)
 	sym := l.a.symbolOf(d)
 	arr := l.expr(f.Expression)
-	if arr.rep.Kind() != typemap.KindArray {
+	var seq ast.Expr
+	elem := typemap.String
+	switch arr.rep.Kind() {
+	case typemap.KindArray:
+		seq, elem = methodCall(arr.x, "Values"), arr.rep.Elem()
+	case typemap.KindString:
+		seq = rtCall("StrValues", arr.x)
+	default:
 		l.internal(f.Expression, "for…of over a value of representation %s", arr.rep)
 		return &ast.EmptyStmt{}
 	}
-	if rep := l.declaredRep(sym, d); !rep.Equal(arr.rep.Elem()) {
-		l.internal(d, "the loop variable is %s, the elements %s", rep, arr.rep.Elem())
+	if rep := l.declaredRep(sym, d); !rep.Equal(elem) {
+		l.internal(d, "the loop variable is %s, the elements %s", rep, elem)
 	}
-	loop := &ast.RangeStmt{X: methodCall(arr.x, "Values")}
+	loop := &ast.RangeStmt{X: seq}
 	var prefix []ast.Stmt
 	if len(l.a.refs[sym]) > 0 {
 		loop.Key, loop.Tok = ident(name), token.DEFINE
