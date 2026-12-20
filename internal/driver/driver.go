@@ -119,18 +119,9 @@ func (pl Pipeline) Build(ctx context.Context, opts BuildOptions) (Result, []diag
 		p.Close()
 		return Result{}, append(ds, diag.OutputUnusable.Global("%v", err))
 	}
-	lower := pl.Lower
-	if lower == nil {
-		lower = lowerNotImplemented
-	}
-	unit, lds := lower(p)
-	p.Close()
-	ds = append(ds, lds...)
-	if diag.HasErrors(ds) {
-		return Result{}, ds
-	}
+	unit, ds := pl.lower(p, ds)
 	if unit == nil {
-		return Result{}, append(ds, diag.Internal.Global("Lowering returned no Go code and no error."))
+		return Result{}, ds
 	}
 	if eds := emit.Emit(unit, res.GenDir); len(eds) > 0 {
 		return Result{}, append(ds, eds...)
@@ -139,6 +130,51 @@ func (pl Pipeline) Build(ctx context.Context, opts BuildOptions) (Result, []diag
 		return Result{}, append(ds, bds...)
 	}
 	return res, ds
+}
+
+// Generate loads, validates and lowers the project as Build does, and returns
+// the source of the main.go that Build would write to the generation
+// directory genDir (empty means the default), formatted and self-checked. It
+// writes nothing. The generation directory matters because the //line
+// directives in main.go name the TypeScript files relative to it.
+func (pl Pipeline) Generate(ctx context.Context, project, genDir string) ([]byte, []diag.Diagnostic) {
+	p, ds := pl.load(ctx, project)
+	if p == nil {
+		return nil, ds
+	}
+	res, err := outputs(p, BuildOptions{GenDir: genDir, Output: "unused"})
+	if err != nil {
+		p.Close()
+		return nil, append(ds, diag.OutputUnusable.Global("%v", err))
+	}
+	unit, ds := pl.lower(p, ds)
+	if unit == nil {
+		return nil, ds
+	}
+	src, gds := emit.Generate(unit, res.GenDir)
+	if len(gds) > 0 {
+		return nil, append(ds, gds...)
+	}
+	return src, ds
+}
+
+// lower lowers p, closes it, and returns the unit with ds and the
+// lowering's diagnostics appended. The unit is nil if there are errors.
+func (pl Pipeline) lower(p *tsc.Program, ds []diag.Diagnostic) (*emit.Unit, []diag.Diagnostic) {
+	lower := pl.Lower
+	if lower == nil {
+		lower = lowerNotImplemented
+	}
+	unit, lds := lower(p)
+	p.Close()
+	ds = append(ds, lds...)
+	if diag.HasErrors(ds) {
+		return nil, ds
+	}
+	if unit == nil {
+		return nil, append(ds, diag.Internal.Global("Lowering returned no Go code and no error."))
+	}
+	return unit, ds
 }
 
 // outputs resolves the generation directory and the executable's path.

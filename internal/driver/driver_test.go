@@ -170,6 +170,37 @@ func TestBuild(t *testing.T) {
 	}
 }
 
+// TestGenerate checks that Generate renders the main.go that Build would
+// write, with directives relative to the generation directory, and writes
+// nothing.
+func TestGenerate(t *testing.T) {
+	ctx := context.Background()
+	pl := driver.Pipeline{Lower: lowerHello}
+	dir := writeProject(t, "console.log(\"hello\");\n")
+	src, ds := pl.Generate(ctx, dir, "")
+	if len(ds) > 0 {
+		t.Fatalf("Generate:\n%s", diag.FormatAll(ds))
+	}
+	for _, want := range []string{"rt.ConsoleLog(\"hello\")", "/*line ../../main.ts:1:1*/"} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("main.go does not contain %q:\n%s", want, src)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".weasel")); err == nil {
+		t.Error("Generate wrote the generation directory")
+	}
+	src, ds = pl.Generate(ctx, dir, filepath.Join(dir, "a", "b", "c"))
+	if len(ds) > 0 || !strings.Contains(string(src), "/*line ../../../main.ts:1:1*/") {
+		t.Errorf("Generate with a gen dir: %s\n%s", diag.FormatAll(ds), src)
+	}
+	if _, ds := driver.Default.Generate(ctx, dir, ""); len(ds) != 1 || ds[0].Code != diag.NotImplemented.ID {
+		t.Errorf("the default pipeline: want WSL9004, got:\n%s", diag.FormatAll(ds))
+	}
+	if src, ds := pl.Generate(ctx, writeProject(t, "const s: string = 1;\n"), ""); src != nil || !diag.HasErrors(ds) {
+		t.Errorf("a type error: got source %q and:\n%s", src, diag.FormatAll(ds))
+	}
+}
+
 // sameFile reports whether a and b are the same path once symbolic links in
 // their directories are resolved (t.TempDir is under a link on macOS).
 func sameFile(t *testing.T, a, b string) bool {

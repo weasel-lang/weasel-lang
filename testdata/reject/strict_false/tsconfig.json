@@ -1,0 +1,8 @@
+// WSL1001 points at the value of an option that is set but not true.
+{
+    "compilerOptions": {
+        // @expect WSL1001 @line 5
+        "strict": false,
+        "noUncheckedIndexedAccess": true
+    }
+}

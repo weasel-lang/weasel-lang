@@ -10,9 +10,11 @@ in-process instead of reimplementing them.
 **Status:** early. `weasel check` type-checks a project; the emit pipeline
 (Go module, `go/types` self-check, line directives, `go build`) works, but the
 lowering from TypeScript to Go does not exist yet, so `weasel build` and
-`weasel run` report `WSL9004` for every program. The plan and design decisions are kept
-in [`.vloom/`](.vloom/) (start with [`WSL-V-0001`](.vloom/WSL-V-0001.md) and
-[`WSL-I-0001`](.vloom/WSL-I-0001.md)).
+`weasel run` report `WSL9004` for every program. The differential test
+harness is in place (see [Test corpus](#test-corpus)); its conformance and
+golden corpora stay empty until the lowering exists. The plan and design
+decisions are kept in [`.vloom/`](.vloom/) (start with
+[`WSL-V-0001`](.vloom/WSL-V-0001.md) and [`WSL-I-0001`](.vloom/WSL-I-0001.md)).
 
 ## Independence from Microsoft
 
@@ -57,12 +59,75 @@ make test    # go test ./...
 make lint    # go vet ./...
 ```
 
-`make` with no target runs all three.
+`make` with no target runs all three. The tests need Node.js 26 on `PATH`
+for the differential (conformance) tests, which fail without it.
 
 The runtime's tests compare against reference tables produced by Node.js
 (`rtsrc/rt/testdata/*.json`). They are checked in, so the tests do not need
 Node.js. After changing the generator `rtsrc/rt/testdata/gen.mjs`, or when
 moving to a new pinned Node.js, regenerate them with `make rt-tables`.
+
+## Test corpus
+
+Three kinds of test program live in `testdata/` and are run by
+`internal/harness` (`go test ./internal/harness`, also part of `make test`).
+Every case is compiled in-process through the same pipeline as `weasel build`,
+on a copy in a temporary directory, so nothing is written into the
+repository.
+
+A case is either a single file `name.ts`, compiled with the harness's standard
+`tsconfig.json` (`strict`, `noUncheckedIndexedAccess`, `target` and `module`
+`esnext`), or a directory `name/` with its own `tsconfig.json` and source
+files. Either is given a `package.json` with `"type": "module"` unless it has
+one, so Node.js runs the emitted JavaScript as an ES module. The subtest is
+named after the file or directory, without `.ts`. Names starting with `.` or
+`_` are ignored.
+
+- **Conformance** (`testdata/conformance/`): the program is built natively and
+  also emitted to JavaScript by the same pinned tsc, in-process, and run with
+  Node.js. Standard output, standard error and the exit code must be
+  byte-identical; each stream that differs is shown as a diff (`-` is Node.js,
+  `+` is native). A native runtime trap (exit code 70, `weasel: runtime
+  error: …`) always fails the case: a trap is a program error, not behaviour
+  to match. Each program may run for 10 s (`-case-timeout`); a hang fails the
+  case. Node.js major version 26 is required: if `node` is missing or another
+  version, the test fails (`-node <path>` selects another binary).
+  To add a case, write `testdata/conformance/name.ts` that prints its results
+  with `console.log`/`console.error`.
+- **Rejection** (`testdata/reject/`): the program must fail to compile with
+  exactly the diagnostics it declares, and no executable may be produced.
+  Declare each expected diagnostic in a comment on a line of its own:
+
+  ```ts
+  // @expect WSL2001            (anywhere, or a diagnostic without location)
+  // @expect TS2322 @line 3     (at line 3 of the file holding the comment)
+  ```
+
+  Any code may be expected (`WSLnnnn` or tsc's `TSnnnn`); each expectation
+  matches one diagnostic, so expect a code twice for two diagnostics. The
+  comments are read from every `.ts` file of the case and from its
+  `tsconfig.json` (which allows comments), so a directory case declares a
+  compiler-option diagnostic, with its line, in its `tsconfig.json` (see
+  `testdata/reject/missing_strict/`). A malformed `@expect` comment, or a
+  case with none, fails.
+- **Golden** (`testdata/golden/`): `name.ts` (or `name/`) with `name.go`, the
+  expected generated `main.go`. Its `//line` directives name the source as
+  `../../name.ts`. To add a case, write `name.ts` and create `name.go` with
+  `-update`; review the generated Go before committing it.
+
+Running cases:
+
+```sh
+go test ./internal/harness -run 'TestConformance'            # all conformance cases
+go test ./internal/harness -run 'TestConformance/sum' -v     # one case
+go test ./internal/harness -run 'TestReject/missing_strict'  # one rejection case
+go test ./internal/harness -run 'TestGolden' -update         # rewrite the golden files
+go test ./internal/harness -run 'TestConformance' -case-timeout 30s -node /path/to/node
+```
+
+`go test ./... -run Conformance` (or `Reject`, `Golden`) works too, but the
+flags above are defined only by `internal/harness`, so pass them with that
+package alone.
 
 ## Usage
 
@@ -105,6 +170,8 @@ internal/emit/     writes, formats, type-checks and builds the generated Go modu
 internal/driver/   the pipeline (load, validate, lower, emit, go build) behind the CLI and the tests
 rtsrc/             embeds the runtime source (rt/*.go) into the compiler
 rtsrc/rt/          runtime package rt imported by generated programs (standard library only)
+internal/harness/  differential (conformance), rejection and golden test harness
+testdata/          conformance/, reject/ and golden/ test programs (see "Test corpus")
 ```
 
 ## Licence

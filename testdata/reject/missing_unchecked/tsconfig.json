@@ -1,0 +1,7 @@
+// WSL1001: index reads must have type T | undefined.
+{
+    // @expect WSL1001 @line 4
+    "compilerOptions": {
+        "strict": true
+    }
+}

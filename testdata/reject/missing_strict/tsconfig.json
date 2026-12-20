@@ -1,0 +1,8 @@
+// WSL1001: the subset requires "strict": true to be stated. Without it the
+// diagnostic points at the "compilerOptions" key.
+{
+    // @expect WSL1001 @line 5
+    "compilerOptions": {
+        "noUncheckedIndexedAccess": true
+    }
+}
