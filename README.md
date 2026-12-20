@@ -275,6 +275,6 @@ bench/             benchmark programs, their hand-written Go versions and the ru
 
 ## Licence
 
-The licence for weasel-ts itself has not been chosen yet. Third-party code it
-depends on keeps its own licence; see [NOTICE](NOTICE) and
+weasel-ts is licensed under the [Apache License, Version 2.0](LICENSE).
+Third-party code it depends on keeps its own licence; see [NOTICE](NOTICE) and
 [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY).

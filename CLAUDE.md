@@ -49,6 +49,7 @@ decision records (WSL-A-*), which `vloom list` hides once they are Ready
   its code and record changes together. Commit messages: a short imperative
   title naming the task (`... (WSL-T-0011)`), a body saying what changed and
   why, and the attribution trailers the session asks for.
-- Work on `main`; there is no remote yet. Don't push.
+- Work on `main`. The remote is `origin`
+  (github.com/weasel-lang/weasel-lang, public); push only when asked.
 - Temporary files go in the session's scratchpad directory, not in the repo
   or `/tmp`.
