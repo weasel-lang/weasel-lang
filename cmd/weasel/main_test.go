@@ -229,3 +229,40 @@ func TestRun(t *testing.T) {
 		t.Errorf("type error: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+// TestSumWithoutNode builds the sum program of the conformance corpus
+// (testdata/conformance/sum.ts, the example of WSL-A-0002 with top-level
+// code that logs its results) with weasel build, then runs the executable
+// with a PATH on which there is no node, nor any other command: the
+// executable must not need Node.js. TestConformance checks the same output
+// against Node.js.
+func TestSumWithoutNode(t *testing.T) {
+	buildsGo(t)
+	src, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "sum.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := writeProject(t, string(src))
+	out := t.TempDir()
+	exe := filepath.Join(out, "sum")
+	code, stdout, stderr := invoke(t, driver.Default, "", "build", "-p", dir, "-gen-dir", filepath.Join(out, "gen"), "-o", exe)
+	if code != 0 || stdout != "" || stderr != "" {
+		t.Fatalf("build: exit %d, stdout %q, stderr:\n%s", code, stdout, stderr)
+	}
+
+	// From here on, PATH names only an empty directory.
+	t.Setenv("PATH", t.TempDir())
+	if p, err := exec.LookPath("node"); err == nil {
+		t.Fatalf("node is still found on PATH, at %s", p)
+	}
+	cmd := exec.Command(exe)
+	var outBuf, errBuf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("running %s without node on PATH: %v; stderr:\n%s", exe, err, errBuf.String())
+	}
+	const want = "6\n0\n0.6000000000000001\n7\n"
+	if got := outBuf.String(); got != want || errBuf.Len() != 0 || cmd.ProcessState.ExitCode() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit 0, stdout %q and no stderr", cmd.ProcessState.ExitCode(), got, errBuf.String(), want)
+	}
+}
