@@ -229,3 +229,82 @@ func wrapTypes(ts []*checker.Type) []Type {
 	}
 	return out
 }
+
+// CallSignatures returns the call signatures of t: one for a function type,
+// several for an overloaded function, none for a type that cannot be called.
+func (c *Checker) CallSignatures(t Type) []Signature {
+	if t.IsZero() {
+		return nil
+	}
+	return wrapSignatures(c.c.GetSignaturesOfType(t.t, checker.SignatureKindCall))
+}
+
+// ConstructSignatures returns the construct (new) signatures of t.
+func (c *Checker) ConstructSignatures(t Type) []Signature {
+	if t.IsZero() {
+		return nil
+	}
+	return wrapSignatures(c.c.GetSignaturesOfType(t.t, checker.SignatureKindConstruct))
+}
+
+// Properties returns the symbols of t's properties, including inherited ones.
+// A function type has none.
+func (c *Checker) Properties(t Type) []Symbol {
+	if t.IsZero() {
+		return nil
+	}
+	props := c.c.GetPropertiesOfType(t.t)
+	out := make([]Symbol, len(props))
+	for i, p := range props {
+		out[i] = Symbol{p}
+	}
+	return out
+}
+
+// HasIndexSignatures reports whether t has an index signature, such as
+// [key: string]: V.
+func (c *Checker) HasIndexSignatures(t Type) bool {
+	return !t.IsZero() && len(c.c.GetIndexInfosOfType(t.t)) > 0
+}
+
+// SignatureToString renders sig in arrow style as tsc writes a function type,
+// such as "(xs: number[]) => number".
+func (c *Checker) SignatureToString(sig Signature) string {
+	if sig.IsZero() {
+		return "<no signature>"
+	}
+	return c.c.SignatureToStringEx(sig.s, nil, checker.TypeFormatFlagsWriteArrowStyleSignature, nil)
+}
+
+// HasTypeParameters reports whether sig is generic, such as
+// <T>(value: T) => T.
+func (sig Signature) HasTypeParameters() bool {
+	return !sig.IsZero() && len(sig.s.TypeParameters()) > 0
+}
+
+// HasThisParameter reports whether sig declares a this parameter, such as
+// (this: Window) => void.
+func (sig Signature) HasThisParameter() bool {
+	return !sig.IsZero() && sig.s.ThisParameter() != nil
+}
+
+// MinArgumentCount returns the number of arguments a call must pass: fewer
+// than len(Parameters()) when there are optional or default parameters (or a
+// rest parameter).
+func (sig Signature) MinArgumentCount() int {
+	if sig.IsZero() {
+		return 0
+	}
+	return sig.s.MinArgumentCount()
+}
+
+func wrapSignatures(sigs []*checker.Signature) []Signature {
+	if sigs == nil {
+		return nil
+	}
+	out := make([]Signature, len(sigs))
+	for i, s := range sigs {
+		out[i] = Signature{s}
+	}
+	return out
+}

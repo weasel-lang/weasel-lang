@@ -9,9 +9,14 @@
 //
 // Program.Checker answers checker queries: the type, symbol and signature at
 // a node, return types, contextual types, arrays and their element types, type
-// arguments, union members, a TypeKind classification and type-to-string.
-// Types, symbols and signatures are the wrapper types Type, Symbol and
-// Signature, so no other package depends on tsc's checker.
+// arguments, union members, call and construct signatures, properties and
+// index signatures, a TypeKind classification, and type- and
+// signature-to-string. Types, symbols and signatures are the wrapper types
+// Type, Symbol and Signature, so no other package depends on tsc's checker.
+//
+// PositionOf gives the Position (file, line, UTF-16 column) at which to report
+// a diagnostic on a node, and Program.Identifiers finds identifier nodes by
+// name, for packages and tests that may not walk the syntax tree.
 //
 // Dependency boundary: this is the only package that may import tsc's
 // checker, compiler, options, filesystem and lib packages. Packages subset

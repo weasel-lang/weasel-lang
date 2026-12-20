@@ -1,0 +1,326 @@
+package typemap
+
+import (
+	"fmt"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+)
+
+// Unsupported is the error for a type that has no Go representation yet.
+// Diagnostic turns it into a WSL2001 diagnostic at a use site.
+type Unsupported struct {
+	// Subject is what was being mapped, as tsc writes it: a type such as
+	// "Map<string, number>[]", or for SignatureOf a signature such as
+	// "(x?: number) => void".
+	Subject string
+	// IsSignature reports whether Subject is a signature rather than a type.
+	IsSignature bool
+	// Part is the type within Subject that has no representation, such as
+	// "Map<string, number>", or "" if that is Subject itself.
+	Part string
+	// Reason says why, when there is more to say than "not supported yet",
+	// such as "optional parameters are not supported yet". It may be "".
+	Reason string
+}
+
+// Error returns the diagnostic message, such as
+// "Type 'Map<string, number>[]' is not supported yet because of
+// 'Map<string, number>'.".
+func (u *Unsupported) Error() string {
+	what := "Type"
+	if u.IsSignature {
+		what = "Function signature"
+	}
+	msg := fmt.Sprintf("%s '%s' is not supported yet", what, u.Subject)
+	if u.Part != "" {
+		msg += fmt.Sprintf(" because of '%s'", u.Part)
+	}
+	if u.Reason != "" {
+		msg += ": " + u.Reason
+	}
+	return msg + "."
+}
+
+// Diagnostic returns the WSL2001 diagnostic for u at the use site at.
+func (u *Unsupported) Diagnostic(at tsc.Position) diag.Diagnostic {
+	return diag.UnsupportedType.At(at.File, at.Line, at.Col, "%s", u.Error())
+}
+
+// Mapper maps the types of one checker to their Go representations. Results
+// are cached per type. A Mapper is not safe for concurrent use, like the
+// Checker it wraps.
+type Mapper struct {
+	c       *tsc.Checker
+	cache   map[tsc.Type]result
+	pending map[tsc.Type]bool // types being mapped, to detect recursive types
+}
+
+type result struct {
+	rep Rep
+	err *Unsupported
+}
+
+// New returns a Mapper for the types of c.
+func New(c *tsc.Checker) *Mapper {
+	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}}
+}
+
+// Of returns the representation of a stored value of type t: a variable,
+// parameter, array element or function result. The result is Float64, Bool,
+// String, an Array, an Opt or a Func. For a type outside the slice, Of
+// returns an *Unsupported error; it never panics.
+func (m *Mapper) Of(t tsc.Type) (Rep, error) {
+	return unwrap(m.of(t))
+}
+
+// Result returns the representation of a function's return type t: Void for
+// void, else as Of.
+func (m *Mapper) Result(t tsc.Type) (Rep, error) {
+	if t.Kind() == tsc.KindVoid {
+		return Void, nil
+	}
+	return m.Of(t)
+}
+
+// ValueOf returns the representation of the type t of an expression, such as
+// the narrowed type of a reference (Rule 0) or the type of an assigned value:
+// Undefined for the type undefined, else as Of. Use it with Convert, not to
+// declare anything: Undefined has no Go type.
+func (m *Mapper) ValueOf(t tsc.Type) (Rep, error) {
+	if t.Kind() == tsc.KindUndefined {
+		return Undefined, nil
+	}
+	return m.Of(t)
+}
+
+// At maps t as Of does and, if t is not supported, returns the WSL2001
+// diagnostic at the use site at instead of the error.
+func (m *Mapper) At(t tsc.Type, at tsc.Position) (Rep, *diag.Diagnostic) {
+	rep, err := m.Of(t)
+	if err != nil {
+		d := err.(*Unsupported).Diagnostic(at)
+		return Rep{}, &d
+	}
+	return rep, nil
+}
+
+// SignatureOf returns the Func representation of a call signature, such as
+// the signature of a function declaration (Checker.SignatureFromDeclaration),
+// whose return type the checker infers if the source does not state it.
+// Generic signatures, this parameters, and optional, default and rest
+// parameters are not supported yet.
+func (m *Mapper) SignatureOf(sig tsc.Signature) (Rep, error) {
+	return unwrap(m.signature(sig))
+}
+
+func unwrap(r result) (Rep, error) {
+	if r.err != nil {
+		return Rep{}, r.err
+	}
+	return r.rep, nil
+}
+
+// of maps t, using and filling the cache.
+func (m *Mapper) of(t tsc.Type) result {
+	if r, ok := m.cache[t]; ok {
+		return r
+	}
+	if m.pending[t] {
+		// A recursive type such as type A = A[] or type F = (f: F) => void.
+		// It is not cached: the outer call reports it with its own subject.
+		return result{err: &Unsupported{Subject: m.c.TypeToString(t), Reason: "recursive types are not supported yet"}}
+	}
+	m.pending[t] = true
+	r := m.compute(t)
+	delete(m.pending, t)
+	m.cache[t] = r
+	return r
+}
+
+// unsupported returns the result for t, which has no representation.
+func (m *Mapper) unsupported(t tsc.Type, reason string) result {
+	return result{err: &Unsupported{Subject: m.c.TypeToString(t), Reason: reason}}
+}
+
+// because returns the result for t, which has no representation because its
+// part does not (inner is the part's error).
+func (m *Mapper) because(t tsc.Type, inner *Unsupported) result {
+	part := inner.Subject
+	if inner.Part != "" {
+		part = inner.Part
+	}
+	subject := m.c.TypeToString(t)
+	if part == subject {
+		part = ""
+	}
+	return result{err: &Unsupported{Subject: subject, Part: part, Reason: inner.Reason}}
+}
+
+func (m *Mapper) compute(t tsc.Type) result {
+	switch t.Kind() {
+	case tsc.KindNumber, tsc.KindNumberLiteral:
+		return result{rep: Float64}
+	case tsc.KindBoolean, tsc.KindBooleanLiteral:
+		return result{rep: Bool}
+	case tsc.KindString, tsc.KindStringLiteral, tsc.KindTemplateLiteral:
+		return result{rep: String}
+	case tsc.KindUnion:
+		return m.union(t)
+	case tsc.KindObject:
+		return m.object(t)
+	case tsc.KindVoid:
+		return m.unsupported(t, "'void' is supported only as the return type of a function")
+	case tsc.KindUndefined:
+		return m.unsupported(t, "'undefined' is supported only in a union 'T | undefined'")
+	}
+	return m.unsupported(t, "")
+}
+
+// union maps T | undefined and unions of literals of one primitive. tsc
+// flattens unions, so boolean | undefined arrives as true | false | undefined
+// and "a" | "b" | undefined as three members.
+func (m *Mapper) union(t tsc.Type) result {
+	var (
+		hasUndefined bool
+		rest         []tsc.Type
+	)
+	for _, member := range t.UnionMembers() {
+		if member.Kind() == tsc.KindNull {
+			// R | null and T | null | undefined (WSL-A-0003) come later.
+			return m.because(t, &Unsupported{Subject: m.c.TypeToString(member)})
+		}
+		if member.Kind() == tsc.KindUndefined {
+			hasUndefined = true
+		} else {
+			rest = append(rest, member)
+		}
+	}
+
+	var base result
+	switch {
+	case len(rest) == 0:
+		return m.unsupported(t, "")
+	case len(rest) == 1:
+		base = m.of(rest[0])
+	default:
+		prim, ok := primitiveOfAll(rest)
+		if !ok {
+			return m.unsupported(t, "unions other than 'T | undefined' and unions of literals of one primitive type are not supported yet")
+		}
+		base = result{rep: prim}
+	}
+	if base.err != nil {
+		return m.because(t, base.err)
+	}
+	if !hasUndefined || base.rep.IsReference() {
+		return base
+	}
+	return result{rep: OptOf(base.rep)}
+}
+
+// primitiveOfAll returns the primitive representation shared by every type
+// in ts, if they all have the same primitive: numbers and numeric literals,
+// strings, string literals and template literals, or booleans and boolean
+// literals.
+func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
+	var rep Rep
+	for _, t := range ts {
+		var r Rep
+		switch t.Kind() {
+		case tsc.KindNumber, tsc.KindNumberLiteral:
+			r = Float64
+		case tsc.KindString, tsc.KindStringLiteral, tsc.KindTemplateLiteral:
+			r = String
+		case tsc.KindBoolean, tsc.KindBooleanLiteral:
+			r = Bool
+		default:
+			return Rep{}, false
+		}
+		if !rep.IsZero() && !rep.Equal(r) {
+			return Rep{}, false
+		}
+		rep = r
+	}
+	return rep, true
+}
+
+// object maps arrays and function types; every other object type (tuples,
+// classes, interfaces, object literal types, Map, …) is not supported yet.
+func (m *Mapper) object(t tsc.Type) result {
+	if m.c.IsArrayType(t) {
+		elem := m.of(m.c.ElementTypeOfArrayType(t))
+		if elem.err != nil {
+			return m.because(t, elem.err)
+		}
+		return result{rep: ArrayOf(elem.rep)}
+	}
+	calls := m.c.CallSignatures(t)
+	if len(calls) == 0 || len(m.c.ConstructSignatures(t)) > 0 || len(m.c.Properties(t)) > 0 || m.c.HasIndexSignatures(t) {
+		return m.unsupported(t, "")
+	}
+	if len(calls) > 1 {
+		return m.unsupported(t, "overloaded function types are not supported yet")
+	}
+	r := m.signature(calls[0])
+	if r.err != nil {
+		// Report the function type rather than its signature.
+		u := *r.err
+		u.IsSignature = false
+		u.Subject = m.c.TypeToString(t)
+		if u.Part == u.Subject {
+			u.Part = ""
+		}
+		return result{err: &u}
+	}
+	return r
+}
+
+// signature maps a call signature to a Func.
+func (m *Mapper) signature(sig tsc.Signature) result {
+	reject := func(reason string) result {
+		return result{err: &Unsupported{Subject: m.c.SignatureToString(sig), IsSignature: true, Reason: reason}}
+	}
+	if sig.IsZero() {
+		return reject("")
+	}
+	params := sig.Parameters()
+	switch {
+	case sig.HasTypeParameters():
+		return reject("generic functions are not supported yet")
+	case sig.HasThisParameter():
+		return reject("'this' parameters are not supported yet")
+	case sig.HasRestParameter():
+		return reject("rest parameters are not supported yet")
+	case sig.MinArgumentCount() < len(params):
+		return reject("optional and default parameters are not supported yet")
+	}
+	reps := make([]Rep, len(params))
+	for i, p := range params {
+		r := m.of(m.c.TypeOfSymbol(p))
+		if r.err != nil {
+			return m.signatureBecause(sig, r.err)
+		}
+		reps[i] = r.rep
+	}
+	ret := m.c.ReturnTypeOfSignature(sig)
+	var res result
+	if ret.Kind() == tsc.KindVoid {
+		res = result{rep: Void}
+	} else {
+		res = m.of(ret)
+	}
+	if res.err != nil {
+		return m.signatureBecause(sig, res.err)
+	}
+	return result{rep: FuncOf(reps, res.rep)}
+}
+
+// signatureBecause is because for a signature.
+func (m *Mapper) signatureBecause(sig tsc.Signature, inner *Unsupported) result {
+	part := inner.Subject
+	if inner.Part != "" {
+		part = inner.Part
+	}
+	return result{err: &Unsupported{Subject: m.c.SignatureToString(sig), IsSignature: true, Part: part, Reason: inner.Reason}}
+}

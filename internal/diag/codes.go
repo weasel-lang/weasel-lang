@@ -38,6 +38,14 @@ var (
 	// bug in weasel-ts.
 	OutputUnusable = register("WSL1004", "The generation directory or output cannot be written, or the go command cannot be run.")
 
+	// UnsupportedType: a type that has no Go representation yet (see
+	// internal/typemap and WSL-A-0003). The diagnostic points at the use
+	// site, and the message names the TypeScript type as tsc writes it.
+	//
+	// WSL2001 is the first code of the subset range. The subset validator
+	// (WSL-T-0006) continues the WSL2xxx numbering after it.
+	UnsupportedType = register("WSL2001", "A type is not supported yet: it has no Go representation in weasel-ts.")
+
 	// Internal: a bug in weasel-ts or an unexpected failure inside the
 	// TypeScript compiler.
 	Internal = register("WSL9001", "Internal compiler error.")

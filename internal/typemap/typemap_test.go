@@ -1,0 +1,631 @@
+package typemap_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"go/ast"
+	"go/printer"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
+	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
+)
+
+const tsconfig = `{
+    "compilerOptions": {
+        "strict": true,
+        "noUncheckedIndexedAccess": true
+    }
+}
+`
+
+// load writes a project with tsconfig.json and main.ts (source) into a
+// temporary directory, loads it, and fails the test on any diagnostic.
+func load(t *testing.T, source string) *tsc.Program {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{"tsconfig.json": tsconfig, "main.ts": source} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, ds := tsc.Load(context.Background(), dir)
+	if p != nil {
+		t.Cleanup(p.Close)
+	}
+	if len(ds) != 0 {
+		t.Fatalf("loading the fixture:\n%s\nsource:\n%s", diag.FormatAll(ds), source)
+	}
+	return p
+}
+
+// declaredType returns the declared type of the variable, parameter or
+// function name.
+func declaredType(t *testing.T, p *tsc.Program, name string) tsc.Type {
+	t.Helper()
+	c := p.Checker()
+	s := c.SymbolAtLocation(p.Identifiers(name)[0])
+	if s.IsZero() {
+		t.Fatalf("no symbol %s", name)
+	}
+	return c.TypeOfSymbol(s)
+}
+
+// printed prints a go/ast expression as gofmt does.
+func printed(t *testing.T, e ast.Expr) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := printer.Fprint(&b, token.NewFileSet(), e); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// prelude declares the named types and functions that the cases refer to.
+const prelude = `enum Color { Red, Green }
+type Rec = Rec[];
+type SelfFn = (f: SelfFn) => void;
+interface Point { x: number; y: number }
+function withDefault(x = 1): number { return x; }
+function generic<T>(value: T): T { return value; }
+`
+
+// mapCases are types declared as "declare const vN: <ts>;", one per line
+// after the prelude. want is the Go type, or err the WSL2001 message, or
+// parts the parts of a message whose union members tsc may order either way.
+var mapCases = []struct {
+	ts    string
+	want  string
+	err   string
+	parts []string
+}{
+	// number and numeric literal types
+	{ts: "number", want: "float64"},
+	{ts: "1", want: "float64"},
+	{ts: "-2.5", want: "float64"},
+	{ts: "1 | 2", want: "float64"},
+	// boolean, true, false
+	{ts: "boolean", want: "bool"},
+	{ts: "true", want: "bool"},
+	{ts: "false", want: "bool"},
+	// string, string literal and template literal types
+	{ts: "string", want: "string"},
+	{ts: `"a"`, want: "string"},
+	{ts: `"a" | "b"`, want: "string"},
+	{ts: "`id-${string}`", want: "string"},
+	{ts: "`id-${number}` | \"none\"", want: "string"},
+	// T[] and readonly T[]
+	{ts: "number[]", want: "*rt.Array[float64]"},
+	{ts: "readonly string[]", want: "*rt.Array[string]"},
+	{ts: "Array<boolean>", want: "*rt.Array[bool]"},
+	{ts: "ReadonlyArray<number>", want: "*rt.Array[float64]"},
+	{ts: "number[][]", want: "*rt.Array[*rt.Array[float64]]"},
+	{ts: "(1 | 2)[]", want: "*rt.Array[float64]"},
+	{ts: "(string | undefined)[]", want: "*rt.Array[rt.Opt[string]]"},
+	// T | undefined: rt.Opt for value representations, nil for references
+	{ts: "number | undefined", want: "rt.Opt[float64]"},
+	{ts: "boolean | undefined", want: "rt.Opt[bool]"},
+	{ts: "true | undefined", want: "rt.Opt[bool]"},
+	{ts: "string | undefined", want: "rt.Opt[string]"},
+	{ts: `"a" | "b" | undefined`, want: "rt.Opt[string]"},
+	{ts: "1 | 2 | undefined", want: "rt.Opt[float64]"},
+	{ts: "number[] | undefined", want: "*rt.Array[float64]"},
+	{ts: "((x: number) => void) | undefined", want: "func(float64)"},
+	// function types; void as no result
+	{ts: "() => void", want: "func()"},
+	{ts: "(x: number) => string", want: "func(float64) string"},
+	{ts: "(x: number, ys: string[]) => boolean", want: "func(float64, *rt.Array[string]) bool"},
+	{ts: "(f: (x: number) => number) => (y: string) => string", want: "func(func(float64) float64) func(string) string"},
+	{ts: "(x: number | undefined) => number | undefined", want: "func(rt.Opt[float64]) rt.Opt[float64]"},
+	{ts: "(xs: number[]) => number[] | undefined", want: "func(*rt.Array[float64]) *rt.Array[float64]"},
+
+	// outside the slice
+	{ts: "null", err: "Type 'null' is not supported yet."},
+	{ts: "number | null", err: "Type 'number | null' is not supported yet because of 'null'."},
+	{ts: "string | null | undefined", err: "Type 'string | null | undefined' is not supported yet because of 'null'."},
+	{ts: "unknown", err: "Type 'unknown' is not supported yet."},
+	{ts: "any", err: "Type 'any' is not supported yet."},
+	{ts: "never", err: "Type 'never' is not supported yet."},
+	{ts: "bigint", err: "Type 'bigint' is not supported yet."},
+	{ts: "1n", err: "Type '1n' is not supported yet."},
+	{ts: "symbol", err: "Type 'symbol' is not supported yet."},
+	{ts: "object", err: "Type 'object' is not supported yet."},
+	{ts: "void", err: "Type 'void' is not supported yet: 'void' is supported only as the return type of a function."},
+	{ts: "undefined", err: "Type 'undefined' is not supported yet: 'undefined' is supported only in a union 'T | undefined'."},
+	{ts: "{ a: number }", err: "Type '{ a: number; }' is not supported yet."},
+	{ts: "Point", err: "Type 'Point' is not supported yet."},
+	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
+	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
+	{ts: "string | number", err: "Type 'string | number' is not supported yet: unions other than 'T | undefined' and unions of literals of one primitive type are not supported yet."},
+	{ts: `1 | "a"`, parts: []string{"Type '", "1", `"a"`, "' is not supported yet: unions other than"}},
+	{ts: "number[] | string[]", parts: []string{"Type '", "number[]", "string[]", "' is not supported yet: unions other than"}},
+	{ts: "[number, string]", err: "Type '[number, string]' is not supported yet."},
+	{ts: "Color", err: "Type 'Color' is not supported yet."},
+	{ts: "Color.Red", err: "Type 'Color.Red' is not supported yet."},
+	{ts: "{ a: number } & { b: string }", err: "Type '{ a: number; } & { b: string; }' is not supported yet."},
+	{ts: "Uppercase<string>", err: "Type 'Uppercase<string>' is not supported yet."},
+	{ts: "Rec", err: "Type 'Rec' is not supported yet: recursive types are not supported yet."},
+	{ts: "SelfFn", err: "Type 'SelfFn' is not supported yet: recursive types are not supported yet."},
+	{ts: "(x?: number) => void", err: "Type '(x?: number | undefined) => void' is not supported yet: optional and default parameters are not supported yet."},
+	{ts: "typeof withDefault", err: "Type '(x?: number) => number' is not supported yet: optional and default parameters are not supported yet."},
+	{ts: "(...xs: number[]) => void", err: "Type '(...xs: number[]) => void' is not supported yet: rest parameters are not supported yet."},
+	{ts: "typeof generic", err: "Type '<T>(value: T) => T' is not supported yet: generic functions are not supported yet."},
+	{ts: "(this: string) => void", err: "Type '(this: string) => void' is not supported yet: 'this' parameters are not supported yet."},
+	{ts: "{ (x: number): void; (x: string): void }", err: "Type '{ (x: number): void; (x: string): void; }' is not supported yet: overloaded function types are not supported yet."},
+	{ts: "{ (): void; p: number }", err: "Type '{ (): void; p: number; }' is not supported yet."},
+	{ts: "new () => object", err: "Type 'new () => object' is not supported yet."},
+	{ts: "(p: Point) => void", err: "Type '(p: Point) => void' is not supported yet because of 'Point'."},
+	{ts: "() => Map<string, number>[]", err: "Type '() => Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
+	{ts: "(x: void) => void", err: "Type '(x: void) => void' is not supported yet because of 'void': 'void' is supported only as the return type of a function."},
+}
+
+// TestOf maps every case of mapCases and checks the representation (its
+// String and its printed GoType) or the WSL2001 diagnostic, which must name
+// the TypeScript type and point at the use site.
+func TestOf(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(prelude)
+	for i, tc := range mapCases {
+		fmt.Fprintf(&src, "declare const v%d: %s;\n", i, tc.ts)
+	}
+	p := load(t, src.String())
+	m := typemap.New(p.Checker())
+	preludeLines := strings.Count(prelude, "\n")
+
+	for i, tc := range mapCases {
+		t.Run(tc.ts, func(t *testing.T) {
+			name := fmt.Sprintf("v%d", i)
+			ty := declaredType(t, p, name)
+			rep, err := m.Of(ty)
+			if tc.want != "" {
+				if err != nil {
+					t.Fatalf("Of(%s): %v", tc.ts, err)
+				}
+				if rep.String() != tc.want {
+					t.Errorf("Of(%s) = %s, want %s", tc.ts, rep, tc.want)
+				}
+				if got := printed(t, rep.GoType()); got != tc.want {
+					t.Errorf("GoType of %s prints as %s, want %s", tc.ts, got, tc.want)
+				}
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("Of(%s) = %s, want an error", tc.ts, rep)
+			}
+			u, ok := err.(*typemap.Unsupported)
+			if !ok {
+				t.Fatalf("Of(%s): error %T, want *typemap.Unsupported", tc.ts, err)
+			}
+			want := tc.err
+			if tc.parts != nil {
+				for _, part := range tc.parts {
+					if !strings.Contains(u.Error(), part) {
+						t.Errorf("Of(%s): message %q does not contain %q", tc.ts, u.Error(), part)
+					}
+				}
+				want = u.Error()
+			}
+			if u.Error() != want {
+				t.Errorf("Of(%s): message\n got %q\nwant %q", tc.ts, u.Error(), want)
+			}
+
+			// The diagnostic at the use site.
+			pos := tsc.PositionOf(p.Identifiers(name)[0])
+			r, d := m.At(ty, pos)
+			if d == nil || !r.IsZero() {
+				t.Fatalf("At(%s): no diagnostic", tc.ts)
+			}
+			if !strings.HasSuffix(pos.File, "/main.ts") {
+				t.Fatalf("PositionOf: file %q, want main.ts", pos.File)
+			}
+			wantDiag := diag.Diagnostic{
+				File:     pos.File,
+				Line:     preludeLines + i + 1,
+				Col:      len("declare const ") + 1,
+				Code:     "WSL2001",
+				Category: diag.Error,
+				Message:  want,
+			}
+			if *d != wantDiag {
+				t.Errorf("At(%s):\n got %s\nwant %s", tc.ts, d, wantDiag)
+			}
+			if _, ok := diag.Lookup(d.Code); !ok {
+				t.Errorf("%s is not a registered code", d.Code)
+			}
+		})
+	}
+}
+
+// TestResultAndValueOf checks the two entry points beside Of: void is a
+// function result only, and undefined an expression type only.
+func TestResultAndValueOf(t *testing.T) {
+	p := load(t, `declare const vVoid: void;
+declare const vUndefined: undefined;
+declare const vNumber: number;
+`)
+	m := typemap.New(p.Checker())
+	vVoid, vUndefined, vNumber := declaredType(t, p, "vVoid"), declaredType(t, p, "vUndefined"), declaredType(t, p, "vNumber")
+
+	if r, err := m.Result(vVoid); err != nil || r.Kind() != typemap.KindVoid || r.HasGoType() || r.GoType() != nil {
+		t.Errorf("Result(void) = %s, %v; want Void with no Go type", r, err)
+	}
+	if r, err := m.Result(vNumber); err != nil || !r.Equal(typemap.Float64) {
+		t.Errorf("Result(number) = %s, %v; want float64", r, err)
+	}
+	if _, err := m.Result(vUndefined); err == nil {
+		t.Error("Result(undefined) must be unsupported")
+	}
+	if r, err := m.ValueOf(vUndefined); err != nil || r.Kind() != typemap.KindUndefined || r.HasGoType() || r.GoType() != nil {
+		t.Errorf("ValueOf(undefined) = %s, %v; want Undefined with no Go type", r, err)
+	}
+	if r, err := m.ValueOf(vNumber); err != nil || !r.Equal(typemap.Float64) {
+		t.Errorf("ValueOf(number) = %s, %v; want float64", r, err)
+	}
+	if _, err := m.ValueOf(vVoid); err == nil {
+		t.Error("ValueOf(void) must be unsupported")
+	}
+	if r, d := m.At(vNumber, tsc.Position{}); d != nil || !r.Equal(typemap.Float64) {
+		t.Errorf("At(number) = %s, %v; want float64 and no diagnostic", r, d)
+	}
+	if _, err := m.Of(tsc.Type{}); err == nil {
+		t.Error("Of(the zero Type) must be unsupported")
+	}
+}
+
+// TestSum maps the inferred types of the sum example of WSL-A-0002.
+func TestSum(t *testing.T) {
+	p := load(t, `export function sum(xs: number[]) {
+    let total = 0;
+    for (const x of xs) {
+        total += x;
+    }
+    return total;
+}
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+
+	sumSym := c.SymbolAtLocation(p.Identifiers("sum")[0])
+	sig := c.SignatureFromDeclaration(sumSym.ValueDeclaration())
+	rep, err := m.SignatureOf(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "func(*rt.Array[float64]) float64"
+	if rep.String() != want || printed(t, rep.GoType()) != want {
+		t.Errorf("signature of sum: got %s, want %s", rep, want)
+	}
+	if got, err := m.Of(c.TypeOfSymbol(sumSym)); err != nil || !got.Equal(rep) {
+		t.Errorf("type of sum: got %s, %v; want %s", got, err, want)
+	}
+	if !rep.Result().Equal(typemap.Float64) || len(rep.Params()) != 1 || !rep.Params()[0].Equal(typemap.ArrayOf(typemap.Float64)) {
+		t.Errorf("components of %s: params %v, result %s", rep, rep.Params(), rep.Result())
+	}
+
+	for _, name := range []string{"xs", "total", "x"} {
+		ty := declaredType(t, p, name)
+		r, err := m.Of(ty)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := map[string]string{"xs": "*rt.Array[float64]", "total": "float64", "x": "float64"}[name]
+		if r.String() != want {
+			t.Errorf("%s: %s maps to %s, want %s", name, c.TypeToString(ty), r, want)
+		}
+	}
+	// Every reference to total is a plain float64: no conversion.
+	totals := p.Identifiers("total")
+	declared := declaredType(t, p, "total")
+	for _, ref := range totals[1:] {
+		if conv, err := m.Conversion(declared, c.TypeAtLocation(ref)); err != nil || conv != typemap.None {
+			t.Errorf("reference to total at %v: conversion %v, %v; want none", tsc.PositionOf(ref), conv, err)
+		}
+	}
+}
+
+// TestFunctionDeclarations maps the signatures of function declarations and
+// the types of function-valued variables.
+func TestFunctionDeclarations(t *testing.T) {
+	p := load(t, `function log(msg: string) { console.log(msg); }
+function pick(flag: boolean, xs: string[]): string | undefined { return flag ? xs[0] : undefined; }
+function first(xs: number[]) { return xs[0]; }
+function maybe(xs: number[]) { return xs.length > 0 ? xs : undefined; }
+function optional(x?: number) { return x; }
+function withDefault(x = 1) { return x; }
+function rest(...xs: number[]) { return xs; }
+function generic<T>(x: T) { return x; }
+function obj(p: { a: number }) { return p.a; }
+function makeAdder(n: number) { return (x: number) => x + n; }
+const add = (a: number, b: number) => a + b;
+const greet = function (name: string): void { console.log(name); };
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	tests := []struct {
+		name, want, err string
+		variable        bool
+	}{
+		{name: "log", want: "func(string)"},
+		{name: "pick", want: "func(bool, *rt.Array[string]) rt.Opt[string]"},
+		{name: "first", want: "func(*rt.Array[float64]) rt.Opt[float64]"},
+		{name: "maybe", want: "func(*rt.Array[float64]) *rt.Array[float64]"},
+		{name: "makeAdder", want: "func(float64) func(float64) float64"},
+		{name: "add", want: "func(float64, float64) float64", variable: true},
+		{name: "greet", want: "func(string)", variable: true},
+		{name: "optional", err: "Function signature '(x?: number | undefined) => number | undefined' is not supported yet: optional and default parameters are not supported yet."},
+		{name: "withDefault", err: "Function signature '(x?: number) => number' is not supported yet: optional and default parameters are not supported yet."},
+		{name: "rest", err: "Function signature '(...xs: number[]) => number[]' is not supported yet: rest parameters are not supported yet."},
+		{name: "generic", err: "Function signature '<T>(x: T) => T' is not supported yet: generic functions are not supported yet."},
+		{name: "obj", err: "Function signature '(p: { a: number; }) => number' is not supported yet because of '{ a: number; }'."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sym := c.SymbolAtLocation(p.Identifiers(tt.name)[0])
+			var (
+				rep typemap.Rep
+				err error
+			)
+			if tt.variable {
+				// A const holding a function: map its type.
+				rep, err = m.Of(c.TypeOfSymbol(sym))
+			} else {
+				rep, err = m.SignatureOf(c.SignatureFromDeclaration(sym.ValueDeclaration()))
+			}
+			if tt.err != "" {
+				if err == nil || err.Error() != tt.err {
+					t.Errorf("got %s, %v; want error %q", rep, err, tt.err)
+				}
+				return
+			}
+			if err != nil || rep.String() != tt.want || printed(t, rep.GoType()) != tt.want {
+				t.Errorf("got %s, %v; want %s", rep, err, tt.want)
+			}
+		})
+	}
+	if _, err := m.SignatureOf(tsc.Signature{}); err == nil {
+		t.Error("SignatureOf(the zero Signature) must be unsupported")
+	}
+}
+
+// TestRule0 checks the conversions between the declared and the narrowed
+// representation at references (Rule 0 of WSL-A-0003). refs[i] is the
+// conversion at the i-th reference to the variable (identifier i+1).
+func TestRule0(t *testing.T) {
+	p := load(t, `declare function maybeNumber(): number | undefined;
+declare function maybeBool(): boolean | undefined;
+declare function maybeName(): "a" | "b" | undefined;
+declare function maybeList(): number[] | undefined;
+
+let x: number | undefined = maybeNumber();
+if (x !== undefined) {
+    console.log(x);
+} else {
+    console.log(x);
+}
+console.log(x);
+
+let y: number | undefined = undefined;
+console.log(y);
+y = 5;
+console.log(y);
+
+const xs: number[] = [1, 2];
+const head = xs[0];
+if (head !== undefined) {
+    console.log(head + 1);
+}
+
+let b: boolean | undefined = maybeBool();
+if (b !== undefined) {
+    console.log(b);
+}
+
+let s = maybeName();
+if (s === "a") {
+    console.log(s);
+}
+
+let list = maybeList();
+if (list !== undefined) {
+    console.log(list.length);
+}
+
+let n = 1;
+console.log(n);
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	tests := []struct {
+		name string
+		refs []typemap.Conversion
+	}{
+		{"x", []typemap.Conversion{None, typemap.UnwrapOpt, None, None}},
+		{"y", []typemap.Conversion{None, None, typemap.UnwrapOpt}},
+		{"head", []typemap.Conversion{None, typemap.UnwrapOpt}},
+		{"b", []typemap.Conversion{None, typemap.UnwrapOpt}},
+		{"s", []typemap.Conversion{None, typemap.UnwrapOpt}},
+		{"list", []typemap.Conversion{None, None}},
+		{"n", []typemap.Conversion{None}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ids := p.Identifiers(tt.name)
+			if len(ids) != len(tt.refs)+1 {
+				t.Fatalf("%d references to %s, want %d", len(ids)-1, tt.name, len(tt.refs))
+			}
+			declared := declaredType(t, p, tt.name)
+			for i, want := range tt.refs {
+				narrowed := c.TypeAtLocation(ids[i+1])
+				got, err := m.Conversion(declared, narrowed)
+				if err != nil || got != want {
+					t.Errorf("reference %d at %v (%s narrowed to %s): got %v, %v; want %v",
+						i+1, tsc.PositionOf(ids[i+1]), c.TypeToString(declared), c.TypeToString(narrowed), got, err, want)
+				}
+			}
+		})
+	}
+}
+
+// None is short for typemap.None in the tables.
+const None = typemap.None
+
+// TestConvert covers Convert on representations, including the conversions
+// for values flowing into a slot (WrapSome, NoneOf, Nil) and the
+// combinations without a conversion.
+func TestConvert(t *testing.T) {
+	var (
+		f    = typemap.Float64
+		optF = typemap.OptOf(f)
+		arr  = typemap.ArrayOf(f)
+		fn   = typemap.FuncOf([]typemap.Rep{f}, typemap.Void)
+		fn2  = typemap.FuncOf([]typemap.Rep{f}, f)
+		u    = typemap.Undefined
+	)
+	tests := []struct {
+		from, to typemap.Rep
+		want     typemap.Conversion
+		ok       bool
+	}{
+		{f, f, None, true},
+		{optF, optF, None, true},
+		{arr, arr, None, true},
+		{fn, fn, None, true},
+		{optF, f, typemap.UnwrapOpt, true},
+		{typemap.OptOf(typemap.Bool), typemap.Bool, typemap.UnwrapOpt, true},
+		{f, optF, typemap.WrapSome, true},
+		{u, optF, typemap.NoneOf, true},
+		{u, arr, typemap.Nil, true},
+		{u, fn, typemap.Nil, true},
+		{optF, u, None, true},
+		{arr, u, None, true},
+		{u, u, None, true},
+		{f, typemap.String, 0, false},
+		{optF, typemap.String, 0, false},
+		{typemap.String, optF, 0, false},
+		{f, u, 0, false},
+		{u, f, 0, false},
+		{fn, fn2, 0, false},
+		{arr, typemap.ArrayOf(typemap.OptOf(f)), 0, false},
+		{typemap.Void, typemap.Void, 0, false},
+		{typemap.Rep{}, f, 0, false},
+	}
+	for _, tt := range tests {
+		got, ok := typemap.Convert(tt.from, tt.to)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("Convert(%s, %s) = %v, %v; want %v, %v", tt.from, tt.to, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+// TestApply prints the Go expression of each conversion.
+func TestApply(t *testing.T) {
+	x := func() ast.Expr { return ast.NewIdent("x") }
+	optS := typemap.OptOf(typemap.String)
+	tests := []struct {
+		conv typemap.Conversion
+		x    ast.Expr
+		to   typemap.Rep
+		want string
+	}{
+		{None, x(), typemap.String, "x"},
+		{typemap.UnwrapOpt, x(), typemap.String, "x.Value()"},
+		{typemap.UnwrapOpt, &ast.StarExpr{X: x()}, typemap.String, "(*x).Value()"},
+		{typemap.WrapSome, x(), optS, "rt.Some[string](x)"},
+		{typemap.WrapSome, &ast.BasicLit{Kind: token.INT, Value: "1"}, typemap.OptOf(typemap.Float64), "rt.Some[float64](1)"},
+		{typemap.NoneOf, x(), optS, "rt.None[string]()"},
+		{typemap.Nil, x(), typemap.ArrayOf(typemap.String), "nil"},
+	}
+	for _, tt := range tests {
+		if got := printed(t, tt.conv.Apply(tt.x, tt.to)); got != tt.want {
+			t.Errorf("%v.Apply: got %s, want %s", tt.conv, got, tt.want)
+		}
+	}
+	if typemap.Conversion(99).Apply(x(), optS) != nil {
+		t.Error("an unknown conversion must give nil")
+	}
+	for c, want := range map[typemap.Conversion]string{None: "none", typemap.UnwrapOpt: "unwrap-opt", typemap.WrapSome: "wrap-some", typemap.NoneOf: "none-of", typemap.Nil: "nil", 99: "Conversion(?)"} {
+		if c.String() != want {
+			t.Errorf("Conversion %d prints as %s, want %s", int(c), c, want)
+		}
+	}
+}
+
+// TestMapperConversionTypes checks Mapper.Conversion on declared types, for
+// values flowing into slots, and its errors.
+func TestMapperConversionTypes(t *testing.T) {
+	p := load(t, `declare const n: number;
+declare const o: number | undefined;
+declare const u: undefined;
+declare const a: number[];
+declare const ao: number[] | undefined;
+declare const str: string;
+declare const m: Map<string, number>;
+`)
+	mp := typemap.New(p.Checker())
+	ty := func(name string) tsc.Type { return declaredType(t, p, name) }
+	tests := []struct {
+		from, to string
+		want     typemap.Conversion
+	}{
+		{"n", "o", typemap.WrapSome},
+		{"o", "n", typemap.UnwrapOpt},
+		{"u", "o", typemap.NoneOf},
+		{"u", "ao", typemap.Nil},
+		{"a", "ao", None},
+	}
+	for _, tt := range tests {
+		if got, err := mp.Conversion(ty(tt.from), ty(tt.to)); err != nil || got != tt.want {
+			t.Errorf("Conversion(%s, %s) = %v, %v; want %v", tt.from, tt.to, got, err, tt.want)
+		}
+	}
+	if _, err := mp.Conversion(ty("n"), ty("str")); err == nil || err.Error() != "no conversion from number (float64) to string (string)" {
+		t.Errorf("Conversion(number, string): got error %v", err)
+	}
+	for _, pair := range [][2]string{{"m", "n"}, {"n", "m"}} {
+		if _, err := mp.Conversion(ty(pair[0]), ty(pair[1])); err == nil {
+			t.Errorf("Conversion(%s, %s) must fail", pair[0], pair[1])
+		} else if _, ok := err.(*typemap.Unsupported); !ok {
+			t.Errorf("Conversion(%s, %s): error %T, want *typemap.Unsupported", pair[0], pair[1], err)
+		}
+	}
+}
+
+// TestRep covers the representation values themselves.
+func TestRep(t *testing.T) {
+	f := typemap.Float64
+	if !f.IsValue() || f.IsReference() || !typemap.OptOf(f).IsValue() {
+		t.Error("float64 and rt.Opt are value representations")
+	}
+	for _, r := range []typemap.Rep{typemap.ArrayOf(f), typemap.FuncOf(nil, typemap.Void)} {
+		if !r.IsReference() || r.IsValue() || !r.HasGoType() {
+			t.Errorf("%s is a reference representation", r)
+		}
+	}
+	for _, r := range []typemap.Rep{typemap.Void, typemap.Undefined, {}} {
+		if r.IsReference() || r.IsValue() || r.HasGoType() || r.GoType() != nil {
+			t.Errorf("%s has no Go type", r)
+		}
+	}
+	if (typemap.Rep{}).String() != "invalid" || !(typemap.Rep{}).IsZero() || !(typemap.Rep{}).Elem().IsZero() || !(typemap.Rep{}).Result().IsZero() {
+		t.Error("the zero Rep is invalid and has no components")
+	}
+	params := []typemap.Rep{f}
+	fn := typemap.FuncOf(params, f)
+	params[0] = typemap.String
+	if !fn.Params()[0].Equal(f) {
+		t.Error("FuncOf must copy its parameters")
+	}
+	if fn.Equal(typemap.FuncOf([]typemap.Rep{f, f}, f)) || fn.Equal(typemap.FuncOf([]typemap.Rep{typemap.Bool}, f)) || !fn.Equal(typemap.FuncOf([]typemap.Rep{f}, f)) {
+		t.Error("Func equality must compare parameters and result")
+	}
+	if typemap.KindOpt.String() != "opt" || typemap.Kind(42).String() != "Kind(?)" {
+		t.Error("Kind.String")
+	}
+}

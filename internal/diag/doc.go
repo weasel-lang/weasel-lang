@@ -11,8 +11,8 @@
 //
 //	WSL1xxx  project and program level: compiler options, the set of source
 //	         files, loading the tsconfig.json
-//	WSL2xxx  subset validator: constructs outside the supported subset
-//	         (reserved for package subset)
+//	WSL2xxx  subset: constructs and types outside the supported subset
+//	         (package subset, and package typemap for types: WSL2001)
 //	WSL9xxx  internal errors: a bug in weasel-ts, not in the user's program
 //
 // Codes are never renumbered or reused once released; a retired code stays
