@@ -104,10 +104,10 @@ func format(args []any) string {
 				s = inspectHidden(args[a])
 			case 'i':
 				a++
-				s = inspectNumber(parseInt(toJSString(args[a])))
+				s = inspectNumber(ParseInt(toJSString(args[a]), 0))
 			case 'f':
 				a++
-				s = inspectNumber(parseFloat(toJSString(args[a])))
+				s = inspectNumber(ParseFloat(toJSString(args[a])))
 			case 'c':
 				a++
 			case '%':
@@ -173,11 +173,11 @@ func toNumber(v any) float64 {
 	case NullType:
 		return 0
 	case jsArray:
-		return stringToNumber(arrayToString(v))
+		return StringToNumber(arrayToString(v))
 	case float64:
 		return v
 	case string:
-		return stringToNumber(v)
+		return StringToNumber(v)
 	case bool:
 		if v {
 			return 1

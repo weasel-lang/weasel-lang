@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"math"
 	"math/big"
+	"runtime"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -176,19 +178,21 @@ func radixDigits(s string, radix int) int {
 	return i
 }
 
-// radixValue returns the value of the non-empty digit string s in the given
-// radix (at most 16), rounded to the nearest number (ties to even).
+// radixValue returns the value of the non-empty digit string s in the
+// given radix, a power of two, rounded to the nearest number (ties to even),
+// as V8 computes it for a binary, octal or hexadecimal literal in Number(s)
+// and for parseInt with a radix that is a power of two.
 func radixValue(s string, radix int) float64 {
-	if len(s) <= 13 { // below 16^13 = 2^52: exact in a uint64 and a float64
-		var v uint64
-		for i := 0; i < len(s); i++ {
-			v = v*uint64(radix) + uint64(digitVal(s[i]))
+	var v uint64
+	for i := 0; i < len(s); i++ {
+		v = v*uint64(radix) + uint64(digitVal(s[i]))
+		if v >= 1<<53 { // more bits than a double holds: round exactly
+			b, _ := new(big.Int).SetString(s, radix)
+			f, _ := new(big.Float).SetInt(b).Float64()
+			return f
 		}
-		return float64(v)
 	}
-	v, _ := new(big.Int).SetString(s, radix)
-	f, _ := new(big.Float).SetInt(v).Float64()
-	return f
+	return float64(v)
 }
 
 // decimalPrefix returns the length of the longest prefix of s that is a
@@ -220,17 +224,20 @@ func decimalPrefix(s string) int {
 }
 
 // parseDecimal parses a string accepted by decimalPrefix, with an optional
-// sign. Overflow gives an infinity and underflow zero, as in JavaScript.
+// sign, to the nearest number, as V8 does. Overflow gives an infinity and
+// underflow zero, as in JavaScript.
 func parseDecimal(s string) float64 {
 	f, _ := strconv.ParseFloat(s, 64)
 	return f
 }
 
-// stringToNumber converts a string to a number as JavaScript's Number(s)
-// does (the abstract operation StringToNumber): white space is trimmed, the
-// empty string is 0, and anything that is not entirely a numeric literal is
-// NaN.
-func stringToNumber(s string) float64 {
+// StringToNumber converts a string to a number as JavaScript's Number(s)
+// does (the abstract operation StringToNumber): white space and line
+// terminators are trimmed, the empty string is 0, a binary, octal or
+// hexadecimal literal (0b, 0o, 0x, without a sign) is an integer,
+// Infinity may have a sign, and anything that is not entirely a numeric
+// literal is NaN ("1_000", "1e", "0x" and "infinity" included).
+func StringToNumber(s string) float64 {
 	s = trimJSSpace(s)
 	if s == "" {
 		return 0
@@ -268,28 +275,59 @@ func stringToNumber(s string) float64 {
 	return parseDecimal(s)
 }
 
-// parseInt is JavaScript's parseInt(s) with no radix argument.
-func parseInt(s string) float64 {
+// ParseInt is JavaScript's parseInt(s, radix); generated code passes 0 for
+// an omitted radix, which the specification treats alike (ToInt32 of
+// undefined is 0). Leading white space is skipped, a sign is allowed, a
+// radix of 0 means 10, or 16 if the digits start with 0x or 0X (which a
+// radix of 16 also allows), a radix outside 2 to 36 gives NaN, and parsing
+// stops at the first character that is not a digit in the radix; no digit
+// at all gives NaN. "-0" gives -0.
+//
+// The value of the digits is computed as V8 computes it. For radix 10 and
+// the powers of two it is the nearest number (V8 reads decimal digits with
+// its strtod). For the other radixes the specification allows an
+// approximation beyond 20 significant digits, and V8 accumulates the digits
+// in chunks (see parseIntOther), which this does exactly as V8 does.
+func ParseInt(s string, radix float64) float64 {
+	return parseIntFor(s, radix, fusedParseInt)
+}
+
+// parseIntFor is ParseInt for an architecture on which V8 does (fused) or
+// does not use a fused multiply-add in parseIntOther.
+func parseIntFor(s string, radix float64, fused bool) float64 {
+	r := ToInt32(radix)
 	s = trimJSSpaceLeft(s)
 	neg := false
 	if s != "" && (s[0] == '+' || s[0] == '-') {
 		neg = s[0] == '-'
 		s = s[1:]
 	}
-	radix := 10
-	if len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
-		radix = 16
-		s = s[2:]
+	stripPrefix := true
+	if r != 0 {
+		if r < 2 || r > 36 {
+			return math.NaN()
+		}
+		stripPrefix = r == 16
+	} else {
+		r = 10
 	}
-	n := radixDigits(s, radix)
+	if stripPrefix && len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
+		s = s[2:]
+		r = 16
+	}
+	n := radixDigits(s, int(r))
 	if n == 0 {
 		return math.NaN()
 	}
+	digits := s[:n]
 	var f float64
-	if radix == 10 {
-		f = parseDecimal(s[:n])
-	} else {
-		f = radixValue(s[:n], radix)
+	switch r {
+	case 10:
+		f = parseDecimal(digits)
+	case 2, 4, 8, 16, 32:
+		f = radixValue(digits, int(r))
+	default:
+		f = parseIntOther(digits, int(r), fused)
 	}
 	if neg {
 		f = -f
@@ -297,8 +335,54 @@ func parseInt(s string) float64 {
 	return f
 }
 
-// parseFloat is JavaScript's parseFloat(s).
-func parseFloat(s string) float64 {
+// fusedParseInt reports whether V8, as Node.js is built for this
+// architecture, computes result*multiplier + part in parseIntOther with a
+// fused multiply-add. The C++ source has no fused operation, but the
+// compilers Node.js is built with contract the expression into one where
+// the instruction set has one in its baseline: on arm64 (Node.js 26 on
+// macOS, checked against a table of long digit strings) the result is the
+// fused one, on x64 (Node.js 26 for darwin-x64, run under Rosetta 2) the
+// plain one. The results differ only for values above 2^53.
+const fusedParseInt = runtime.GOARCH != "amd64" && runtime.GOARCH != "386"
+
+// parseIntOther returns the value of the non-empty digit string s in the
+// given radix, which is neither 10 nor a power of two, as V8 computes it
+// (NumberParseIntHelper::HandleGenericCase in src/numbers/conversions.cc):
+// the digits are taken in chunks whose multiplier radix^k stays below
+// 0xFFFFFFFF / 36, each chunk's value is computed exactly in 32 bits, and
+// the chunks are accumulated in a double, result = result * multiplier +
+// part, which rounds once per chunk beyond 2^53 (twice, without a fused
+// multiply-add; see fusedParseInt).
+func parseIntOther(s string, radix int, fused bool) float64 {
+	const maxMultiplier = 0xFFFFFFFF / 36
+	result := 0.0
+	for i := 0; i < len(s); {
+		part, multiplier := uint32(0), uint32(1)
+		for ; i < len(s); i++ {
+			m := multiplier * uint32(radix)
+			if m > maxMultiplier {
+				break
+			}
+			part = part*uint32(radix) + uint32(digitVal(s[i]))
+			multiplier = m
+		}
+		if fused {
+			result = math.FMA(result, float64(multiplier), float64(part))
+		} else {
+			// The conversion rounds the product, so that Go does not fuse
+			// the operations either.
+			result = float64(result*float64(multiplier)) + float64(part)
+		}
+	}
+	return result
+}
+
+// ParseFloat is JavaScript's parseFloat(s): leading white space is skipped,
+// and the longest prefix that is a decimal literal (with a sign, a
+// fraction and an exponent, but no 0x, 0o or 0b prefix and no separators)
+// or Infinity, with a sign, is read; without one the result is NaN. "-0"
+// gives -0.
+func ParseFloat(s string) float64 {
 	s = trimJSSpaceLeft(s)
 	body := s
 	if body != "" && (body[0] == '+' || body[0] == '-') {
@@ -315,6 +399,68 @@ func parseFloat(s string) float64 {
 		return math.NaN()
 	}
 	return parseDecimal(s[:len(s)-len(body)+n])
+}
+
+// BoolToNumber converts a boolean to a number as JavaScript's Number(b)
+// does: 1 or 0.
+func BoolToNumber(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ToFixed is JavaScript's x.toFixed(digits) (Number.prototype.toFixed):
+// x with digits digits after the decimal point. digits is converted with
+// ToIntegerOrInfinity (truncated; NaN is 0), and must then be from 0 to 100:
+// anything else is a RangeError in JavaScript, and traps with its message.
+// NaN and the infinities give "NaN", "Infinity" and "-Infinity", and a
+// magnitude of 10^21 or more gives String(x).
+//
+// Otherwise the result is the integer n for which n / 10^digits is closest
+// to the exact binary value of x, the larger n at a tie, written with the
+// decimal point and the sign of x: 1.005 is a little below 1.005, so
+// (1.005).toFixed(2) is "1.00", and 2.5 is exactly halfway, so
+// (2.5).toFixed(0) is "3" and (-2.5).toFixed(0) "-3" (Go's strconv rounds
+// such ties to even). -0 gives "0.00", but -0.0001 "-0.00".
+func ToFixed(x, digits float64) string {
+	f := math.Trunc(digits)
+	if f != f {
+		f = 0
+	}
+	if f < 0 || f > 100 {
+		Trapf("RangeError: toFixed() digits argument must be between 0 and 100")
+	}
+	if x != x || math.IsInf(x, 0) {
+		return NumberToString(x)
+	}
+	sign := ""
+	if x < 0 {
+		sign, x = "-", -x
+	}
+	if x >= 1e21 {
+		return sign + NumberToString(x)
+	}
+	d := int(f)
+	// x = mant · 2^exp exactly; n = floor(x · 10^d + 1/2).
+	frac, exp := math.Frexp(x)
+	mant := int64(math.Ldexp(frac, 53))
+	exp -= 53
+	n := new(big.Int).Mul(big.NewInt(mant), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d)), nil))
+	if exp >= 0 {
+		n.Lsh(n, uint(exp))
+	} else {
+		half := new(big.Int).Lsh(big.NewInt(1), uint(-exp-1))
+		n.Add(n, half).Rsh(n, uint(-exp))
+	}
+	m := n.String()
+	if d == 0 {
+		return sign + m
+	}
+	if len(m) <= d {
+		m = strings.Repeat("0", d+1-len(m)) + m
+	}
+	return sign + m[:len(m)-d] + "." + m[len(m)-d:]
 }
 
 // Num returns x. Generated code wraps a numeric constant in Num where Go

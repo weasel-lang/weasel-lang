@@ -62,6 +62,19 @@
 // or as Go's a < b where an operand is a literal with characters below
 // U+D800 only, which makes the two orders agree.
 //
+// # Library functions for numbers
+//
+// String(x), toString, toFixed, Number(x), parseInt, parseFloat, the
+// predicates and constants of Number, and the Math functions (numbers.go)
+// lower to Go's math.Floor, math.Ceil, math.Trunc, math.Abs and math.Sqrt,
+// which give JavaScript's results, and to the runtime's conversions
+// (rt.StringToNumber, rt.ParseInt, rt.ParseFloat, rt.ToFixed, …) and Math
+// functions (rt.MathRound, rt.MathMin, rt.MathMax, rt.MathHypot, …); Math.pow
+// is rt.Pow, as ** is. The constants of Number are Go constants (they are
+// exact doubles); those of Math are rt.Num(math.Pi) and so on, Go's
+// constants rounded to the doubles V8 uses, kept out of Go's exact constant
+// arithmetic. NaN is math.NaN() and Infinity math.Inf(1).
+//
 // # Conditionals and nullish coalescing
 //
 // Go has no conditional expression. c ? a : b lowers to if statements that

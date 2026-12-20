@@ -101,11 +101,11 @@ func parseNumber(text string) (float64, error) {
 func (l *lowerer) numLiteral(v float64) (ast.Expr, *numConst) {
 	switch {
 	case math.IsInf(v, 0):
-		sign := "1"
+		sign := int64(1)
 		if v < 0 {
-			sign = "-1"
+			sign = -1
 		}
-		return l.mathCall("Inf", &ast.BasicLit{Kind: token.INT, Value: sign}), nil
+		return l.mathCall("Inf", intLit(sign)), nil
 	case v == 0 && math.Signbit(v):
 		return unary(token.SUB, rtCall("Num", &ast.BasicLit{Kind: token.INT, Value: "0"})), nil
 	}

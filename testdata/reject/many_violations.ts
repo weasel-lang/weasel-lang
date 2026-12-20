@@ -7,7 +7,7 @@
 // @expect WSL2002 @line 14
 // @expect WSL2002 @line 16
 var a = 1;
-console.log(parseInt("2"));
+console.log(Math.log(2));
 const xs: number[] = [1];
 const flag = xs ? true : false;
 const first: number = xs[0]!;

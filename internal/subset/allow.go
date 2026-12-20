@@ -41,7 +41,7 @@ func init() {
 		// names (an identifier is checked for what it refers to).
 		ast.KindEndOfFile:           {conformance: "toplevel.ts"},
 		ast.KindExpressionStatement: {conformance: "toplevel.ts"},
-		ast.KindIdentifier:          {conformance: "toplevel.ts functions.ts", check: (*validator).identifier},
+		ast.KindIdentifier:          {conformance: "toplevel.ts functions.ts number_conversions.ts", check: (*validator).identifier},
 
 		// Literals.
 		ast.KindNumericLiteral:                {conformance: "literals.ts arith.ts"},
@@ -64,11 +64,11 @@ func init() {
 		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts logical_operands.ts assign.ts strings.ts string_compare.ts", check: (*validator).binary},
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts truthiness.ts assign.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
-		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts", check: (*validator).call},
-		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts", check: (*validator).propertyAccess}, // length and the methods of arrayMethods and stringMethods
+		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts number_conversions.ts to_fixed.ts math.ts", check: (*validator).call},
+		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts string_methods.ts number_conversions.ts to_fixed.ts math.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, and the members for numbers (numbers.go)
 		ast.KindElementAccessExpression:  {conformance: "arrays.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.ts spread.ts", check: (*validator).arrayLiteral},
-		ast.KindSpreadElement:            {conformance: "spread.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
+		ast.KindSpreadElement:            {conformance: "spread.ts math.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
 		ast.KindArrowFunction:            {conformance: "closures.ts", check: (*validator).function},
 		ast.KindEqualsGreaterThanToken:   {conformance: "closures.ts"},
 

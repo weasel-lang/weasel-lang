@@ -164,7 +164,7 @@ var rejectCases = []struct {
 	{"eval in parentheses", "(eval)(\"1\");\n", []string{"1:1 WSL2005"}, ""},
 	{"globalThis.eval", "globalThis.eval(\"1\");\n", []string{"1:1 WSL2005"}, ""},
 	{"eval as a value", "const e: (x: string) => number = eval;\n", []string{"1:34 WSL2005"}, ""},
-	{"eval arguments are validated", "eval(String(1));\n", []string{"1:1 WSL2005", "1:6 WSL2003"}, ""},
+	{"eval arguments are validated", "eval(\"x\".toUpperCase());\n", []string{"1:1 WSL2005", "1:6 WSL2003"}, ""},
 	{"new Function", "new Function(\"return 1\");\n", []string{"1:1 WSL2006"}, "'Function' constructor"},
 	{"Function call", "Function(\"return 1\");\n", []string{"1:1 WSL2006"}, ""},
 	{"as", "const s = (\"a\" as string);\n", []string{"1:12 WSL2007"}, "'as string'"},
@@ -201,7 +201,7 @@ var rejectCases = []struct {
 	{"a default before a required parameter", "function f(a: number = 1, b: number): number { return a + b; }\nf(undefined, 2);\n", nil, ""},
 	{"optional parameter of an unsupported type", "function f(x?: Map<string, number>): void {}\n", []string{"1:16 WSL2001"}, "Type 'Map<string, number>'"},
 	{"rejected default value", "function f(x = new Date()): void {}\n", []string{"1:16 WSL2002"}, "'new' expressions"},
-	{"rejected default value with a type", "function f(x: number = Math.random()): void {}\n", []string{"1:24 WSL2003"}, ""},
+	{"rejected default value with a type", "function f(x: number = Math.sin(1)): void {}\n", []string{"1:24 WSL2003"}, ""},
 	{"denied default value", "function f(x = eval(\"1\")): void {}\n", []string{"1:16 WSL2005"}, ""},
 	{"destructuring parameter", "function f([a]: number[]): void {}\n", []string{"1:12 WSL2002"}, "Destructuring parameters"},
 	{"tuple rest parameter", "function f(...x: [number, string]): void {}\n", []string{"1:18 WSL2001"}, ""},
@@ -312,7 +312,17 @@ var rejectCases = []struct {
 	{"surrogate pairs", "const s = \"\\uD83D\\uDE00\" + \"\\u{1F600}\" + \"\\u{D83D}\\u{DE00}\" + \"\\uD83D\\u{DE00}\" + \"\\ud83d\\ude00\" + \"😀\";\nconst n = 1;\nconsole.log(s, `\\uD83D\\uDE00${n}\\u{1F600}${n}\\uDBFF\\uDFFF`, `\\uD800\\uDC00`, \"\\uD7FF\\uE000\");\n", nil, ""},
 
 	// Library globals and members.
-	{"Math.floor", "console.log(Math.floor(1.5));\n", []string{"1:13 WSL2003"}, "'Math.floor' is not supported yet."},
+	{"Math.sin", "console.log(Math.sin(1.5));\n", []string{"1:13 WSL2003"}, "'Math.sin' is not supported yet: V8 computes it with its own port of fdlibm, whose results Go's math package does not reproduce exactly, so it needs an exact port of V8's fdlibm."},
+	{"Math.cbrt", "console.log(Math.cbrt(8), Math.log(2), Math.atan2(1, 2));\n", []string{"1:13 WSL2003", "1:27 WSL2003", "1:40 WSL2003"}, "'Math.cbrt' is not supported yet: V8 computes it with its own port of fdlibm"},
+	{"Math members that are not fdlibm functions", "console.log(Math.fround(1.5), Math.imul(2, 3), Math.clz32(1));\n", []string{"1:13 WSL2003", "1:31 WSL2003", "1:48 WSL2003"}, "'Math.fround' is not supported yet: the supported members of Math are the functions abs, ceil,"},
+	{"number functions", "const s: string = \"12\";\nlet n = 2.5;\nconst b = n > 1;\nconst xs: number[] = [1, 2];\nconst r: number | undefined = undefined;\nconsole.log(String(n), String(s), String(b), String(), Number(s), Number(b), Number(n), Number(), parseInt(s), parseInt(s, 16), parseInt(s, r), parseFloat(s), Number.parseInt(s), Number.parseFloat(s));\nconsole.log(n.toString(), b.toString(), s.toString(), n.toFixed(), n.toFixed(2), n.toFixed(r), isNaN(n), isFinite(n), Number.isNaN(n), Number.isFinite(n), Number.isInteger(n), Number.isSafeInteger(n));\nconsole.log(NaN, Infinity, -Infinity, Number.NaN, Number.EPSILON, Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, Number.MAX_VALUE, Number.MIN_VALUE, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY);\nconsole.log(Math.PI, Math.E, Math.LN2, Math.LN10, Math.LOG2E, Math.LOG10E, Math.SQRT2, Math.SQRT1_2, Math.floor(n), Math.ceil(n), Math.trunc(n), Math.round(n), Math.abs(n), Math.sign(n), Math.sqrt(n), Math.pow(n, 2), Math.random(), Math.min(n, 1), Math.max(...xs), Math.hypot(1, ...xs), Math.min());\n", nil, ""},
+	{"library functions as values", "const xs: string[] = [\"1\"];\nconsole.log(xs.map(parseInt), xs.map(Number));\nconst f = Math.floor;\nconst g = Number.isNaN;\nconst n = 1.5;\nconst h = n.toFixed;\n", []string{"2:20 WSL2003", "2:38 WSL2003", "3:11 WSL2003", "4:11 WSL2003", "6:11 WSL2003"}, "'parseInt' is supported only when called directly, as in 'parseInt(…)'."},
+	{"Math as a value", "const m = Math;\nconsole.log(Number);\n", []string{"1:11 WSL2003", "2:13 WSL2003"}, "'Math' is supported only in member accesses such as 'Math.floor(x)' and 'Math.PI'."},
+	{"String and Number of other types", "const xs: number[] = [1];\nconsole.log(String(xs), Number(xs), String(null));\nfunction f(o?: number): number { return Number(o); }\n", []string{"2:20 WSL2003", "2:32 WSL2003", "2:44 WSL2003", "3:48 WSL2003"}, "'String(x)' with an argument of type 'number[]' is not supported yet: it converts a number, a string or a boolean."},
+	{"Number predicates of other types", "console.log(Number.isInteger(\"5\"), Number.isNaN(null));\n", []string{"1:30 WSL2003", "1:49 WSL2003"}, "'Number.isInteger' with an argument of type '\"5\"' is not supported yet: it takes a number."},
+	{"toString with a radix", "const n = 255;\nconsole.log(n.toString(16));\n", []string{"2:24 WSL2003"}, "'toString' with a radix is not supported yet"},
+	{"other members of numbers, booleans and Number", "const n = 1;\nconst b = true;\nconsole.log(n.toPrecision(2), b.valueOf(), Number.prototype);\n", []string{"3:13 WSL2003", "3:31 WSL2003", "3:44 WSL2003"}, "The number property 'toPrecision' is not supported yet: the supported ones are the methods toFixed and toString."},
+	{"assigning NaN", "NaN = 1;\n", []string{"1:1 WSL2003"}, ""},
 	{"string method", "console.log(\"x\".toUpperCase());\n", []string{"1:13 WSL2003"}, "The string property 'toUpperCase' is not supported yet: the supported ones are the methods endsWith, includes,"},
 	{"string methods", "const s: string = \" a,b \";\nconst sep: string = \",\";\nconsole.log(s.includes(\"a\"), s.startsWith(\"a\"), s.endsWith(\"b\"), s.repeat(2), s.replace(\"a\", \"$&\"), s.replaceAll(sep, \"\"), s.replace(\"\", \"-\"), s.replaceAll(sep, sep), s.split(sep), s.trim(), s.trimStart(), s.trimEnd());\nfor (const p of \"a,b\".split(\",\")) { console.log(p.trim().split(\" \").join()); }\n", nil, ""},
 	{"string method depending on the encoding", "const s: string = \"abc\";\nconsole.log(s.slice(1), s.indexOf(\"b\"), \"x\".padStart(3), s.at(0), s.charCodeAt(0));\n", []string{"2:13 WSL2003", "2:25 WSL2003", "2:41 WSL2003", "2:58 WSL2003", "2:67 WSL2003"}, "The string method 'slice' is not available: weasel-ts strings are UTF-8 Go strings"},
@@ -349,9 +359,8 @@ var rejectCases = []struct {
 	{"map to void", "const xs: number[] = [];\nxs.map((x) => console.log(x));\n", []string{"2:1 WSL2001"}, ""},
 	{"concat of an element to an array of arrays", "const xs: number[][] = [];\nconst ys = xs.concat([1], [[2]]);\n", []string{"2:22 WSL2003"}, "'concat' of a single element"},
 	{"concat of another element type", "const xs: (number | undefined)[] = [];\nconst ys: number[] = [1];\nconst zs = xs.concat(ys);\n", []string{"3:22 WSL2003"}, "'concat' of an array of type 'number[]'"},
-	{"number method", "const n = 1;\nconsole.log(n.toFixed(2));\n", []string{"2:13 WSL2003"}, ""},
-	{"global function", "console.log(parseInt(\"1\"));\n", []string{"1:13 WSL2003"}, "The global 'parseInt'"},
-	{"global value", "console.log(NaN);\n", []string{"1:13 WSL2003"}, ""},
+	{"global function", "console.log(encodeURIComponent(\"1\"));\n", []string{"1:13 WSL2003"}, "The global 'encodeURIComponent'"},
+	{"global value", "console.log(globalThis);\n", []string{"1:13 WSL2003"}, ""},
 	{"console.info", "console.info(1);\n", []string{"1:1 WSL2003"}, ""},
 	{"console as a value", "const c = console;\n", []string{"1:11 WSL2003"}, ""},
 	{"console.log as a value", "const l = console.log;\n", []string{"1:7 WSL2004", "1:11 WSL2003"}, ""},
@@ -401,11 +410,11 @@ func TestAllViolationsSorted(t *testing.T) {
     return JSON.parse(s);
 }
 class C {}
-console.log(Math.floor(1.5), void 1);
+console.log(Math.sin(1.5), void 1);
 const n: number = (1 as number)!;
 `
 	ds := validate(t, src)
-	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:7 WSL2002", "6:13 WSL2003", "6:30 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
+	want := []string{"1:10 WSL2004", "2:5 WSL2002", "3:12 WSL2003", "5:7 WSL2002", "6:13 WSL2003", "6:28 WSL2002", "7:19 WSL2008", "7:20 WSL2007"}
 	if got := short(ds); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q:\n%s", got, want, diag.FormatAll(ds))
 	}

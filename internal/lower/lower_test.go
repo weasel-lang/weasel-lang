@@ -973,3 +973,29 @@ console.log(s < t, s >= "b", "\uFF61" > t, t < "\uFF61");
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
+
+func TestNumberLibrary(t *testing.T) {
+	source := `const s: string = " 42 ";
+let n = 2.5;
+const b = n > 1;
+const xs: number[] = [3, -0, 7];
+let r: number | undefined;
+console.log(String(n), String(s), String(b), n.toString(), b.toString(), Number(s), Number(b), Number(n), parseInt(s), parseInt(s, r), parseFloat(s));
+console.log(n.toFixed(), n.toFixed(1), Number.isInteger(n), isNaN(n), NaN, Infinity, -Infinity);
+console.log(Math.floor(n), Math.round(n), Math.pow(n, 2), Math.max(n, 1), Math.min(...xs), Math.hypot(1, ...xs, 2), Math.max());
+console.log(Math.PI, Math.SQRT1_2, 2 * Math.PI, Number.MAX_VALUE * 2, Number.MAX_SAFE_INTEGER + 2, Number.NEGATIVE_INFINITY, Math.PI / 0);
+`
+	contains(t, generate(t, source),
+		`rt.ConsoleLog(rt.NumberToString(n), rt.Val(s), rt.BoolToString(b), rt.NumberToString(n), rt.BoolToString(b), rt.StringToNumber(s), rt.BoolToNumber(b), rt.Num(n), rt.ParseInt(s, 0), rt.ParseInt(s, r.ValueOr(0)), rt.ParseFloat(s))`,
+		`rt.ConsoleLog(rt.ToFixed(n, 0), rt.ToFixed(n, 1), rt.IsInteger(n), rt.IsNaN(n), math.NaN(), math.Inf(1), -math.Inf(1))`,
+		`rt.ConsoleLog(math.Floor(n), rt.MathRound(n), rt.Pow(n, 2), rt.MathMax(n, 1), rt.MathMin(xs.Spread()...), rt.MathHypot(rt.Concat([]float64{1}, xs.Spread(), []float64{2})...), rt.MathMax())`,
+		`rt.Num(math.Pi), rt.Num(math.Sqrt2/2), float64(2*rt.Num(math.Pi)), float64(rt.Num(math.MaxFloat64)*2), rt.Num(9007199254740991)+2, math.Inf(-1), rt.Num(math.Pi)/0)`,
+	)
+	wantOutput(t, source, "2.5  42  true 2.5 true 42 1 2.5 42 42 42\n3 2.5 false false NaN Infinity -Infinity\n2 3 6.25 2.5 -0 7.937253933193772 -Infinity\n"+
+		"3.141592653589793 0.7071067811865476 6.283185307179586 Infinity 9007199254740992 -Infinity Infinity\n")
+	stdout, stderr, code := run(t, "const n = 1.5;\nconsole.log(n.toFixed(100));\nconsole.log(n.toFixed(101));\n")
+	if code != 70 || !strings.HasPrefix(stdout, "1.5000") || !strings.HasPrefix(stderr, "weasel: runtime error: RangeError: toFixed() digits argument must be between 0 and 100") ||
+		!strings.HasSuffix(stderr, "main.ts:3\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

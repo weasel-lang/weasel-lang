@@ -8,14 +8,14 @@ import (
 
 // stringMethods are the methods of strings that the subset supports, as
 // callees (WSL-T-0024): those of WSL-A-0004's class 1, whose results are the
-// same over UTF-8 as over UTF-16.
+// same over UTF-8 as over UTF-16, and toString (WSL-T-0025).
 var stringMethods = map[string]bool{
 	"endsWith": true, "includes": true, "repeat": true, "replace": true, "replaceAll": true,
-	"split": true, "startsWith": true, "trim": true, "trimEnd": true, "trimStart": true,
+	"split": true, "startsWith": true, "toString": true, "trim": true, "trimEnd": true, "trimStart": true,
 }
 
 // stringMethodList names stringMethods in messages.
-const stringMethodList = "endsWith, includes, repeat, replace, replaceAll, split, startsWith, trim, trimEnd and trimStart"
+const stringMethodList = "endsWith, includes, repeat, replace, replaceAll, split, startsWith, toString, trim, trimEnd and trimStart"
 
 // encodingMembers are the members of strings that depend on the encoding
 // (WSL-A-0004, class 2): their argument or result counts UTF-16 code units.

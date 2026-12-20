@@ -531,3 +531,128 @@ write('strings.json', stringCases.map((c) => ({
   args: c.args.map(encodeArg),
   ...(typeof c.out === 'string' || Array.isArray(c.out) ? { out: encodeArg(c.out) } : {}),
 })));
+
+// ---- number conversions and Math ------------------------------------------------
+//
+// numconv.json: each case applies op to the arguments args and gives the
+// result out (a number, or a string for toFixed), or error, the message of
+// the RangeError it throws. The ops: Number(s), parseFloat(s), parseInt(s)
+// and parseInt(s, radix) (args [s] or [s, radix]), x.toFixed(digits) (args
+// [x, digits]), and Math.round, floor, ceil, trunc, abs, sign, sqrt, min,
+// max and hypot. A parseInt case whose radix is neither 10 nor a power of
+// two and whose result is 2^53 or more records process.arch: V8 rounds such
+// results differently on arm64 and on x64 (see fusedParseInt in number.go).
+
+const numCases = [];
+function numCase(op, args, f) {
+  let out;
+  try {
+    out = f();
+  } catch (e) {
+    numCases.push({ op, args: args.map(encodeArg), error: String(e) });
+    return;
+  }
+  const c = { op, args: args.map(encodeArg), out: encodeArg(out) };
+  if (op === 'parseInt' && args.length > 1 && ![2, 4, 8, 10, 16, 32].includes(args[1] | 0) && Math.abs(out) >= 2 ** 53) {
+    c.arch = process.arch;
+  }
+  numCases.push(c);
+}
+
+const parseStrings = [
+  '', ' ', '\t\n\v\f\r \u00A0\u1680\u2000\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF', '\u180E', '\u200B1', '\u00851',
+  '0', '-0', '+0', '00', '-00', '0.0', '-0.0', '.0', '0.', '.', '-', '+', '+-1', '--1', '1', '-1', '+1', ' 12 ', '12abc', 'abc12',
+  '1_000', '1,000', '1e3', '1E3', '1e+3', '1e-3', '1e', '1e+', '1ex', '.5', '5.', '-.5', '+.5', '.e1', '5.e1', '1.5e', '0.1', '-0.1',
+  '0x10', '0X10', '-0x10', '+0x10', '0x', '0xg', '0x1g', ' 0x1F ', '0b101', '0B101', '0b2', '-0b1', '0o17', '0O17', '0o8', '-0o7', '0x1.5',
+  '017', '08', '0.5e1', 'Infinity', '-Infinity', '+Infinity', 'infinity', 'INFINITY', 'Infinityx', 'Inf', ' -Infinity ', '1Infinity',
+  'NaN', '-NaN', 'null', 'true', '1e400', '-1e400', '1e-400', '-1e-400', '5e-324', '2.4703282292062327e-324', '2.4703282292062328e-324',
+  '1.7976931348623157e308', '1.7976931348623158e308', '1.7976931348623159e308', '9007199254740991', '9007199254740992', '9007199254740993',
+  '9007199254740995', '18014398509481985', '123456789012345678901234567890', '0.30000000000000004', '1e21', '1e-7', '٣', '１', 'z', 'Z',
+  '0x1fffffffffffff', '0x20000000000001', '0x20000000000003', '0x20000000000005', '0x40000000000002', '0x40000000000006', '0x400000000000021',
+  '0b' + '1'.repeat(54), '0b1' + '0'.repeat(52) + '1', '0o' + '7'.repeat(20), '0x' + 'f'.repeat(256), '0x' + 'f'.repeat(300),
+  '1' + '0'.repeat(308), '1' + '0'.repeat(309), '0.' + '0'.repeat(400) + '1', '0'.repeat(400) + '1', '1'.repeat(400), '-' + '9'.repeat(30),
+  '9'.repeat(17) + 'x', '12 34', '1 ', ' 1', '\u20281\u2029', '0.0000001', '123.456e-2', '1e0001', '1e-0', '.1e1',
+];
+for (let i = 0; i < 400; i++) { // strings made of number-like pieces
+  const pieces = ['0', '1', '7', '9', 'a', 'f', 'z', 'x', 'X', 'b', 'o', '.', 'e', 'E', '+', '-', ' ', '\u00A0', '_', 'Infinity', '0x', '00', '5'];
+  let s = '';
+  for (let n = 1 + nextInt(8); n > 0; n--) s += pieces[nextInt(pieces.length)];
+  parseStrings.push(s);
+}
+for (let i = 0; i < 100; i++) { // decimal literals of every magnitude
+  let s = String(nextInt(10 ** (1 + nextInt(15))));
+  if (nextInt(2)) s = `${s.slice(0, 1)}.${s.slice(1)}`;
+  if (nextInt(2)) s += `e${nextInt(700) - 350}`;
+  parseStrings.push(nextInt(2) ? `-${s}` : s);
+}
+for (const s of parseStrings) {
+  numCase('Number', [s], () => Number(s));
+  numCase('parseFloat', [s], () => parseFloat(s));
+  numCase('parseInt', [s], () => parseInt(s));
+}
+const radixes = [0, -0, 2, 3, 4, 7, 8, 10, 16, 32, 36, 1, 37, -1, NaN, Infinity, 2.9, 16.5, -16, 4294967306, 2 ** 32 + 16];
+for (const s of ['', '0', '-0', '10', '-10', '0x1f', '0X1F', '-0x1f', '0b11', 'zz', 'Zz', '12.5', '  777', '1e3', '19', '-', '0x']) {
+  for (const r of radixes) numCase('parseInt', [s, r], () => parseInt(s, r));
+}
+const digitChars = '0123456789abcdefghijklmnopqrstuvwxyz';
+for (const r of [2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 20, 23, 31, 32, 35, 36]) {
+  for (const len of [5, 12, 15, 16, 17, 20, 30, 60, 300]) {
+    for (let k = 0; k < 3; k++) {
+      let s = digitChars[1 + nextInt(r - 1)];
+      for (let j = 1; j < len; j++) s += digitChars[nextInt(r)];
+      if (k === 2) s = s.toUpperCase();
+      numCase('parseInt', [s, r], () => parseInt(s, r));
+    }
+  }
+}
+
+const roundingEdges = [
+  0, -0, NaN, Infinity, -Infinity, 0.5, -0.5, 0.49999999999999994, -0.49999999999999994, 0.5000000000000001,
+  -0.5000000000000001, 0.4, -0.4, 0.6, -0.6, 1, -1, 1.5, -1.5, 2.5, -2.5, 3.5, -3.5, 1 - 2 ** -53, -(1 - 2 ** -53),
+  2 ** 52 - 0.5, -(2 ** 52) + 0.5, 2 ** 52 + 1, -(2 ** 52) - 1, 2 ** 52 - 1.5, 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 2, -(2 ** 53) - 2,
+  2 ** 31 - 0.5, -(2 ** 31) - 0.5, 4294967295.5, 5e-324, -5e-324, 2.2250738585072014e-308, -2.2250738585072014e-308,
+  1.7976931348623157e308, -1.7976931348623157e308, 1e21, -1e21, 1e300, 123.456, -123.456, 2, 4, 9, 0.25, 1e-300,
+];
+const mathValues = [...roundingEdges];
+for (let i = 0; i < 60; i++) mathValues.push(fromBits(next64()));
+for (const x of mathValues) {
+  for (const op of ['floor', 'ceil', 'trunc', 'abs', 'sign', 'sqrt']) numCase(op, [x], () => Math[op](x));
+}
+const roundValues = [...mathValues, ...namedNumbers];
+for (let i = 0; i < 100; i++) roundValues.push((nextInt(2) ? -1 : 1) * (nextInt(2 ** 20) + [0.5, 0.25, 0.75, 0.4999, 0.5001][nextInt(5)]));
+for (const x of roundValues) numCase('round', [x], () => Math.round(x));
+const pairEdges = [0, -0, NaN, Infinity, -Infinity, 0.5, -0.5, 1, -1, 2.5, -2.5, 2 ** 53, -(2 ** 53) - 2, 5e-324, -5e-324,
+  2.2250738585072014e-308, 1.7976931348623157e308, -1.7976931348623157e308, 1e300, 1e-300, 3, 4, 123.456, 1 - 2 ** -53];
+for (const op of ['min', 'max', 'hypot']) {
+  numCase(op, [], () => Math[op]());
+  for (const x of roundingEdges) numCase(op, [x], () => Math[op](x));
+  for (const x of pairEdges) {
+    for (const y of pairEdges) numCase(op, [x, y], () => Math[op](x, y));
+  }
+}
+// Arguments for which Go's fused multiply-add would change hypot's result.
+for (const args of [
+  [653.870402494478, -0.02832378706635085, 653.1242915038174],
+  [0.0056875161280708735, 2199.5801564410995, -0.0028017238340392113, 1545.079436797095],
+  [167496.6712641501, 0.025684875567888114, 165248.71146524628, 0.41541067691800293],
+]) numCase('hypot', args, () => Math.hypot(...args));
+for (let i = 0; i < 300; i++) {
+  const args = [];
+  for (let n = 2 + nextInt(5); n > 0; n--) {
+    args.push(nextInt(10) === 0 ? roundingEdges[nextInt(roundingEdges.length)] : (nextFloat() - 0.5) * 2 ** (nextInt(80) - 40));
+  }
+  for (const op of ['min', 'max', 'hypot']) numCase(op, args, () => Math[op](...args));
+}
+
+const fixedValues = [...roundingEdges, ...namedNumbers, 1.005, 1.045, 0.125, 0.375, 0.625, 10.5, 1e20 + 0.5, 0.000001, 1.45, -1.45, 8.345, 1.255];
+for (let i = 0; i < 60; i++) fixedValues.push((nextInt(2) ? -1 : 1) * (2 * nextInt(2 ** 20) + 1) / 2 ** (1 + nextInt(30))); // exact ties
+for (let i = 0; i < 60; i++) fixedValues.push(fromBits(next64()));
+for (const x of fixedValues) {
+  for (const d of [0, 2, 7, 20]) numCase('toFixed', [x, d], () => x.toFixed(d));
+}
+for (const x of [0, -0, 1.25, -1.25, 5e-324, 123.456, 1e20, 0.1, NaN, -Infinity]) {
+  for (const d of [100, 99, 50, 100.9, -0.9, -0, NaN, 0.5, 101, -1, Infinity, -Infinity, 1e10]) {
+    numCase('toFixed', [x, d], () => x.toFixed(d));
+  }
+}
+write('numconv.json', numCases);

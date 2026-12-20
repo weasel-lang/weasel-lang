@@ -33,23 +33,41 @@
 // return an operand, WSL-T-0019; switch, WSL-T-0020; null, the types
 // T | null and T | null | undefined, and printing arrays, WSL-T-0021;
 // optional, default and rest parameters and spread, WSL-T-0022; the common
-// array methods, WSL-T-0023).
+// array methods, WSL-T-0023; the string methods of class 1, WSL-T-0024;
+// conversions between numbers and strings and the exact Math functions,
+// WSL-T-0025).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
 // reported as not supported yet (WSL2002, or WSL2001 for a type written in an
 // annotation). An entry may have a check, which looks beyond the kind:
 //
-//   - names must refer to the program's own declarations, or to undefined or
-//     console (WSL2003 for other library globals, such as parseInt);
+//   - names must refer to the program's own declarations, or to undefined,
+//     console, NaN and Infinity, the functions String, Number, parseInt,
+//     parseFloat, isNaN and isFinite as callees, or Math and Number as the
+//     receivers of members (globalIdentifier, WSL-T-0025; WSL2003 for other
+//     library globals, such as encodeURIComponent, and for these as values);
 //   - members are checked with the checker: only .length of arrays, the
 //     array methods of arrayMethods (at, concat, every, fill, filter, find,
 //     findIndex, findLast, findLastIndex, forEach, includes, indexOf, join,
 //     lastIndexOf, map, pop, push, reduce, reverse, shift, slice, some,
 //     sort, splice, unshift), the string methods of stringMethods
 //     (endsWith, includes, repeat, replace, replaceAll, split, startsWith,
-//     trim, trimEnd, trimStart) and console.log and console.error, all but
-//     length as callees (WSL2003, naming the member, for anything else);
+//     trim, trimEnd, trimStart, toString), toString and toFixed on numbers
+//     and toString on booleans (primitiveMember), the functions of Math
+//     whose results are exactly V8's (mathFunctions: abs, ceil, floor,
+//     hypot, max, min, pow, random, round, sign, sqrt, trunc) and its
+//     constants, the functions of Number (isFinite, isInteger, isNaN,
+//     isSafeInteger, parseFloat, parseInt) and its constants, and
+//     console.log and console.error, all functions as callees (WSL2003,
+//     naming the member, for anything else; the Math functions that V8
+//     computes with its port of fdlibm, cbrt included, with a message
+//     saying that they need an exact port of it);
+//   - calls of the library functions for numbers (numberLibraryCall,
+//     WSL2003, WSL-T-0025): String(x) and Number(x) of a number, a string or
+//     a boolean; Number.isInteger, isFinite, isNaN and isSafeInteger of a
+//     number; toString without a radix; spread arguments only for Math.min,
+//     max and hypot;
 //   - array method calls (arrayCall, WSL2003): reduce needs an initial
 //     value (JavaScript throws on an empty array, and there are no
 //     exceptions yet); no thisArg; spread arguments only for the items of
@@ -134,7 +152,7 @@
 //
 //   - A node rejected as a whole (an unsupported kind, or a check that rejects
 //     the construct, such as a 'var' declaration, a destructuring parameter
-//     or Math.floor) is reported once, and its subtree is skipped: a class is one
+//     or Math.sin) is reported once, and its subtree is skipped: a class is one
 //     diagnostic, whatever its body holds. Fix it and validate again.
 //   - A denied node is reported, and the operands it wraps (the x of x!, the
 //     arguments of eval) are still validated, since they can hold violations

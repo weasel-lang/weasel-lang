@@ -68,8 +68,16 @@
 //
 // # Numbers
 //
-// Pow is JavaScript's ** (with the results Node.js computes, which Go's
-// math.Pow does not always give). Num and Val are identity functions that
+// Pow is JavaScript's ** and Math.pow (with the results Node.js computes,
+// which Go's math.Pow does not always give). StringToNumber, ParseInt and
+// ParseFloat are Number(s), parseInt and parseFloat, following the
+// specification and computing large values as V8 does (for parseInt with a
+// radix other than 10 and the powers of two, as V8 does on the
+// architecture the program runs on: see fusedParseInt). ToFixed is
+// toFixed, rounding the exact binary value, the larger candidate at a tie.
+// math.go has the Math functions that Go's math package does not provide
+// with JavaScript's results (MathRound, MathSign, MathMin, MathMax,
+// MathHypot, a port of V8's, and MathRandom) and Number's predicates. Num and Val are identity functions that
 // generated code uses to keep Go from folding JavaScript arithmetic into
 // compile-time constants, and to fix the order of evaluation.
 //

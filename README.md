@@ -16,8 +16,10 @@ constructs of [`WSL-I-0004`](.vloom/WSL-I-0004.md) (`?:`, `??` and `??=`,
 in conditions, `&&` and `||` that return an operand, `switch`, `null` with
 `T | null` and `T | null | undefined`, `console.log` of arrays, optional,
 default and rest parameters, spread of arrays, the common `Array` methods,
-and the string methods, `for…of` over strings and string comparison that do
-not depend on the encoding), to
+the string methods, `for…of` over strings and string comparison that do
+not depend on the encoding, and conversions between numbers and strings,
+`toFixed`, `Number`'s predicates and constants, and the `Math` functions whose
+results Go reproduces exactly), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

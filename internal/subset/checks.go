@@ -20,8 +20,9 @@ import (
 
 // identifier checks a reference: it must be to the program's own
 // declarations, or to the library globals the subset supports (undefined,
-// and console as the receiver of console.log and console.error, which
-// propertyAccess has checked).
+// console as the receiver of console.log and console.error, which
+// propertyAccess has checked, and the globals for numbers of
+// globalIdentifier).
 func (v *validator) identifier(n *ast.Node) bool {
 	if ast.IsDeclarationName(n) {
 		return true
@@ -46,8 +47,7 @@ func (v *validator) identifier(n *ast.Node) bool {
 		v.report(diag.UnsupportedLibrary, n, "'console' is supported only in calls such as 'console.log(…)' and 'console.error(…)'.")
 		return false
 	}
-	v.report(diag.UnsupportedLibrary, n, "The global '%s' is not supported yet.", n.Text())
-	return false
+	return v.globalIdentifier(n, n.Text())
 }
 
 // --- Declarations ---
@@ -787,7 +787,8 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 
 // call allows calls of the program's own functions, of console.log and
 // console.error (with primitive arguments), of the array methods (see
-// arrayCall) and of the string methods (see stringCall). Which
+// arrayCall), of the string methods (see stringCall) and of the library
+// functions for numbers (see numberLibraryCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
 // of a library function and a library member are reported there, and a call
 // of a function value is allowed because every way to obtain one outside the
@@ -806,6 +807,9 @@ func (v *validator) call(n *ast.Node) bool {
 	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
 		v.isString(v.typeOf(callee.Expression())) && stringMethods[callee.Name().Text()] {
 		return v.stringCall(n, callee.Name().Text())
+	}
+	if ok, handled := v.numberLibraryCall(n, ast.SkipParentheses(n.Expression())); handled {
+		return ok
 	}
 	if !v.isConsoleCall(n.Expression()) {
 		return true
@@ -844,8 +848,10 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 
 // propertyAccess allows .length on arrays, the array methods of
 // arrayMethods (as callees, see arrayCall), the string methods of
-// stringMethods (as callees, see stringMember and stringCall), and
-// console.log and console.error (as callees). Any other member is
+// stringMethods (as callees, see stringMember and stringCall), toString
+// and toFixed on numbers and toString on booleans (see primitiveMember),
+// the members of Math and Number of numbers.go (see mathMember and
+// numberStaticMember), and console.log and console.error (as callees). Any other member is
 // reported, by name; .length and the other members of strings that depend
 // on the encoding are reported as not available (see stringMember).
 func (v *validator) propertyAccess(n *ast.Node) bool {
@@ -866,6 +872,10 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 			v.report(diag.UnsupportedLibrary, n, "'console.%s' is supported only when called directly, as in 'console.%s(…)'.", member, member)
 		case g == "console":
 			v.report(diag.UnsupportedLibrary, n, "'console.%s' is not supported yet: only 'console.log' and 'console.error' are.", member)
+		case g == "Math":
+			v.mathMember(n, member)
+		case g == "Number":
+			v.numberStaticMember(n, member)
 		default:
 			v.report(diag.UnsupportedLibrary, n, "'%s.%s' is not supported yet.", g, member)
 		}
@@ -876,6 +886,10 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	switch {
 	case v.isString(t):
 		return v.stringMember(n, member)
+	case v.isNumber(t):
+		return v.primitiveMember(n, member, "number")
+	case v.isBoolean(t):
+		return v.primitiveMember(n, member, "boolean")
 	case v.isArray(t) && member == "length":
 		if isWriteTarget(n) {
 			v.report(diag.UnsupportedLibrary, n, "Assigning to 'length' is not supported yet.")

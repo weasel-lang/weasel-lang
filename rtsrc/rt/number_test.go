@@ -146,9 +146,9 @@ func TestStringToNumber(t *testing.T) {
 				t.Errorf("%s(%q) = %v, want %v", name, c.s, got, want)
 			}
 		}
-		check("stringToNumber", stringToNumber(c.s), c.num)
-		check("parseInt", parseInt(c.s), c.i)
-		check("parseFloat", parseFloat(c.s), c.fl)
+		check("StringToNumber", StringToNumber(c.s), c.num)
+		check("ParseInt", ParseInt(c.s, 0), c.i)
+		check("ParseFloat", ParseFloat(c.s), c.fl)
 	}
 }
 

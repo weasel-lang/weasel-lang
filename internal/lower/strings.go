@@ -22,6 +22,7 @@ import (
 //	s.replaceAll(p, r)       rt.StrReplaceAll(s, p, r)
 //	s.split(sep)             rt.StrSplit(s, sep)       (a *rt.Array[string])
 //	s.trim()                 rt.StrTrim(s)             (and StrTrimStart, StrTrimEnd)
+//	s.toString()             s                         (rt.Val(s) where s is not a literal)
 //
 // The comparisons <, <=, > and >= on strings compare in UTF-16 code-unit
 // order: rt.CompareUTF16(a, b) < 0, or Go's own a < b where that gives the
@@ -52,6 +53,8 @@ func (l *lowerer) stringMethod(n, recv *tsast.Node, member string, args []*tsast
 		return value{x: rtCall(fn, xs...), rep: typemap.String}
 	case "split":
 		return value{x: rtCall("StrSplit", xs...), rep: typemap.ArrayOf(typemap.String)}
+	case "toString":
+		return l.stringOf(vals[0], recv)
 	}
 	l.internal(n, "unexpected string method '%s'", member)
 	return bad(typemap.String)

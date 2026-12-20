@@ -108,7 +108,7 @@ func fitsAs(own, want typemap.Rep) bool {
 }
 
 // reference lowers a reference to a variable, parameter or function (or to
-// undefined). The Go variable has the representation of the declared type;
+// undefined, NaN or Infinity). The Go variable has the representation of the declared type;
 // the reference converts it to the type the checker has narrowed it to at
 // this point (Rule 0 of WSL-A-0003), such as x.Value() for a number | undefined
 // narrowed to number. A reference narrowed to undefined, null or
@@ -120,6 +120,9 @@ func (l *lowerer) reference(id *tsast.Node) value {
 	if _, ok := l.a.decls[s]; !ok {
 		if id.Text() == "undefined" {
 			return value{rep: typemap.Undefined, pure: true}
+		}
+		if v, ok := l.globalValue(id.Text()); ok {
+			return v
 		}
 		l.internal(id, "a reference to '%s', which the program does not declare", id.Text())
 		return bad(typemap.Float64)
@@ -700,12 +703,16 @@ func (l *lowerer) toString(e *tsast.Node) value {
 
 // --- Calls and members ---
 
-// call lowers a call: console.log and console.error, an array method (see
-// arrayMethod), a string method (see stringMethod), or a call of a function value (a function's name, a variable, any
-// expression).
+// call lowers a call: console.log and console.error, a library function
+// for numbers (see numberLibraryCall), an array method (see arrayMethod), a
+// string method (see stringMethod), or a call of a function value (a
+// function's name, a variable, any expression).
 func (l *lowerer) call(n *tsast.Node) value {
 	callee := skipParens(n.Expression())
 	args := n.Arguments()
+	if v, ok := l.numberLibraryCall(n, callee, args); ok {
+		return v
+	}
 	if callee.Kind == tsast.KindPropertyAccessExpression {
 		recv, member := callee.Expression(), callee.Name().Text()
 		if l.isConsole(recv) {
@@ -785,8 +792,11 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 }
 
 // property lowers the property access of the subset: the length of an
-// array.
+// array, and the constants of Math and Number (see libraryConstant).
 func (l *lowerer) property(n *tsast.Node) value {
+	if v, ok := l.libraryConstant(n); ok {
+		return v
+	}
 	if name := n.Name().Text(); name != "length" {
 		l.internal(n, "unexpected property '%s'", name)
 		return bad(typemap.Float64)
