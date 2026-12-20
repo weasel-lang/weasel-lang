@@ -32,7 +32,8 @@
 // the bitwise operators, WSL-T-0018; truthiness, and '&&' and '||' that
 // return an operand, WSL-T-0019; switch, WSL-T-0020; null, the types
 // T | null and T | null | undefined, and printing arrays, WSL-T-0021;
-// optional, default and rest parameters and spread, WSL-T-0022).
+// optional, default and rest parameters and spread, WSL-T-0022; the common
+// array methods, WSL-T-0023).
 // Adding an
 // entry requires lowering support and a conformance test; each entry names
 // the conformance cases that cover it. A node whose kind is not listed is
@@ -41,9 +42,23 @@
 //
 //   - names must refer to the program's own declarations, or to undefined or
 //     console (WSL2003 for other library globals, such as parseInt);
-//   - members are checked with the checker: only .length of arrays, .push
-//     of arrays and console.log and console.error, the last two as callees
-//     (WSL2003, naming the member, for anything else);
+//   - members are checked with the checker: only .length of arrays, the
+//     array methods of arrayMethods (at, concat, every, fill, filter, find,
+//     findIndex, findLast, findLastIndex, forEach, includes, indexOf, join,
+//     lastIndexOf, map, pop, push, reduce, reverse, shift, slice, some,
+//     sort, splice, unshift) and console.log and console.error, all but
+//     length as callees (WSL2003, naming the member, for anything else);
+//   - array method calls (arrayCall, WSL2003): reduce needs an initial
+//     value (JavaScript throws on an empty array, and there are no
+//     exceptions yet); no thisArg; spread arguments only for the items of
+//     push, unshift and splice; no indexOf, lastIndexOf or includes on
+//     functions, which cannot be compared, and no join or comparator-less
+//     sort on elements that hold functions (their string form is their
+//     source text); a predicate must return a testable type (see
+//     truthiness below); concat takes arrays of the receiver's
+//     representation or single elements, and on an array of arrays only
+//     arrays (JavaScript spreads every array argument); and the call's
+//     result must have a Go representation (map to void has none);
 //   - arrays can be indexed, by numbers. A string's .length and indexing
 //     are not available (WSL2003): they depend on the encoding, and
 //     weasel-ts strings are UTF-8 (WSL-A-0004);

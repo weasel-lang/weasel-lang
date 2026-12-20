@@ -694,8 +694,8 @@ func (l *lowerer) toString(e *tsast.Node) value {
 
 // --- Calls and members ---
 
-// call lowers a call: console.log and console.error, push on an array, or
-// a call of a function value (a function's name, a variable, any
+// call lowers a call: console.log and console.error, an array method (see
+// arrayMethod), or a call of a function value (a function's name, a variable, any
 // expression).
 func (l *lowerer) call(n *tsast.Node) value {
 	callee := skipParens(n.Expression())
@@ -735,37 +735,8 @@ func (l *lowerer) call(n *tsast.Node) value {
 			}
 			return value{x: call, rep: typemap.Void}
 		}
-		if member == "push" {
-			var elem typemap.Rep
-			nodes := append([]*tsast.Node{recv}, args...)
-			spread := make([]bool, len(nodes))
-			vals := l.operands(nodes, func(i int, e *tsast.Node) value {
-				if i == 0 {
-					v := l.expr(e)
-					if v.rep.Kind() != typemap.KindArray {
-						l.internal(e, "push on a value of representation %s", v.rep)
-						return bad(typemap.ArrayOf(typemap.Float64))
-					}
-					elem = v.rep.Elem()
-					return v
-				}
-				if e.Kind == tsast.KindSpreadElement {
-					spread[i] = true
-					return l.spreadElems(e, elem)
-				}
-				return l.convert(l.expr(e), elem, e)
-			})
-			xs, ellipsis := l.elements(vals[1:], spread[1:], l.goType(elem, n), nil)
-			call := methodCall(vals[0].x, "Push", xs...)
-			if ellipsis {
-				call.Ellipsis = 1
-			}
-			return value{x: call, rep: typemap.Float64}
-		}
-		l.internal(callee, "unexpected method '%s'", member)
-		return bad(typemap.Float64)
+		return l.arrayMethod(n, recv, member, args)
 	}
-
 	return l.callFunc(n, callee, args)
 }
 

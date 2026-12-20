@@ -5,6 +5,11 @@
 //   pow.json      x ** y
 //   inspect.json  what console.log writes for arguments that are null or
 //                 arrays (util.inspect's layout of arrays)
+//   arrays.json   Array.prototype methods: the index arguments of at,
+//                 indexOf, lastIndexOf, includes, slice, fill and splice,
+//                 and join and sort without a comparator
+//   sort.json     Array.prototype.sort with comparators: the sequence of
+//                 comparator calls V8 makes, and the result
 //
 // Run it with the pinned Node.js (see README.md) from the repository root:
 //
@@ -292,3 +297,159 @@ for (let i = 0; i < 400; i++) {
   inspectCases.push(spec === '' ? [randomArray(0)] : [spec, randomArray(0)]);
 }
 consoleTable('inspect.json', inspectCases);
+
+// ---- array methods -------------------------------------------------------------
+//
+// arrays.json: each case applies the method op to a copy of the array a with
+// the arguments args, and gives the result (out) and the array afterwards
+// (after). An omitted argument is left out of args.
+
+const indices = [0, 1, 2, 2.5, 2.9, -1, -2.5, -0.5, -0, NaN, Infinity, -Infinity, 4, 5, 6, -5, -6, 1e300, -1e300];
+const arrayCases = [];
+function arrayCase(op, a, ...args) {
+  const b = a.slice();
+  const out = b[op](...args);
+  arrayCases.push({ op, a: encodeArg(a), args: args.map(encodeArg), out: encodeArg(out), after: encodeArg(b) });
+}
+const five = [10, 20, 30, 40, 50];
+const dups = [1, NaN, -0, 'x', 1, 0, NaN, 'x'];
+for (const i of indices) {
+  arrayCase('at', five, i);
+  for (const v of [1, NaN, 0, -0, 'x']) {
+    arrayCase('indexOf', dups, v, i);
+    arrayCase('lastIndexOf', dups, v, i);
+    arrayCase('includes', dups, v, i);
+  }
+  arrayCase('slice', five, i);
+  arrayCase('splice', five, i);
+  arrayCase('fill', five, 0, i);
+  for (const j of indices) {
+    arrayCase('slice', five, i, j);
+    arrayCase('fill', five, 0, i, j);
+    arrayCase('splice', five, i, j);
+    arrayCase('splice', five, i, j, 7, 8);
+  }
+}
+for (const v of [1, NaN, 0, 'x', 'y']) {
+  arrayCase('indexOf', dups, v);
+  arrayCase('lastIndexOf', dups, v);
+  arrayCase('includes', dups, v);
+}
+for (const a of [[], [1], [1, 2, 3, 4, 5, 6]]) {
+  arrayCase('slice', a);
+  arrayCase('at', a, 0);
+  arrayCase('indexOf', a, 1);
+  arrayCase('lastIndexOf', a, 6);
+}
+
+const joinable = [
+  [], [1], [1, 2, 3], [-0, 0, NaN, Infinity, -Infinity, 1e21, 1e-7, 0.1 + 0.2],
+  [true, false], ['a', '', 'b'], [null, undefined, 1, null], [[1, 2], [3, [4, [5, null]]], [], [undefined]],
+  ['é', '😀', 'a,b'],
+];
+for (const a of joinable) {
+  arrayCase('join', a);
+  arrayCase('join', a, '');
+  arrayCase('join', a, ' - ');
+}
+
+// Sorting without a comparator: by the string forms, in UTF-16 code-unit
+// order, undefined last.
+const sortable = [
+  [], [10, 9, 1], [3, 20, 100, -1, -0, 0, NaN, Infinity, -Infinity, 1e21, 1e-7, 2e-7, 5, 0.5],
+  [true, false, true], ['b', 'a', 'B', 'A', '', 'aa', 'a ', 'ä', 'é', 'e\u0301'],
+  ['\uFF61', '😀', '\uE000', '\uFFFF', 'z', '\u{10000}', '\u{1F600}', '\u{10FFFF}', 'ö', 'ö😀', 'ö\uFF61'],
+  [3, undefined, 1, null, undefined, 'null', 'nulm', 'nulk'],
+  [[2, 1], [1, 10], [1, 9], [], [null], [undefined], [1, [2]]],
+];
+const sortAlphabet = ['a', 'b', 'A', 'é', 'ß', 'Ω', '\u0301', '\uE000', '\uFF61', '\uFFFF', '😀', '\u{10000}', '\u{1F600}', '0', ' ', '~'];
+for (let i = 0; i < 200; i++) {
+  sortable.push(range(nextInt(12), () => {
+    if (nextInt(6) === 0) return nextInt(3) === 0 ? undefined : nextInt(1000);
+    return range(nextInt(4), () => sortAlphabet[nextInt(sortAlphabet.length)]).join('');
+  }));
+}
+for (const a of sortable) arrayCase('sort', a);
+
+write('arrays.json', arrayCases);
+
+// ---- sort with a comparator ----------------------------------------------------
+//
+// sort.json: each case sorts the integers a with the comparator named cmp
+// (see comparators) and gives the number of comparator calls, the FNV-1a
+// hash (32 bits, hex) of the calls written as "x,y;" each, and the hash of
+// the result joined with ",". The calls are those of V8's TimSort; matching them
+// exercises its binary insertion sort, runs, merges and galloping.
+
+const comparators = {
+  asc: (a, b) => a - b,
+  desc: (a, b) => b - a,
+  mod7: (a, b) => (a % 7) - (b % 7), // many equal keys: stability
+  tens: (a, b) => Math.trunc(a / 10) - Math.trunc(b / 10),
+  neg1: () => -1, // inconsistent
+  pos1: () => 1,
+  gt: (a, b) => (a > b ? 1 : -1), // inconsistent for equal elements
+  nan: (a, b) => (a % 3 === 0 ? NaN : a - b),
+  mix: (a, b) => ((a * 31 + b * 17) % 5) - 2, // inconsistent, deterministic
+};
+function fnv1a(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+const sortCases = [];
+function sortCase(cmp, a) {
+  let calls = '';
+  let n = 0;
+  const f = comparators[cmp];
+  const sorted = a.slice().sort((x, y) => {
+    calls += `${x},${y};`;
+    n++;
+    return f(x, y);
+  });
+  sortCases.push({ cmp, a: a.join(','), calls: n, hash: fnv1a(calls), out: fnv1a(sorted.join(',')) });
+}
+const names = Object.keys(comparators);
+function shapedArray(n) {
+  switch (nextInt(6)) {
+    case 0: return range(n, () => nextInt(1000));
+    case 1: return range(n, () => nextInt(8)); // many equal keys
+    case 2: return range(n, (i) => i + (nextInt(10) === 0 ? nextInt(50) : 0)); // nearly ascending
+    case 3: return range(n, (i) => n - i + (nextInt(10) === 0 ? nextInt(50) : 0)); // nearly descending
+    case 4: { // runs, ascending and descending
+      const out = [];
+      while (out.length < n) {
+        const len = 1 + nextInt(80);
+        const start = nextInt(1000);
+        const down = nextInt(2) === 0;
+        for (let i = 0; i < len && out.length < n; i++) out.push(down ? start - i : start + i);
+      }
+      return out;
+    }
+    default: return range(n, (i) => (i % 2 ? i : 1000 - i)); // interleaved
+  }
+}
+for (const n of [0, 1, 2, 3, 5, 7, 8, 9, 31, 32, 33, 63, 64, 65]) {
+  for (const cmp of names) sortCase(cmp, shapedArray(n));
+}
+for (let i = 0; i < 120; i++) {
+  sortCase(names[nextInt(names.length)], shapedArray(nextInt(301)));
+}
+for (const n of [1000, 2000]) {
+  for (const cmp of ['asc', 'mod7', 'gt', 'mix']) {
+    // Long ascending and descending runs, and many equal keys, so that the
+    // merges gallop.
+    const a = [];
+    while (a.length < n) {
+      const len = 50 + nextInt(400);
+      const start = nextInt(5000);
+      const down = nextInt(3) === 0;
+      for (let i = 0; i < len && a.length < n; i++) a.push(down ? start - i : start + (nextInt(4) === 0 ? 0 : i));
+    }
+    sortCase(cmp, a);
+  }
+}
+write('sort.json', sortCases);

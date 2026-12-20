@@ -93,20 +93,7 @@ func toJS(v any, nulls uint64, depth int) any {
 // arrayToString converts an array to a string as JavaScript's String(a)
 // does: the elements joined with commas, with null and undefined as empty
 // strings.
-func arrayToString(a jsArray) string {
-	var b strings.Builder
-	for i := range a.len() {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		switch e := a.elem(i).(type) {
-		case UndefinedType, NullType:
-		default:
-			b.WriteString(toJSString(e))
-		}
-	}
-	return b.String()
-}
+func arrayToString(a jsArray) string { return joinArray(a, ",") }
 
 // arrayToJSON formats an array as JSON.stringify does: undefined, NaN and
 // the infinities are null.

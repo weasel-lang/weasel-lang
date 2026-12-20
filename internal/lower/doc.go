@@ -146,6 +146,26 @@
 // none is expected, a rest parameter) is wrapped in an adapter, a function
 // literal of the expected type (see params.go).
 //
+// # Array methods
+//
+// The array methods are the methods of rt.Array, or generic functions where
+// Go methods cannot express them (rt.ArrayMap, rt.ArrayReduce,
+// rt.ArrayFilterAs, and rt.ArrayIndexOf, rt.ArrayLastIndexOf and
+// rt.ArrayIncludes, which need comparable elements). A callback gets the
+// representation func(T, float64, *rt.Array[T]) R of JavaScript's (value,
+// index, array): an arrow function written in place is lowered with it,
+// ignoring the parameters it does not declare; any other function is
+// adapted. A predicate that does not return a boolean is tested for
+// truthiness through rt.Predicate; a type predicate that narrows the
+// element type filters with rt.ArrayFilterAs and a conversion. at, pop,
+// shift, find and findLast return an rt.Opt[T] converted as an index read
+// is. An omitted or undefined index argument is passed as 0, an omitted or
+// undefined end (and the omitted fromIndex of lastIndexOf and deleteCount
+// of splice) as math.Inf(1), which the specification treats the same.
+// sort without a comparator is Sort, with one SortFunc, and SortNulls and
+// SortFuncNulls for elements T | null; the runtime sorts with a port of
+// V8's TimSort (see arrays.go).
+//
 // # Order of evaluation
 //
 // JavaScript evaluates operands left to right. Go orders the calls of an

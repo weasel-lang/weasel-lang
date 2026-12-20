@@ -780,7 +780,8 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 }
 
 // call allows calls of the program's own functions, of console.log and
-// console.error (with primitive arguments), and of push on arrays. Which
+// console.error (with primitive arguments), and of the array methods (see
+// arrayCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
 // of a library function and a library member are reported there, and a call
 // of a function value is allowed because every way to obtain one outside the
@@ -791,6 +792,10 @@ func (v *validator) call(n *ast.Node) bool {
 	}
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
+	}
+	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
+		v.isArray(v.typeOf(callee.Expression())) && arrayMethods[callee.Name().Text()] {
+		return v.arrayCall(n, callee.Name().Text())
 	}
 	if !v.isConsoleCall(n.Expression()) {
 		return true
@@ -835,8 +840,9 @@ const (
 	msgStringIndex  = "Indexing a string is not available: weasel-ts strings are UTF-8 Go strings, and operations that depend on the encoding, such as reading a UTF-16 code unit, are not available."
 )
 
-// propertyAccess allows .length on arrays, .push on arrays (as a callee),
-// and console.log and console.error (as callees). Any other member is
+// propertyAccess allows .length on arrays, the array methods of
+// arrayMethods (as callees, see arrayCall), and console.log and
+// console.error (as callees). Any other member is
 // reported, by name; .length on a string is reported as not available
 // (msgStringLength).
 func (v *validator) propertyAccess(n *ast.Node) bool {
@@ -871,19 +877,19 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	case v.isString(t):
 		v.report(diag.UnsupportedLibrary, n, "The string property '%s' is not supported yet.", member)
 		return false
-	case v.isArray(t) && member != "length" && member != "push":
-		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet.", member)
-		return false
 	case v.isArray(t) && member == "length":
 		if isWriteTarget(n) {
 			v.report(diag.UnsupportedLibrary, n, "Assigning to 'length' is not supported yet.")
 			return false
 		}
-	case v.isArray(t) && member == "push":
+	case v.isArray(t) && arrayMethods[member]:
 		if !isCallee(n) {
-			v.report(diag.UnsupportedLibrary, n, "'push' is supported only when called directly, as in 'xs.push(x)'.")
+			v.report(diag.UnsupportedLibrary, n, "'%s' is supported only when called directly, as in 'xs.%s(…)'.", member, member)
 			return false
 		}
+	case v.isArray(t):
+		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet: the supported ones are length and the methods %s.", member, arrayMethodList)
+		return false
 	case !v.mappable(t):
 		// The receiver's type has no Go representation; that is reported
 		// where the receiver comes from (its declaration, or the

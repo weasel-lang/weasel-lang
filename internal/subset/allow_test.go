@@ -17,6 +17,9 @@ import (
 // allow-list names. Each must exist; a name that is not here is a typo.
 var plannedCases = []string{
 	"arith.ts",
+	"array_callbacks.ts",
+	"array_methods.ts",
+	"array_sort.ts",
 	"arrays.ts",
 	"assign.ts",
 	"bitwise.ts",

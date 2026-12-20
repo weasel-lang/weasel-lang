@@ -21,6 +21,17 @@
 // into the new array of an array literal or a rest parameter, or into the
 // arguments of console.log.
 //
+// The methods of Array.prototype follow the specification for arrays
+// without holes (arraymethods.go): the iterating ones read the length once
+// and skip removed elements; map and the find family trap where an element
+// they should visit was removed during the call, which in JavaScript leaves
+// a hole or passes undefined. Sort is a port of V8's TimSort (timsort.go,
+// under the PSF License Agreement), so it calls a comparator exactly as
+// Node.js does, in the same order, and gives V8's order also for an
+// inconsistent comparator; without a comparator it compares the string
+// forms of the elements in UTF-16 code-unit order (CompareUTF16). Undefined
+// elements go last.
+//
 // # Console output
 //
 // ConsoleLog and ConsoleError format their arguments as Node.js's

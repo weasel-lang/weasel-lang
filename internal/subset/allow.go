@@ -64,8 +64,8 @@ func init() {
 		ast.KindBinaryExpression:         {conformance: "arith.ts compare.ts equality.ts logic.ts logical_operands.ts assign.ts strings.ts", check: (*validator).binary},
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.ts logic.ts truthiness.ts assign.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.ts", check: (*validator).postfixUnary},
-		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts", check: (*validator).call},
-		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts", check: (*validator).propertyAccess},
+		ast.KindCallExpression:           {conformance: "functions.ts closures.ts console.ts console_arrays.ts arrays.ts null.ts parameters.ts spread.ts array_callbacks.ts array_methods.ts array_sort.ts", check: (*validator).call},
+		ast.KindPropertyAccessExpression: {conformance: "arrays.ts console.ts array_callbacks.ts array_methods.ts array_sort.ts", check: (*validator).propertyAccess}, // length and the methods of arrayMethods
 		ast.KindElementAccessExpression:  {conformance: "arrays.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.ts spread.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters

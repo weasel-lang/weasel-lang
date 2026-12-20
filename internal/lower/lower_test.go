@@ -913,3 +913,35 @@ console.log(...a, "x", ...nulls);
 	)
 	wantOutput(t, source, "0 1 3 3 2 [ 1, 2, 0, 1, 2 ] [ 1, 2, 1, 2, 3 ]\n1 2 x null\n")
 }
+
+// TestArrayMethods checks the shapes of the array methods (arrays.go):
+// callbacks written in place get the full callback signature, other
+// functions an adapter, predicates that do not return a boolean
+// rt.Predicate, a type predicate rt.ArrayFilterAs, and omitted index
+// arguments their defaults.
+func TestArrayMethods(t *testing.T) {
+	source := `const xs = [3, 1, 2];
+function isOdd(x: number): boolean { return x % 2 === 1; }
+const maybe: (number | undefined)[] = [1, undefined];
+const nulls: (string | null)[] = ["a", null];
+const nums: number[] = maybe.filter((m) => m !== undefined);
+console.log(xs.map((x) => x * 2), xs.filter(isOdd), xs.filter((x) => x - 1), nums);
+console.log(xs.reduce((a, x, i) => a + x * i, 0), xs.indexOf(1), xs.lastIndexOf(1), xs.includes(2, 1));
+console.log(xs.slice(1), xs.splice(0), xs.at(-1), xs.pop(), maybe.pop(), xs.join(), nulls.sort());
+console.log(xs.sort((a, b) => a - b), xs.fill(0, 1));
+`
+	contains(t, generate(t, source),
+		"rt.ArrayMap(xs, func(x, _ float64, _ *rt.Array[float64]) float64 {",
+		"xs.Filter(func(p0 float64, _ float64, _ *rt.Array[float64]) bool {\n\t\t\treturn isOdd(p0)\n\t\t})",
+		"xs.Filter(rt.Predicate(func(x, _ float64, _ *rt.Array[float64]) float64 {",
+		"func(r float64) bool {\n\t\t\treturn r != 0 && r == r\n\t\t}",
+		"rt.ArrayFilterAs(maybe, func(m rt.Opt[float64], _ float64, _ *rt.Array[rt.Opt[float64]]) bool {",
+		"func(v rt.Opt[float64]) float64 {\n\t\t\treturn v.Value()\n\t\t})",
+		"rt.ArrayReduce(xs, func(a, x, i float64, _ *rt.Array[float64]) float64 {",
+		"rt.ArrayIndexOf(xs, 1, 0), rt.ArrayLastIndexOf(xs, 1, math.Inf(1)), rt.ArrayIncludes(xs, 2, 1)",
+		"xs.Slice(1, math.Inf(1)), xs.Splice(0, math.Inf(1)), xs.At(-1), xs.Pop(), maybe.Pop().ValueOr(rt.None[float64]()), xs.Join(\",\"), rt.WithNulls(nulls.SortNulls(), 1)",
+		"xs.SortFunc(func(a, b float64) float64 {",
+		"xs.Fill(0, 1, math.Inf(1))",
+	)
+	wantOutput(t, source, "[ 6, 2, 4 ] [ 3, 1 ] [ 3, 2 ] [ 1 ]\n5 1 1 true\n[ 1, 2 ] [ 3, 1, 2 ] undefined undefined undefined  [ 'a', null ]\n[] []\n")
+}

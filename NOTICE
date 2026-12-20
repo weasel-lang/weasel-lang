@@ -12,6 +12,16 @@ weasel-ts uses, and its compiler binary includes, TypeScript:
     Copyright (c) Microsoft Corporation. All rights reserved.
     Licensed under the Apache License, Version 2.0.
 
+The runtime package rt, whose source weasel-ts copies into every program it
+builds, includes a Go port of V8's Array.prototype.sort (rtsrc/rt/timsort.go):
+
+    V8 third_party/v8/builtins/array-sort.tq, V8 14.6 (as in Node.js 26)
+    Source: https://github.com/v8/v8/blob/14.6.202.34/third_party/v8/builtins/array-sort.tq
+    Copyright (c) 2001-2018 Python Software Foundation; All Rights Reserved
+    Licensed under the PSF License Agreement (Python Software Foundation
+    License Version 2); the text is in LICENSE-THIRD-PARTY and in the header
+    of rtsrc/rt/timsort.go, which travels with the copied source.
+
 The full text of TypeScript's licence is in LICENSE-THIRD-PARTY. TypeScript's
 NOTICE.txt, as published at the root of its repository at tag v7.1.2, is
 reproduced unmodified below.
