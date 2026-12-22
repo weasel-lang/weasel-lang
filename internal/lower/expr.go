@@ -76,6 +76,9 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		if info, ok := l.classOfIdent(n.Expression()); ok {
 			return l.newClassObject(n, info)
 		}
+		if _, ok := l.collectionName(n); ok {
+			return l.newCollection(n)
+		}
 		return l.newError(n)
 	case tsast.KindThisKeyword:
 		return l.thisValue(n)
@@ -233,7 +236,7 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 		if w, ok := l.convertUnion(v, to, node); ok {
 			return w
 		}
-		if involvesShape(to) || involvesShape(v.rep) {
+		if involvesShape(to) || involvesShape(v.rep) || involvesCollection(to) || involvesCollection(v.rep) {
 			l.rule5(node, v.rep, to)
 			return bad(to)
 		}
@@ -854,7 +857,8 @@ func (l *lowerer) toString(e *tsast.Node) value {
 
 // call lowers a call: console.log and console.error, a library function
 // for numbers (see numberLibraryCall), an array method (see arrayMethod), a
-// string method (see stringMethod), or a call of a function value (a
+// string method (see stringMethod), a method of a map or a set (see
+// collectionCall), or a call of a function value (a
 // function's name, a variable, any expression).
 func (l *lowerer) call(n *tsast.Node) value {
 	callee := skipParens(n.Expression())
@@ -887,7 +891,7 @@ func (l *lowerer) call(n *tsast.Node) value {
 				}
 				x := l.typed(v, v.rep, args[i])
 				l.checkPrinted(v.rep, args[i])
-				if depths := nullDepths(v.rep, 0, nil); len(depths) > 0 {
+				if depths := nullDepths(v.rep); len(depths) > 0 {
 					x = rtCall("WithNulls", append([]ast.Expr{x}, depths...)...)
 				}
 				return x
@@ -918,6 +922,9 @@ func (l *lowerer) call(n *tsast.Node) value {
 		if v, ok := l.unionCall(n, callee, args); ok {
 			return v
 		}
+		if v, ok := l.collectionCall(n, recv, member, args); ok {
+			return v
+		}
 		return l.arrayMethod(n, recv, member, args)
 	}
 	return l.callFunc(n, callee, args)
@@ -934,7 +941,7 @@ func (l *lowerer) spreadAny(e *tsast.Node) value {
 		return bad(src.rep)
 	}
 	l.checkPrinted(src.rep.Elem(), e)
-	depths := nullDepths(src.rep.Elem(), 0, nil)
+	depths := nullDepths(src.rep.Elem())
 	if len(depths) == 0 {
 		return value{x: rtCall("SpreadAny", src.x), rep: src.rep}
 	}
@@ -960,7 +967,7 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 }
 
 // property lowers the property access of the subset: a property of a data
-// shape (see fieldRead), the length of an array, the constants of Math and
+// shape (see fieldRead), the length of an array, the size of a map or a set, the constants of Math and
 // Number (see libraryConstant), and the message and name of an error (see
 // errorMember).
 func (l *lowerer) property(n *tsast.Node) value {
@@ -981,6 +988,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 	}
 	if l.isShapeAccess(n) {
 		return l.fieldRead(n, l.expr(n.Expression()))
+	}
+	if v, ok := l.collectionSize(n); ok {
+		return v
 	}
 	if name := n.Name().Text(); name != "length" {
 		l.internal(n, "unexpected property '%s'", name)
@@ -1094,20 +1104,16 @@ func hasUndefined(t tsc.Type) bool {
 	return false
 }
 
-// nullDepths appends to depths the nesting depths at which the absent values
-// of a value of representation r are null, r being at depth d: the depths
-// that rt.WithNulls needs to print the value (an empty rt.Opt and a nil
-// reference print as undefined otherwise). An rt.Nullish needs none for
-// itself.
-func nullDepths(r typemap.Rep, d int, depths []ast.Expr) []ast.Expr {
-	if r.Absent().Kind() == typemap.KindNull {
-		depths = append(depths, intLit(int64(d)))
-	}
-	switch r.Kind() {
-	case typemap.KindNullish:
-		return nullDepths(r.Elem(), d, depths)
-	case typemap.KindArray:
-		return nullDepths(r.Elem(), d+1, depths)
+// nullDepths returns the nesting depths at which the absent values of a
+// value of representation r are null: the depths that rt.WithNulls needs to
+// print the value (an empty rt.Opt and a nil reference print as undefined
+// otherwise). An rt.Nullish needs none for itself.
+func nullDepths(r typemap.Rep) []ast.Expr {
+	var depths []ast.Expr
+	for d, mask := 0, nullMask(r); mask != 0; d, mask = d+1, mask>>1 {
+		if mask&1 != 0 {
+			depths = append(depths, intLit(int64(d)))
+		}
 	}
 	return depths
 }
@@ -1128,13 +1134,7 @@ func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 		return bad(typemap.ArrayOf(typemap.Float64))
 	}
 	elem := rep.Elem()
-	elems := n.Elements()
-	spread := make([]bool, len(elems))
-	vals := l.operands(elems, func(i int, e *tsast.Node) value {
-		if e.Kind == tsast.KindSpreadElement {
-			spread[i] = true
-			return l.spreadElems(e, elem)
-		}
+	vals, spread := l.literalElems(n, elem, func(e *tsast.Node, elem typemap.Rep) value {
 		return l.convert(l.expr(e), elem, e)
 	})
 	args, ellipsis := l.elements(vals, spread, l.goType(elem, n), nil)

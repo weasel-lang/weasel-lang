@@ -150,6 +150,10 @@ func elementName(r Rep) string {
 		return elementName(r.Elem())
 	case KindTuple:
 		return "Tuple"
+	case KindMap:
+		return "Map"
+	case KindSet:
+		return "Set"
 	case KindStruct:
 		return r.shape.hint
 	case KindClass:

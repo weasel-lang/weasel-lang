@@ -35,6 +35,19 @@
 // defaults may change the array steps through an ArrayIter, as
 // JavaScript's iterator protocol does.
 //
+// Map and Set (map.go, set.go) are a Map and a Set of JavaScript, used
+// through pointers. Both are a table (collection.go): the entries in
+// insertion order in a slice, deleted ones marked, and a Go map from key to
+// index, with keys compared by SameValueZero: -0 is stored as 0, and NaN,
+// which Go's == never finds, has an index of its own, also for the keys of a
+// mixed union. When more than half of the entries are deleted the table
+// moves on to a new generation without them; a cursor, the primitive under
+// Entries, Keys, Values and ForEach, follows from the old generation to the
+// new and corrects its position by the entries that were removed before it,
+// so that iterators stay live through deletions, additions and Clear. The
+// table also keeps count as V8's hash table does, to throw V8's RangeError
+// at the same size.
+//
 // The methods of Array.prototype follow the specification for arrays
 // without holes (arraymethods.go): the iterating ones read the length once
 // and skip removed elements; map and the find family trap where an element

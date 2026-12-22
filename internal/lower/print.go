@@ -533,8 +533,10 @@ func (l *lowerer) siteOrder(site spreadSite, s *typemap.Shape, self []int) ([]in
 // printed: a printed object's properties are printed too.
 func (f *objectFacts) collectPrinted(r typemap.Rep) {
 	switch r.Kind() {
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
-		f.collectPrinted(r.Elem())
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+		for _, e := range r.Elems() {
+			f.collectPrinted(e)
+		}
 	case typemap.KindStruct, typemap.KindTuple:
 		s := structOf(r)
 		if f.printed[s] {
@@ -658,8 +660,10 @@ func literalOrder(fields []typemap.Field) ast.Expr {
 // objects would have no table or order.
 func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 	switch r.Kind() {
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
-		l.checkPrinted(r.Elem(), n)
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+		for _, e := range r.Elems() {
+			l.checkPrinted(e, n)
+		}
 	case typemap.KindStruct, typemap.KindTuple:
 		if !l.objs.printed[structOf(r)] {
 			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
@@ -833,7 +837,7 @@ func (l *lowerer) objectDeclsWith(goName, name string, fields []typemap.Field, e
 		if f.Hidden {
 			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Hidden"), Value: ident("true")})
 		}
-		if mask := nullMask(f.Rep, 0); mask != 0 {
+		if mask := nullMask(f.Rep); mask != 0 {
 			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Nulls"), Value: intLit(int64(mask))})
 		}
 		props = append(props, p)
@@ -888,18 +892,10 @@ func (l *lowerer) objectDeclsWith(goName, name string, fields []typemap.Field, e
 }
 
 // nullMask returns the depths at which the absent values of a value of
-// representation r, itself at depth d, are null, as a bit mask (see
-// nullDepths and rt.Prop.Nulls).
-func nullMask(r typemap.Rep, d int) uint64 {
-	var mask uint64
-	if r.Absent().Kind() == typemap.KindNull {
-		mask |= 1 << d
-	}
-	switch r.Kind() {
-	case typemap.KindNullish:
-		mask |= nullMask(r.Elem(), d)
-	case typemap.KindArray:
-		mask |= nullMask(r.Elem(), d+1)
-	}
+// representation r are null, as a bit mask (see typemap.Rep.NullMask, and
+// rt.Prop.Nulls). The validator rejects printing a value that the mask
+// cannot describe.
+func nullMask(r typemap.Rep) uint64 {
+	mask, _ := r.NullMask()
 	return mask
 }

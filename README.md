@@ -50,11 +50,15 @@ narrowed with `instanceof`, created from literals, stored, passed,
 compared and printed as in Node.js; and mixed unions of primitives such as
 `string | number`, with `null` and `undefined` too, narrowed by `typeof` in
 `if` and `switch`, compared with `===`, converted to strings and printed as
-in Node.js, and `typeof` as an expression for every value), and the first
+in Node.js, and `typeof` as an expression for every value), and the first tasks
 of [`WSL-I-0006`](.vloom/WSL-I-0006.md) (tuples of a fixed number of
 elements, `readonly` and labelled ones included: literals, element reads and
 writes with a literal index, `length`, destructuring, arrays of tuples,
-identity and printing as in Node.js), to
+identity and printing as in Node.js; and `Map` and `Set`, with their
+readonly types: created empty or from an array, with `get`, `set`, `add`,
+`has`, `delete`, `clear`, `size`, `forEach` and the ES2025 methods of sets
+such as `union`, any key but a function, `null` or `undefined`, live
+iteration with `for…of`, and printing as in Node.js), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
@@ -206,7 +210,7 @@ listed here, each with a test that pins weasel's output.
   compares the name-and-message line and the error's properties, not the
   rest (see [Test corpus](#test-corpus)). Pinned by `TestRunUncaught` in
   `rtsrc/rt` and `TestErrors` in `internal/lower`.
-- **An uncaught error whose fields hold a function or an error.** For an
+- **An uncaught error whose fields weasel cannot print.** For an
   uncaught object of a subclass of `Error`, Node.js lists the object's own
   fields in braces after the stack trace, and weasel does too, exactly,
   when every field of its class (and of the classes in its hierarchy) can
@@ -218,7 +222,10 @@ listed here, each with a test that pins weasel's output.
   `[Function: name]` or `[Function (anonymous)]`, whose name depends on how
   the function value was created at run time (an arrow function in a field
   initializer is named after the field, one assigned with `this.f = …` is
-  anonymous), which Go function values do not carry. Standard output and
+  anonymous), which Go function values do not carry. The same holds for a
+  field with a map whose keys and values hold arrays that leave out
+  different values, `null` in the one and `undefined` in the other, such as
+  a `Map<(string | null)[], (string | undefined)[]>`. Standard output and
   the exit code are the same. Pinned by `TestErrorSubclassUnprintableFields`
   in `internal/lower`; the conformance harness reports such a program as
   `uncaught error differs`.

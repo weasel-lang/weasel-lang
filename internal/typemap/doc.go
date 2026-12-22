@@ -3,8 +3,8 @@
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
 // the error types (WSL-T-0015), data shapes (WSL-T-0031), classes
 // (WSL-T-0034), behavioural interfaces (WSL-T-0037), unions of object
-// types (WSL-T-0038), mixed unions of primitives (WSL-T-0039) and tuples
-// (WSL-T-0045).
+// types (WSL-T-0038), mixed unions of primitives (WSL-T-0039), tuples
+// (WSL-T-0045), and maps and sets (WSL-T-0046).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -14,6 +14,8 @@
 //	boolean, true, false                     bool
 //	string, string literal, template literal string (holding UTF-8)
 //	T[], Array<T>, readonly T[]              *rt.Array[T']
+//	Map<K, V>, ReadonlyMap<K, V>             *rt.Map[K', V'] (see Maps and sets)
+//	Set<T>, ReadonlySet<T>                   *rt.Set[T'] (see Maps and sets)
 //	T | undefined, T' a value representation rt.Opt[T']
 //	T | undefined, T' a reference            T', with nil for undefined
 //	T | null, T' a value representation      rt.Opt[T'], empty for null
@@ -35,7 +37,7 @@
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
-// func, *rt.Error, the *S of a data shape or a tuple, the *C of a class and the Go
+// *rt.Map, *rt.Set, func, *rt.Error, the *S of a data shape or a tuple, the *C of a class and the Go
 // interface of a behavioural interface. A mixed union of primitives (Go
 // any) is neither: it holds both absent values itself. The error types are those of the standard library
 // (lib.es5.d.ts and the later lib files that extend them), recognised by
@@ -152,6 +154,24 @@
 // representation of a tuple from its elements'. An empty tuple is not
 // supported: Go may give two variables of size zero the same address, so
 // it would have no identity.
+//
+// # Maps and sets
+//
+// Map<K, V> and Set<T> of the standard library, and their readonly types,
+// are recognised by the declarations of their symbol (collection.go,
+// CollectionName) and map to *rt.Map[K', V'] and *rt.Set[T']. The runtime
+// compares keys with Go's ==, so K and T may not be a function type, nor, so
+// far, include undefined or null. Rep.Equal is strict for them: two maps
+// have one representation only if their keys and values do, and the literal
+// types, the members of mixed unions and the absent values in these are
+// part of it, although the Go type may be the same. A map is mutable
+// through every type it is seen through, readonly types included (the
+// object behind them is shared), so a Map<"a", number> seen as a
+// Map<string, number> could be given a key "b" that code using the first
+// type rules out. Arrays inside K or V are compared as arrays are
+// (the hole of WSL-T-0044). Mapper.EntryOf is the tuple of a map's entries,
+// and Rep.NullMask what printing needs to know of the absent values inside
+// any representation.
 //
 // # Classes
 //

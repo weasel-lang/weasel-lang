@@ -1,6 +1,7 @@
 package typemap
 
 import (
+	"fmt"
 	"go/ast"
 	"strings"
 )
@@ -96,6 +97,11 @@ const (
 	// A reference. It is a kind of its own, apart from KindStruct, because a
 	// tuple is an array to JavaScript, not an object with named properties.
 	KindTuple
+	// KindMap is *rt.Map[Key, Elem], for Map<K, V> and ReadonlyMap<K, V>. A
+	// reference.
+	KindMap
+	// KindSet is *rt.Set[Elem], for Set<T> and ReadonlySet<T>. A reference.
+	KindSet
 )
 
 var kindNames = [...]string{
@@ -121,6 +127,8 @@ var kindNames = [...]string{
 	KindNever:           "never",
 	KindMixed:           "mixed",
 	KindTuple:           "tuple",
+	KindMap:             "map",
+	KindSet:             "set",
 }
 
 func (k Kind) String() string {
@@ -134,8 +142,8 @@ func (k Kind) String() string {
 // immutable values; compare them with Equal. The zero Rep is invalid.
 type Rep struct {
 	kind   Kind
-	elem   *Rep  // KindArray, KindOpt, KindNullish
-	params []Rep // KindFunc
+	elem   *Rep  // KindArray, KindOpt, KindNullish, KindMap (value), KindSet
+	params []Rep // KindFunc; KindMap: the key
 	result *Rep  // KindFunc; KindVoid for no result
 	// rest says the last parameter of a Func is a rest parameter.
 	rest bool
@@ -155,6 +163,10 @@ type Rep struct {
 	// mixed is the set of members of a KindMixed (see MixedOf). It is not
 	// part of the Go type.
 	mixed MixedMembers
+	// literals are the literal types of the key and the value of a KindMap,
+	// or of the value of a KindSet (see MapOf). They are not part of the Go
+	// type.
+	literals [2]string
 }
 
 // The representations without components.
@@ -217,6 +229,79 @@ func (r Rep) Members() MixedMembers { return r.mixed }
 
 // ArrayOf returns *rt.Array[elem].
 func ArrayOf(elem Rep) Rep { return Rep{kind: KindArray, elem: &elem} }
+
+// MapOf returns *rt.Map[key, value]. keyLiteral and valueLiteral are the
+// literal types of the key and the value, or "" (see Field.Literal). They
+// are part of the representation, as are the members of a mixed union and
+// the absent values of a reference in the key or the value: a map can be
+// written through each of its types, so a Map<"a" | "b", number> used as a
+// Map<string, number>, which TypeScript allows, could get a key that its
+// other type leaves out. Equal tells such maps apart, and rule 5 of
+// WSL-A-0003 rejects the assignment.
+func MapOf(key, value Rep, keyLiteral, valueLiteral string) Rep {
+	return Rep{kind: KindMap, params: []Rep{key}, elem: &value, literals: [2]string{keyLiteral, valueLiteral}}
+}
+
+// SetOf returns *rt.Set[value]; literal is the literal type of the value, or
+// "" (see MapOf).
+func SetOf(value Rep, literal string) Rep {
+	return Rep{kind: KindSet, elem: &value, literals: [2]string{literal}}
+}
+
+// Key returns the key of a Map, or the zero Rep for other kinds.
+func (r Rep) Key() Rep {
+	if r.kind != KindMap {
+		return Rep{}
+	}
+	return r.params[0]
+}
+
+// Elems returns the representations of the values that a value of an Array,
+// an Opt, a Nullish, a Map (its keys and its values) or a Set holds, or nil
+// for other kinds.
+func (r Rep) Elems() []Rep {
+	switch r.kind {
+	case KindArray, KindOpt, KindNullish, KindSet:
+		return []Rep{*r.elem}
+	case KindMap:
+		return []Rep{r.params[0], *r.elem}
+	}
+	return nil
+}
+
+// NullMask returns the depths at which the absent values in a value of
+// representation r are null, as a bit mask: bit 0 for r itself, bit 1 for
+// the elements of an array or a set and the keys and values of a map, and so
+// on, as the runtime needs it to print the value (rt.WithNulls). It reports
+// false if a map's keys and values need different marks at one depth (a
+// Map<(number | null)[], (number | undefined)[]>), which the mask cannot
+// say.
+func (r Rep) NullMask() (uint64, bool) {
+	nulls, undefineds, ok := r.absentMasks()
+	return nulls, ok && nulls&undefineds == 0
+}
+
+// absentMasks returns the depths at which r holds absent values that are
+// null and that are undefined, and whether NullMask can tell them apart.
+func (r Rep) absentMasks() (nulls, undefineds uint64, ok bool) {
+	ok = true
+	switch r.kind {
+	case KindArray, KindMap, KindSet:
+		for _, e := range r.Elems() {
+			n, u, k := e.absentMasks()
+			nulls, undefineds, ok = nulls|n<<1, undefineds|u<<1, ok && k
+		}
+	case KindNullish:
+		nulls, undefineds, ok = r.elem.absentMasks()
+	}
+	switch r.absent {
+	case KindNull:
+		nulls |= 1
+	case KindUndefined:
+		undefineds |= 1
+	}
+	return nulls, undefineds, ok && nulls&undefineds == 0
+}
 
 // OptOf returns rt.Opt[elem] for elem | undefined. elem must be a value
 // representation.
@@ -319,8 +404,8 @@ func (r Rep) Kind() Kind { return r.kind }
 // IsZero reports whether r is the zero (invalid) Rep.
 func (r Rep) IsZero() bool { return r.kind == KindInvalid }
 
-// Elem returns the element of an Array or the value of an Opt or a Nullish,
-// or the zero Rep for other kinds.
+// Elem returns the element of an Array, the value of an Opt, a Nullish, a
+// Map or a Set, or the zero Rep for other kinds.
 func (r Rep) Elem() Rep {
 	if r.elem == nil {
 		return Rep{}
@@ -342,12 +427,12 @@ func (r Rep) Result() Rep {
 
 // IsReference reports whether r is a reference representation, whose absent
 // value (undefined) is Go's nil: Array, Func, Error, Struct, Class, Iface,
-// Union and Tuple. A
+// Union, Tuple, Map and Set. A
 // T | undefined over a reference representation is represented by the
 // reference itself.
 func (r Rep) IsReference() bool {
 	switch r.kind {
-	case KindArray, KindFunc, KindError, KindStruct, KindClass, KindIface, KindUnion, KindTuple:
+	case KindArray, KindFunc, KindError, KindStruct, KindClass, KindIface, KindUnion, KindTuple, KindMap, KindSet:
 		return true
 	}
 	return false
@@ -393,7 +478,8 @@ func (r Rep) HasGoType() bool {
 // (...xs: number[]) => …, which are called differently). The absent value of a
 // reference is not compared: number[] and number[] | null are the same Go
 // value, and assignable to each other's slots in both directions as far as
-// Go is concerned.
+// Go is concerned. For a Map or a Set, everything in it is compared, literal
+// types, mixed members and absent values too (see MapOf).
 func (r Rep) Equal(o Rep) bool {
 	if r.kind != o.kind {
 		return false
@@ -403,6 +489,11 @@ func (r Rep) Equal(o Rep) bool {
 		return r.absent == o.absent && r.elem.Equal(*o.elem)
 	case KindArray, KindNullish:
 		return r.elem.Equal(*o.elem)
+	case KindMap, KindSet:
+		var a, b strings.Builder
+		r.present().key(&a)
+		o.present().key(&b)
+		return a.String() == b.String()
 	case KindStruct, KindTuple:
 		return r.shape == o.shape
 	case KindClass:
@@ -435,6 +526,10 @@ func (r Rep) GoType() ast.Expr {
 		return ast.NewIdent(r.kind.String())
 	case KindArray:
 		return &ast.StarExpr{X: runtimeType("Array", r.elem.GoType())}
+	case KindMap:
+		return &ast.StarExpr{X: runtimeType("Map", r.params[0].GoType(), r.elem.GoType())}
+	case KindSet:
+		return &ast.StarExpr{X: runtimeType("Set", r.elem.GoType())}
 	case KindError:
 		return &ast.StarExpr{X: &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent("Error")}}
 	case KindUnknown, KindMixed:
@@ -466,11 +561,12 @@ func (r Rep) GoType() ast.Expr {
 	return nil
 }
 
-func runtimeType(name string, arg ast.Expr) ast.Expr {
-	return &ast.IndexExpr{
-		X:     &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent(name)},
-		Index: arg,
+func runtimeType(name string, args ...ast.Expr) ast.Expr {
+	x := &ast.SelectorExpr{X: ast.NewIdent(RuntimePackage), Sel: ast.NewIdent(name)}
+	if len(args) == 1 {
+		return &ast.IndexExpr{X: x, Index: args[0]}
 	}
+	return &ast.IndexListExpr{X: x, Indices: args}
 }
 
 // String returns r's Go type as gofmt prints it, such as "*rt.Array[float64]"
@@ -504,6 +600,16 @@ func (r Rep) write(b *strings.Builder) {
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.write(b)
 		b.WriteString("]")
+	case KindMap:
+		b.WriteString("*" + RuntimePackage + ".Map[")
+		r.params[0].write(b)
+		b.WriteString(", ")
+		r.elem.write(b)
+		b.WriteString("]")
+	case KindSet:
+		b.WriteString("*" + RuntimePackage + ".Set[")
+		r.elem.write(b)
+		b.WriteString("]")
 	case KindOpt:
 		b.WriteString(RuntimePackage + ".Opt[")
 		r.elem.write(b)
@@ -533,6 +639,7 @@ func (r Rep) write(b *strings.Builder) {
 // Describe returns r as String does, followed by the absent value of each
 // Opt and absent-able reference in it in parentheses, such as
 // "rt.Opt[float64](null)" or "*rt.Array[rt.Opt[string](undefined)](null)",
+// with the literal types of a Map or a Set after it,
 // and with "..." before a rest parameter, as in
 // "func(float64, ...*rt.Array[float64])": for tests and internal error
 // messages.
@@ -564,6 +671,18 @@ func (r Rep) describe(b *strings.Builder) {
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.describe(b)
 		b.WriteString("]")
+	case KindMap:
+		b.WriteString("*" + RuntimePackage + ".Map[")
+		r.params[0].describe(b)
+		b.WriteString(", ")
+		r.elem.describe(b)
+		b.WriteString("]")
+		r.describeLiterals(b)
+	case KindSet:
+		b.WriteString("*" + RuntimePackage + ".Set[")
+		r.elem.describe(b)
+		b.WriteString("]")
+		r.describeLiterals(b)
 	case KindOpt:
 		b.WriteString(RuntimePackage + ".Opt[")
 		r.elem.describe(b)
@@ -593,5 +712,12 @@ func (r Rep) describe(b *strings.Builder) {
 	}
 	if r.absent != KindInvalid {
 		b.WriteString("(" + r.absent.String() + ")")
+	}
+}
+
+// describeLiterals writes the literal types of a Map or a Set.
+func (r Rep) describeLiterals(b *strings.Builder) {
+	if r.literals != [2]string{} {
+		fmt.Fprintf(b, "(%s)", strings.Trim(strings.Join(r.literals[:], ", "), ", "))
 	}
 }

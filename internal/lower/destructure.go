@@ -363,7 +363,10 @@ func (l *lowerer) destructureLiteral(p *pattern, lit *tsast.Node) []ast.Stmt {
 		case e.rest:
 			r := l.patternRep(e)
 			if r.Kind() != typemap.KindArray {
-				l.internal(e.node, "a rest element of representation %s", r.Describe())
+				// const [a, ...rest] = [1, 2]: rest is a tuple.
+				if rest, ok := l.restOf(e, vals[min(i, len(vals)):]); ok {
+					out = append(out, l.bind(e, func() value { return rest })...)
+				}
 				continue
 			}
 			var args []ast.Expr

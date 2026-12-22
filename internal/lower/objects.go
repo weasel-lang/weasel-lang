@@ -313,6 +313,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
 	}
+	if involvesCollection(from) || involvesCollection(to) {
+		l.collectionRule5(node, src, dst, from, to)
+		return
+	}
 	if involvesTuple(from) || involvesTuple(to) {
 		l.tupleRule5(node, src, dst, name, from, to)
 		return

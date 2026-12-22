@@ -169,7 +169,7 @@ func (v *validator) isMixed(t tsc.Type) bool {
 // isPrintable reports whether console.log prints a value of type t as the
 // runtime does: a type whose representation is a primitive, null or
 // undefined, one of these that may be null or undefined, an array of
-// printable elements or an object (a data shape, or a class instance,
+// printable elements, a map or a set of printable keys and values, or an object (a data shape, or a class instance,
 // whose private fields are not printed) of printable properties, either of
 // which may be null or undefined itself. A function or an error
 // inside an object is not printable: Node.js prints a function's name and
@@ -180,13 +180,25 @@ func (v *validator) isPrintable(t tsc.Type) bool {
 	return err == nil && v.inspectableRep(r, map[any]bool{})
 }
 
+// maskable reports whether the runtime can be told which of the absent
+// values in a value of representation r are null (see typemap.Rep.NullMask).
+func maskable(r typemap.Rep) bool {
+	_, ok := r.NullMask()
+	return ok
+}
+
 // inspectableRep reports whether r is printable (see isPrintable); seen
 // holds the shapes and classes being checked, which a recursive shape
 // meets again.
 func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 	switch r.Kind() {
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
-		return v.inspectableRep(r.Elem(), seen)
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+		for _, e := range r.Elems() {
+			if !v.inspectableRep(e, seen) {
+				return false
+			}
+		}
+		return maskable(r)
 	case typemap.KindStruct:
 		s := r.Shape()
 		if seen[s] {

@@ -382,6 +382,28 @@
 // where an array, or a tuple of another struct, is expected is rejected
 // (tupleRule5).
 //
+// # Maps and sets
+//
+// Maps and sets (collections.go, WSL-T-0046) are rt.Map and rt.Set, whose
+// methods are those of JavaScript:
+//
+//	new Map([["a", 1]])          rt.MapOf[string, float64](rt.Entry[string, float64]{Key: "a", Value: 1})
+//	new Set(xs)                  rt.NewSet[float64](xs.Spread()...)
+//	m.get(k) ?? 0                m.Get(k).ValueOr(0)
+//	for (const [k, v] of m)      for k, v := range m.Entries()
+//
+// new Map(…) and new Set(…) build the map or set that their context expects,
+// if there is one, and else that of their own type; no one else has seen the
+// new object, so it need not have the narrower type that tsc infers from the
+// argument. After that nothing converts it: a map or set where one with
+// other types of keys or values is expected is rejected (collectionRule5).
+// The result of get is converted as an element read is (narrowElement). A
+// loop over a map builds the entry, a tuple, only if its variable is not a
+// pattern; the iterators are live, so a loop needs no other care when its
+// body changes the map. The receiver and the arguments of a method are
+// evaluated in order (operands); size is a call, which that ordering
+// already covers.
+//
 // # Classes
 //
 // A class (classes.go, WSL-T-0034), declared at the top level, is the Go

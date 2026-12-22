@@ -162,11 +162,25 @@ var mapCases = []struct {
 	{ts: "Error[]", want: "*rt.Array[*rt.Error]"},
 	{ts: "(e: Error, m?: string) => TypeError", want: "func(*rt.Error, rt.Opt[string]) *rt.Error"},
 
+	// Map, Set, ReadonlyMap and ReadonlySet; literal types are part of them
+	{ts: "Map<string, number>", want: "*rt.Map[string, float64]", desc: "*rt.Map[string, float64]"},
+	{ts: "ReadonlyMap<string, number> | undefined", want: "*rt.Map[string, float64]", desc: "*rt.Map[string, float64](undefined)"},
+	{ts: "Set<string | number>", want: "*rt.Set[any]", desc: "*rt.Set[any(number|string)]"},
+	{ts: "ReadonlySet<number[]>[]", want: "*rt.Array[*rt.Set[*rt.Array[float64]]]"},
+	{ts: "Map<Point, Map<boolean, string | null>>", want: "*rt.Map[*Obj_x_y, *rt.Map[bool, rt.Opt[string]]]"},
+	{ts: `Map<"a" | "b", 1 | undefined>`, want: "*rt.Map[string, rt.Opt[float64]]", desc: `*rt.Map[string, rt.Opt[float64](undefined)]("a" | "b", 1)`},
+	{ts: "Map<string, () => void>", want: "*rt.Map[string, func()]"},
+	{ts: "Map<() => void, number>", err: "Type 'Map<() => void, number>' is not supported yet: the keys of a Map may not be '() => void': weasel-ts cannot compare functions, whose Go values have no identity."},
+	{ts: "Set<string | undefined>", err: "Type 'Set<string | undefined>' is not supported yet: the values of a Set may not be 'string | undefined': keys that may be undefined or null are not supported yet."},
+	{ts: "Set<number[] | null>", err: "Type 'Set<number[] | null>' is not supported yet: the values of a Set may not be 'number[] | null': keys that may be undefined or null are not supported yet."},
+	{ts: "Map<string | number | undefined, 1>", err: "Type 'Map<string | number | undefined, 1>' is not supported yet: the keys of a Map may not be 'string | number | undefined': keys that may be undefined or null are not supported yet."},
+	{ts: "Map<string, unknown>", err: "Type 'Map<string, unknown>' is not supported yet because of 'unknown': 'unknown' is supported only as the type of a catch binding."},
+
 	// outside the slice
 	{ts: "null", err: "Type 'null' is not supported yet: 'null' is supported only in a union 'T | null'."},
 	{ts: "null | undefined", err: "Type 'null | undefined' is not supported yet."},
 	{ts: "string | number | null", want: "any", desc: "any(number|string|null)"},
-	{ts: "Map<string, number> | null", err: "Type 'Map<string, number> | null' is not supported yet because of 'Map<string, number>'."},
+	{ts: "WeakMap<object, number> | null", err: "Type 'WeakMap<object, number> | null' is not supported yet because of 'WeakMap<object, number>'."},
 	{ts: "unknown", err: "Type 'unknown' is not supported yet: 'unknown' is supported only as the type of a catch binding."},
 	{ts: "unknown[]", err: "Type 'unknown[]' is not supported yet because of 'unknown': 'unknown' is supported only as the type of a catch binding."},
 	{ts: "any", err: "Type 'any' is not supported yet."},
@@ -198,9 +212,9 @@ var mapCases = []struct {
 	{ts: "{ m(): void; m(x: number): void }", err: "Type '{ m(): void; m(x: number): void; }' is not supported yet: the method 'm' has overloads, which are not supported yet."},
 	{ts: "{ get a(): number }", err: "Type '{ readonly a: number; }' is not supported yet: the member 'a' is not supported yet: a data shape has only properties."},
 	{ts: "{ [k: string]: number }", err: "Type '{ [k: string]: number; }' is not supported yet."},
-	{ts: "{ a: Map<string, number> }", err: "Type '{ a: Map<string, number>; }' is not supported yet because of 'Map<string, number>'."},
-	{ts: "Map<string, number>", err: "Type 'Map<string, number>' is not supported yet."},
-	{ts: "Map<string, number>[]", err: "Type 'Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
+	{ts: "{ a: WeakMap<object, number> }", err: "Type '{ a: WeakMap<object, number>; }' is not supported yet because of 'WeakMap<object, number>'."},
+	{ts: "WeakMap<object, number>", err: "Type 'WeakMap<object, number>' is not supported yet."},
+	{ts: "WeakMap<object, number>[]", err: "Type 'WeakMap<object, number>[]' is not supported yet because of 'WeakMap<object, number>'."},
 	{ts: "Error | string", parts: []string{"Type '", "Error", "string", "' is not supported yet: a union of primitive types with object types, arrays or functions is not supported yet"}},
 	{ts: "string | number[]", err: "Type 'string | number[]' is not supported yet: a union of primitive types with object types, arrays or functions is not supported yet; only unions of numbers, strings and booleans (and their literal types) may mix types."},
 	{ts: "Point | number", parts: []string{"Type '", "Point", "number", "' is not supported yet: a union of primitive types with object types"}},
@@ -236,7 +250,7 @@ var mapCases = []struct {
 	{ts: "{ (): void; p: number }", err: "Type '{ (): void; p: number; }' is not supported yet."},
 	{ts: "new () => object", err: "Type 'new () => object' is not supported yet."},
 	{ts: "(p: Point) => Point", want: "func(*Obj_x_y) *Obj_x_y"},
-	{ts: "() => Map<string, number>[]", err: "Type '() => Map<string, number>[]' is not supported yet because of 'Map<string, number>'."},
+	{ts: "() => WeakMap<object, number>[]", err: "Type '() => WeakMap<object, number>[]' is not supported yet because of 'WeakMap<object, number>'."},
 	{ts: "(x: void) => void", err: "Type '(x: void) => void' is not supported yet because of 'void': 'void' is supported only as the return type of a function."},
 }
 
@@ -823,7 +837,7 @@ declare const u: undefined;
 declare const a: number[];
 declare const ao: number[] | undefined;
 declare const str: string;
-declare const m: Map<string, number>;
+declare const m: WeakMap<object, number>;
 `)
 	mp := typemap.New(p.Checker())
 	ty := func(name string) tsc.Type { return declaredType(t, p, name) }
@@ -1612,5 +1626,64 @@ declare const data: { V0: string; V1: number };
 		if c.r.String() != c.name || strings.Join(got, "; ") != c.want {
 			t.Errorf("%s: %s, want %s: %s", c.r, strings.Join(got, "; "), c.name, c.want)
 		}
+	}
+}
+
+// TestCollections checks when two maps or sets have one representation (only
+// when their keys and values do, literal types and absent values included),
+// the entries of a map, and the depths of null values.
+func TestCollections(t *testing.T) {
+	p := load(t, `export {};
+declare const a: Map<string, number>;
+declare const b: ReadonlyMap<string, number>;
+declare const literal: Map<"a" | "b", number>;
+declare const literal2: Map<"b" | "a", number>;
+declare const maybe: Map<string, number | undefined>;
+declare const nullable: Map<string, number | null>;
+declare const arr: Map<string, number[]>;
+declare const arrOrNull: Map<string, number[] | null>;
+declare const mixed: Set<string | number>;
+declare const mixed2: Set<string | boolean>;
+declare const entry: [string, number];
+declare const literalEntry: ["a" | "b", number];
+declare const deep: Map<string, Set<(string | null)[]> | undefined> | null;
+declare const conflict: Map<(string | null)[], (string | undefined)[]>;
+`)
+	m := typemap.New(p.Checker())
+	of := func(name string) typemap.Rep {
+		t.Helper()
+		r, err := m.Of(declaredType(t, p, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r
+	}
+	for _, tc := range []struct {
+		a, b string
+		same bool
+	}{
+		{"a", "b", true}, {"literal", "literal2", true}, {"a", "literal", false}, {"a", "maybe", false}, {"maybe", "nullable", false},
+		{"arr", "arrOrNull", false}, {"mixed", "mixed2", false}, {"a", "mixed", false},
+	} {
+		x, y := of(tc.a), of(tc.b)
+		if x.Equal(y) != tc.same || y.Equal(x) != tc.same {
+			t.Errorf("%s and %s: Equal = %t, want %t", x.Describe(), y.Describe(), x.Equal(y), tc.same)
+		}
+		if _, ok := typemap.Convert(x, y); ok != tc.same {
+			t.Errorf("%s converts to %s: %t, want %t", x.Describe(), y.Describe(), ok, tc.same)
+		}
+	}
+	for name, entry := range map[string]string{"a": "entry", "literal": "literalEntry"} {
+		if got, want := m.EntryOf(of(name)), of(entry); !got.Equal(want) {
+			t.Errorf("the entries of %s are %s, want %s", name, got.Describe(), want.Describe())
+		}
+	}
+	for name, want := range map[string]uint64{"a": 0, "maybe": 0, "nullable": 0b10, "deep": 0b1001} {
+		if got, ok := of(name).NullMask(); !ok || got != want {
+			t.Errorf("%s: NullMask = %b, %t, want %b", name, got, ok, want)
+		}
+	}
+	if mask, ok := of("conflict").NullMask(); ok {
+		t.Errorf("conflict: NullMask = %b, want none", mask)
 	}
 }

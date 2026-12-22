@@ -11,13 +11,13 @@ import (
 // Diagnostic turns it into a WSL2001 diagnostic at a use site.
 type Unsupported struct {
 	// Subject is what was being mapped, as tsc writes it: a type such as
-	// "Map<string, number>[]", or for SignatureOf a signature such as
+	// "WeakMap<object, number>[]", or for SignatureOf a signature such as
 	// "(x?: number) => void".
 	Subject string
 	// IsSignature reports whether Subject is a signature rather than a type.
 	IsSignature bool
 	// Part is the type within Subject that has no representation, such as
-	// "Map<string, number>", or "" if that is Subject itself.
+	// "WeakMap<object, number>", or "" if that is Subject itself.
 	Part string
 	// Reason says why, when there is more to say than "not supported yet",
 	// such as "optional parameters are not supported yet". It may be "".
@@ -25,8 +25,8 @@ type Unsupported struct {
 }
 
 // Error returns the diagnostic message, such as
-// "Type 'Map<string, number>[]' is not supported yet because of
-// 'Map<string, number>'.".
+// "Type 'WeakMap<object, number>[]' is not supported yet because of
+// 'WeakMap<object, number>'.".
 func (u *Unsupported) Error() string {
 	what := "Type"
 	if u.IsSignature {
@@ -403,9 +403,9 @@ func mixedMembers(ts []tsc.Type) (MixedMembers, bool) {
 	return s, s != MixedNumber && s != MixedString && s != MixedBoolean
 }
 
-// object maps arrays, tuples (see tuple), function types, the error types of ErrorName, the
+// object maps arrays, tuples (see tuple), maps and sets (see collection), function types, the error types of ErrorName, the
 // program's classes, behavioural interfaces (see iface) and data shapes
-// (see shape); every other object type (Map, Date, …) is not supported
+// (see shape); every other object type (WeakMap, Date, …) is not supported
 // yet.
 func (m *Mapper) object(t tsc.Type) result {
 	if IsErrorType(t) {
@@ -426,6 +426,9 @@ func (m *Mapper) object(t tsc.Type) result {
 	}
 	if m.c.IsTupleType(t) {
 		return m.tuple(t)
+	}
+	if name, ok := CollectionName(t.Symbol()); ok {
+		return m.collection(t, name)
 	}
 	if IsBehavioural(m.c, t) {
 		return m.iface(t)

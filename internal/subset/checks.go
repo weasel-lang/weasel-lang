@@ -272,6 +272,8 @@ func (v *validator) condition(e *ast.Node) {
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an array is always truthy, even when it is empty, so the condition would always hold. Test its length instead, as in 'xs.length > 0'.", v.str(t))
 	case v.isFunction(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
+	case v.isCollection(t):
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a Map or a Set is always truthy, even when it is empty, so the condition would always hold. Test its size instead, as in 'm.size > 0'.", v.str(t))
 	case v.isErrorValue(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an error is always truthy, so the condition would always hold.", v.str(t))
 	case v.isShape(t) || v.isClassInstance(t) || v.isIface(t) || v.isUnion(t):
@@ -297,7 +299,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined, typemap.KindMixed:
 		return true
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet:
 		return hasNullish(t)
 	}
 	return false
@@ -447,7 +449,7 @@ func (v *validator) leftFits(left *ast.Node, t tsc.Type, or bool) bool {
 }
 
 // forOfStatement allows for (const x of xs) and for (let x of xs) over an
-// array or a string (whose code points it yields, as strings).
+// array, a string (whose code points it yields, as strings), a map or a set.
 func (v *validator) forOfStatement(n *ast.Node) bool {
 	s := n.AsForInOrOfStatement()
 	if s.AwaitModifier != nil {
@@ -456,10 +458,13 @@ func (v *validator) forOfStatement(n *ast.Node) bool {
 	if s.Initializer.Kind != ast.KindVariableDeclarationList {
 		return v.reject(s.Initializer, "A 'for…of' loop that assigns an existing variable is not supported yet: declare the loop variable with 'const' or 'let'.")
 	}
-	if t := v.typeOf(s.Expression); v.isTuple(t) {
+	if t := v.typeOf(s.Expression); typemap.IsCollectionType(t) && !v.mappable(t) {
+		v.checkType(s.Expression, nil, "the value", t, false, false)
+		return false
+	} else if v.isTuple(t) {
 		return v.reject(s.Expression, "A 'for…of' loop over a tuple of type '%s' is not supported yet: %s.", v.str(t), tupleAdvice)
-	} else if !v.isArray(t) && !v.isString(t) && !v.anyIn(t) {
-		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays and strings can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
+	} else if !v.isArray(t) && !v.isString(t) && !v.isCollection(t) && !v.anyIn(t) && !v.isIteratorCall(s.Expression) {
+		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays, strings, maps and sets can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
 	}
 	return true
 }
@@ -780,6 +785,8 @@ func (v *validator) binary(n *ast.Node) bool {
 			v.report(diag.UnsupportedSyntax, n, "Comparing an object of type '%s' with one of type '%s' is not supported: weasel-ts represents each data shape and each class by a Go struct of its own, and an object can only ever have one, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case (v.isTuple(lt) || v.isTuple(rt)) && !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported: weasel-ts represents each tuple structure by a Go struct of its own, and a tuple can only ever have one, so they are never the same tuple (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
+		case (v.isCollection(lt) || v.isCollection(rt)) && !v.samePresent(lt, rt):
+			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported: weasel-ts keeps maps and sets with different types of keys or values apart, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
 		}
@@ -871,7 +878,7 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 
 // call allows calls of the program's own functions, of console.log and
 // console.error (with primitive arguments, not errors: msgPrintError), of the array methods (see
-// arrayCall), of the string methods (see stringCall) and of the library
+// arrayCall), of the methods of maps and sets (see collectionCall), of the string methods (see stringCall) and of the library
 // functions for numbers (see numberLibraryCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
 // of a library function and a library member are reported there, and a call
@@ -889,6 +896,10 @@ func (v *validator) call(n *ast.Node) bool {
 	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
 		v.isString(v.receiverType(callee)) && stringMethods[callee.Name().Text()] {
 		return v.stringCall(n, callee.Name().Text())
+	}
+	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && v.isCollection(v.receiverType(callee)) &&
+		collectionMethod(v.receiverType(callee), callee.Name().Text()) {
+		return v.collectionCall(n, callee.Name().Text())
 	}
 	if ok, handled := v.numberLibraryCall(n, ast.SkipParentheses(n.Expression())); handled {
 		return ok
@@ -914,6 +925,8 @@ func (v *validator) call(n *ast.Node) bool {
 		if t := v.typeOf(e); v.holdsError(t) {
 			v.report(diag.UnsupportedLibrary, e, msgPrintError, v.str(t))
 		} else if v.reportUnprintableIface(e, t) {
+		} else if r, err := v.m.ValueOf(t); err == nil && !maskable(r) {
+			v.report(diag.UnsupportedLibrary, e, "Printing a value of type '%s' is not supported yet: the arrays in its keys and in its values leave out different values, one null and the other undefined, which weasel-ts cannot tell apart when it prints them. Print the keys and the values separately.", v.str(t))
 		} else if !v.isPrintable(t) && !v.anyIn(t) {
 			v.report(diag.UnsupportedLibrary, e, "Printing a value of type '%s' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays and objects of these (not functions or errors inside them).", v.str(t))
 		}
@@ -932,7 +945,8 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 }
 
 // propertyAccess allows .length on arrays and tuples, the array methods of
-// arrayMethods (as callees, see arrayCall), the string methods of
+// arrayMethods (as callees, see arrayCall), size and the methods of maps and
+// sets (see collectionMember), the string methods of
 // stringMethods (as callees, see stringMember and stringCall), toString
 // and toFixed on numbers and toString on booleans (see primitiveMember),
 // the members of Math and Number of numbers.go (see mathMember and
@@ -1009,6 +1023,10 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 		return false
 	case v.isTuple(t):
 		if !v.tupleMember(n, t, member) {
+			return false
+		}
+	case v.isCollection(t):
+		if !v.collectionMember(n, t, member) {
 			return false
 		}
 	case v.isError(t):
@@ -1126,8 +1144,8 @@ func isPatternDefault(n *ast.Node) bool {
 
 // --- Types ---
 
-// typeReference allows Array<T>, Error, TypeError and RangeError of the
-// standard library, and the interfaces and type aliases the program
+// typeReference allows Array<T>, Error, TypeError, RangeError, Map<K, V>,
+// Set<T>, ReadonlyMap<K, V> and ReadonlySet<T> of the standard library, and the interfaces and type aliases the program
 // declares. A reference to a declared type that has no representation is
 // not reported: the declaration is (see interfaceDeclaration and
 // typeAliasDeclaration); one to a type that has one is checked where it
@@ -1148,6 +1166,9 @@ func (v *validator) typeReference(n *ast.Node) bool {
 		if r.TypeName.Text() == "Array" && len(n.TypeArguments()) == 1 {
 			v.walkAll(n.TypeArguments())
 			return false
+		}
+		if _, ok := typemap.CollectionName(s); ok {
+			return v.collectionType(n)
 		}
 	}
 	v.report(diag.UnsupportedType, n, "Type '%s' is not supported yet.", scanner.GetTextOfNode(n))

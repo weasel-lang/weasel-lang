@@ -22,7 +22,7 @@ function fail(kind: number): void {
 }
 fail(0);
 new Date();
-new Map<string, number>();
+new WeakMap<object, number>();
 new SyntaxError("s");
 const called = Error("no new");
 const withCause = new Error("m", { cause: called });

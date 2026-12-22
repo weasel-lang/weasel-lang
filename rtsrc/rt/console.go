@@ -85,7 +85,7 @@ func format(args []any) string {
 				switch v := args[a].(type) {
 				case float64:
 					s = inspectNumber(v)
-				case jsArray, jsObject:
+				case jsArray, jsObject, jsCollection:
 					s = inspectDepthZero(v)
 				default:
 					s = toJSString(v)
@@ -155,6 +155,8 @@ func toJSString(v any) string {
 		return arrayToString(v)
 	case jsObject:
 		return "[object Object]"
+	case jsCollection:
+		return "[object " + v.c.jsKind() + "]"
 	case string:
 		return v
 	case float64:
@@ -176,7 +178,7 @@ func toNumber(v any) float64 {
 		return 0
 	case jsArray:
 		return StringToNumber(arrayToString(v))
-	case jsObject:
+	case jsObject, jsCollection:
 		return math.NaN()
 	case float64:
 		return v
@@ -450,6 +452,9 @@ func (w *jsonWriter) value(v any) bool {
 		}
 		w.b.WriteByte('}')
 		w.stack = w.stack[:len(w.stack)-1]
+	case jsCollection:
+		// A Map or a Set has no enumerable properties.
+		w.b.WriteString("{}")
 	default:
 		badArg(v)
 	}

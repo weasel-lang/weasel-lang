@@ -15,7 +15,7 @@ import (
 
 // WithNulls marks the absent values at the given depths of v as null, for
 // printing: depth 0 is v itself, 1 its elements, 2 their elements, and so
-// on. An empty Opt and a nil array stand for undefined or for null, as the
+// on; the keys and the values of a Map are both at the next depth. An empty Opt and a nil array stand for undefined or for null, as the
 // TypeScript type they represent says; generated code wraps a console
 // argument whose type has null where its representation has an Opt or a
 // reference. A Nullish knows which absent value it holds and needs no mark.
@@ -58,8 +58,27 @@ func (a jsArray) elem(i int) any {
 	return toJS(a.a.jsElem(i), a.nulls, a.depth+1)
 }
 
+// collection is implemented by every *Map and *Set instantiation.
+type collection interface {
+	isNil() bool
+	jsKind() string // "Map" or "Set"
+	jsSize() int
+	// jsEntries calls yield for each entry in order, with a Set's value as
+	// k, until yield returns false.
+	jsEntries(yield func(k, v any) bool)
+}
+
+// jsCollection is a Map or a Set as a JavaScript value: its keys and values,
+// both at depth depth+1, are converted by toJS when they are read.
+type jsCollection struct {
+	c     collection
+	nulls uint64
+	depth int
+}
+
 // jsValue returns the JavaScript value that a console argument stands for:
-// a float64, string or bool, Undefined, Null, a jsArray or a jsObject.
+// a float64, string or bool, Undefined, Null, a jsArray, a jsCollection or a
+// jsObject.
 func jsValue(v any) any {
 	if w, ok := v.(withNulls); ok {
 		return toJS(w.v, w.mask, 0)
@@ -94,6 +113,11 @@ func toJS(v any, nulls uint64, depth int) any {
 			return absent()
 		}
 		return jsArray{a: x, nulls: nulls, depth: depth}
+	case collection:
+		if x.isNil() {
+			return absent()
+		}
+		return jsCollection{c: x, nulls: nulls, depth: depth}
 	case SelfObject:
 		// A class's object seen as one of its base classes: the object as
 		// its own class, the most-derived (see SelfObject).
@@ -172,6 +196,11 @@ func (c *inspector) value(v any, recurseTimes int) string {
 			return s
 		}
 		return c.array(v, recurseTimes)
+	case jsCollection:
+		if s, ok := c.circularRef(v.c); ok {
+			return s
+		}
+		return c.collection(v, recurseTimes)
 	case jsObject:
 		if s, ok := c.circularRef(v.o); ok {
 			return s
@@ -249,11 +278,7 @@ func (c *inspector) array(a jsArray, recurseTimes int) string {
 		c.indentation -= 2
 	}
 	if remaining := n - shown; remaining > 0 {
-		s := "... " + strconv.Itoa(remaining) + " more item"
-		if remaining > 1 {
-			s += "s"
-		}
-		output = append(output, s)
+		output = append(output, remainingText(remaining))
 	}
 	if c.showHidden {
 		output = append(output, "[length]: "+inspectNumber(float64(n)))
@@ -261,6 +286,49 @@ func (c *inspector) array(a jsArray, recurseTimes int) string {
 	base := c.ref(a.a)
 	c.seen = c.seen[:len(c.seen)-1]
 	return c.reduceToSingleString(output, base, "[", "]", &a, recurseTimes)
+}
+
+// remainingText is the entry for the n elements or entries that are not
+// shown.
+func remainingText(n int) string {
+	s := "... " + strconv.Itoa(n) + " more item"
+	if n > 1 {
+		s += "s"
+	}
+	return s
+}
+
+// collection formats a Map or a Set (formatRaw with formatMap or formatSet).
+func (c *inspector) collection(v jsCollection, recurseTimes int) string {
+	n, kind := v.c.jsSize(), v.c.jsKind()
+	brace := kind + "(" + strconv.Itoa(n) + ") {"
+	if n == 0 {
+		return brace + "}"
+	}
+	if recurseTimes > c.depth {
+		return "[" + kind + "]"
+	}
+	recurseTimes++
+	c.seen = append(c.seen, v.c)
+	c.currentDepth = recurseTimes
+	output := make([]string, 0, min(n, inspectMaxArrayLength+1))
+	c.indentation += 2
+	v.c.jsEntries(func(key, val any) bool {
+		if len(output) == inspectMaxArrayLength {
+			output = append(output, remainingText(n-inspectMaxArrayLength))
+			return false
+		}
+		s := c.value(toJS(key, v.nulls, v.depth+1), recurseTimes)
+		if kind == "Map" {
+			s += " => " + c.value(toJS(val, v.nulls, v.depth+1), recurseTimes)
+		}
+		output = append(output, s)
+		return true
+	})
+	c.indentation -= 2
+	base := c.ref(v.c)
+	c.seen = c.seen[:len(c.seen)-1]
+	return c.reduceToSingleString(output, base, brace, "}", nil, recurseTimes)
 }
 
 // object formats an object (formatRaw, formatProperty): its properties in
@@ -345,8 +413,8 @@ func isKeyIdentifier(name string) bool {
 	return true
 }
 
-// reduceToSingleString lays out the entries of an array (a is the array)
-// or of an object (a is nil) between the braces open and close, after base
+// reduceToSingleString lays out the entries of an array (a is the array),
+// or of an object, a Map or a Set (a is nil), between the braces open and close, after base
 // (a <ref *n>) if it is not "": on one line, if they fit and are not
 // nested too deep, else one entry (or one group of an array's entries) per
 // line.

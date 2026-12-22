@@ -261,7 +261,17 @@ func (c *Class) GoDecl() *ast.GenDecl {
 	for _, f := range c.fields[c.own:] {
 		st.Fields.List = append(st.Fields.List, &ast.Field{Names: []*ast.Ident{ast.NewIdent(f.GoName)}, Type: f.Rep.GoType()})
 	}
+	keepIdentity(st)
 	return &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{&ast.TypeSpec{Name: ast.NewIdent(c.GoName()), Type: st}}}
+}
+
+// keepIdentity gives the struct st of objects without fields a blank one:
+// Go may give two variables of size zero the same address, and an object's
+// address is its identity (for === and as a key of a Map or a Set).
+func keepIdentity(st *ast.StructType) {
+	if len(st.Fields.List) == 0 {
+		st.Fields.List = []*ast.Field{{Names: []*ast.Ident{ast.NewIdent("_")}, Type: ast.NewIdent("byte")}}
+	}
 }
 
 // Class returns the class of a Class representation, or nil for other

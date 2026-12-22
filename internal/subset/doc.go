@@ -131,6 +131,20 @@
 //     for…of over a tuple and spreading one are WSL2002. Assigning a tuple
 //     to an array type, or to a tuple type of another structure (WSL-A-0003
 //     rule 5), is reported by the lowering (WSL2002);
+//   - maps and sets (collections.go, WSL-T-0046): Map, Set, ReadonlyMap and
+//     ReadonlySet of the standard library; keys that are functions or may be
+//     undefined or null are WSL2001. new Map and new Set take nothing, null,
+//     undefined or an array (of tuples of two elements for a map); a new
+//     Map() needs type arguments or a context that gives its type. The
+//     methods get, set, add, has, delete, clear and forEach (without
+//     thisArg), size, and the ES2025 methods of sets, whose argument must be
+//     a set with values of the same representation; methods only called,
+//     not as values. for…of iterates them. Their iterators (keys, values,
+//     entries), spreading and destructuring them, and building one from
+//     another iterable are not supported yet (WSL-T-0047), nor are extending
+//     Map or Set and instanceof with them. A condition on a map or set that
+//     cannot be absent is WSL2002. Assigning one to a map or set type with
+//     different keys or values is reported by the lowering (WSL2002);
 //   - classes (classes.go, WSL-T-0034): class declarations at the top
 //     level of the file (not in a function or block, WSL2002), named, not
 //     generic, extending at most a class the program declares or Error,

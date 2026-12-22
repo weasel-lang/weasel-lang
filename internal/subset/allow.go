@@ -64,8 +64,8 @@ func init() {
 		ast.KindBinaryExpression:         {conformance: "arith.wsl.ts compare.wsl.ts equality.wsl.ts logic.wsl.ts logical_operands.wsl.ts assign.wsl.ts strings.wsl.ts string_compare.wsl.ts", check: (*validator).binary},
 		ast.KindPrefixUnaryExpression:    {conformance: "arith.wsl.ts logic.wsl.ts truthiness.wsl.ts assign.wsl.ts", check: (*validator).prefixUnary},
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.wsl.ts", check: (*validator).postfixUnary},
-		ast.KindCallExpression:           {conformance: "functions.wsl.ts closures.wsl.ts console.wsl.ts console_arrays.wsl.ts arrays.wsl.ts null.wsl.ts parameters.wsl.ts spread.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts", check: (*validator).call},
-		ast.KindPropertyAccessExpression: {conformance: "arrays.wsl.ts console.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts errors.wsl.ts objects.wsl.ts classes.wsl.ts class_statics.wsl.ts class_private.wsl.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), message and name of errors, the properties of data shapes, and the members of classes
+		ast.KindCallExpression:           {conformance: "functions.wsl.ts closures.wsl.ts console.wsl.ts console_arrays.wsl.ts arrays.wsl.ts null.wsl.ts parameters.wsl.ts spread.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts maps.wsl.ts map_order.wsl.ts sets.wsl.ts set_methods.wsl.ts", check: (*validator).call},
+		ast.KindPropertyAccessExpression: {conformance: "arrays.wsl.ts console.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts errors.wsl.ts objects.wsl.ts classes.wsl.ts class_statics.wsl.ts class_private.wsl.ts maps.wsl.ts sets.wsl.ts set_methods.wsl.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), message and name of errors, the properties of data shapes, the members of classes, and size and the methods of maps and sets (see collections.go)
 		ast.KindElementAccessExpression:  {conformance: "arrays.wsl.ts tuples.wsl.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.wsl.ts spread.wsl.ts tuples.wsl.ts tuple_order.wsl.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.wsl.ts math.wsl.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
@@ -109,7 +109,7 @@ func init() {
 
 		// The conditional operator, with a condition tested for truthiness,
 		// and '??' on a value that may be undefined.
-		ast.KindNewExpression:         {conformance: "errors.wsl.ts uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts classes.wsl.ts error_subclass.wsl.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError, and of the program's classes
+		ast.KindNewExpression:         {conformance: "errors.wsl.ts uncaught_toplevel.wsl.ts uncaught_nested.wsl.ts uncaught_closure.wsl.ts uncaught_empty.wsl.ts classes.wsl.ts error_subclass.wsl.ts maps.wsl.ts map_order.wsl.ts sets.wsl.ts", check: (*validator).newExpression}, // of Error, TypeError and RangeError, of the program's classes, and of Map and Set (see newCollection)
 		ast.KindConditionalExpression: {conformance: "conditional.wsl.ts truthiness.wsl.ts", check: (*validator).conditional},
 		ast.KindQuestionToken:         {conformance: "conditional.wsl.ts"},
 		ast.KindColonToken:            {conformance: "conditional.wsl.ts"},
@@ -126,7 +126,7 @@ func init() {
 
 		// typeof as an expression, of a value of any representation (see
 		// typeofExpression). typeof in a type position stays rejected.
-		ast.KindTypeOfExpression: {conformance: "typeof.wsl.ts union_mixed.wsl.ts", check: (*validator).typeofExpression},
+		ast.KindTypeOfExpression: {conformance: "typeof.wsl.ts union_mixed.wsl.ts maps.wsl.ts", check: (*validator).typeofExpression},
 
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
@@ -152,7 +152,7 @@ func init() {
 		ast.KindIfStatement:             {conformance: "control_flow.wsl.ts truthiness.wsl.ts", check: (*validator).ifStatement},
 		ast.KindWhileStatement:          {conformance: "control_flow.wsl.ts truthiness.wsl.ts", check: (*validator).whileStatement},
 		ast.KindForStatement:            {conformance: "control_flow.wsl.ts truthiness.wsl.ts", check: (*validator).forStatement},
-		ast.KindForOfStatement:          {conformance: "for_of.wsl.ts sum.wsl.ts string_for_of.wsl.ts", check: (*validator).forOfStatement},
+		ast.KindForOfStatement:          {conformance: "for_of.wsl.ts sum.wsl.ts string_for_of.wsl.ts map_iterate.wsl.ts sets.wsl.ts", check: (*validator).forOfStatement},
 		ast.KindDoStatement:             {conformance: "do_while.wsl.ts labels.wsl.ts truthiness.wsl.ts", check: (*validator).doStatement},
 		ast.KindLabeledStatement:        {conformance: "labels.wsl.ts switch.wsl.ts", check: (*validator).labeledStatement},
 		ast.KindBreakStatement:          {conformance: "control_flow.wsl.ts labels.wsl.ts switch.wsl.ts try_finally.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts", check: (*validator).jump},
@@ -187,8 +187,8 @@ func init() {
 		ast.KindArrayType:         {conformance: "arrays.wsl.ts types.wsl.ts"},
 		ast.KindTupleType:         {conformance: "tuples.wsl.ts tuple_print.wsl.ts", check: (*validator).tupleType}, // of a fixed number of elements (see tuples.go)
 		ast.KindNamedTupleMember:  {conformance: "tuples.wsl.ts", check: (*validator).namedTupleMember},
-		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                // readonly T[], readonly [A, B]
-		ast.KindTypeReference:     {conformance: "arrays.wsl.ts errors.wsl.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError
+		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                                        // readonly T[], readonly [A, B]
+		ast.KindTypeReference:     {conformance: "arrays.wsl.ts errors.wsl.ts maps.wsl.ts sets.wsl.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError, Map, Set, ReadonlyMap, ReadonlySet
 		ast.KindFunctionType:      {conformance: "closures.wsl.ts types.wsl.ts parameters.wsl.ts", check: (*validator).functionType},
 
 		// Data shapes: interfaces and type aliases with only properties,
@@ -206,7 +206,7 @@ func init() {
 		// Destructuring, object spread and optional chaining (see
 		// patterns.go). Destructuring assignments are checked by binary.
 		ast.KindObjectBindingPattern: {conformance: "destructure_objects.wsl.ts destructure_order.wsl.ts", check: (*validator).objectBindingPattern},
-		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts tuple_destructure.wsl.ts", check: (*validator).arrayBindingPattern},
+		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts tuple_destructure.wsl.ts map_iterate.wsl.ts", check: (*validator).arrayBindingPattern},
 		ast.KindBindingElement:       {conformance: "destructure_objects.wsl.ts destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).bindingElement},
 		ast.KindSpreadAssignment:     {conformance: "object_spread.wsl.ts", check: (*validator).spreadAssignment},
 		ast.KindQuestionDotToken:     {conformance: "optional_chaining.wsl.ts class_types.wsl.ts"},

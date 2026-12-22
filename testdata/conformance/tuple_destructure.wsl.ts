@@ -101,3 +101,18 @@ const [[i0, i1], i2] = [[1, "in"], [2]];
 console.log(i0, i1, i2);
 const [g, h] = x > 0 ? [1, "g"] : [2, "h"];
 console.log(g, h);
+
+// A rest element of a destructured literal, in a declaration (a tuple) and in
+// an assignment (a tuple or an array, as its target has it).
+const [lr0, ...lr1] = [1, 2];
+console.log(lr0, lr1, lr1.length);
+const [, ...lr2] = ["a", lr0 + 2, true];
+lr2[0] += 1;
+console.log(lr2);
+let lr3 = 0;
+let lr4: [number, string] = [0, ""];
+[lr3, ...lr4] = [lr4[0] + 7, lr3 + 8, lr4[1] + "s"];
+console.log(lr3, lr4);
+let lr5: number[] = [];
+[lr3, ...lr5] = [lr5.length + 1, lr3, x];
+console.log(lr3, lr5);

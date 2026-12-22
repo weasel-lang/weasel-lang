@@ -61,7 +61,7 @@ let other: Pair | number[];
 let mixed: Pair | string;
 
 // An element without a representation.
-let element: [Map<string, number>, number];
+let element: [WeakMap<object, number>, number];
 
 // A tuple is always truthy, and has no arithmetic or text.
 if (t) {}

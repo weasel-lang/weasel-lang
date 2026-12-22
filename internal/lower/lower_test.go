@@ -1565,6 +1565,14 @@ func TestErrorSubclassUnprintableFields(t *testing.T) {
     code = 1;
     tags = ["a"];
 }`, "Uncaught E [Error]: boom\n    at main.wsl.ts:5 {\n  code: 1,\n  tags: [ 'a' ]\n}\n"},
+		{"map field with a null in the arrays of its keys and undefined in those of its values", `class E extends Error {
+    code = 1;
+    m = new Map<(string | null)[], (string | undefined)[]>();
+}`, "Uncaught E [Error]: boom\n    at main.wsl.ts:5\n"},
+		{"map and set fields", `class E extends Error {
+    m = new Map<string, number | null>([["a", null]]);
+    s = new Set([1]);
+}`, "Uncaught E [Error]: boom\n    at main.wsl.ts:5 {\n  m: Map(1) { 'a' => null },\n  s: Set(1) { 1 }\n}\n"},
 	} {
 		args := `"boom"`
 		if strings.Contains(tt.class, "inner") {
@@ -1610,4 +1618,34 @@ for (let i = 0, p: [number, number] = [0, 1]; i < 2; i++) {
 	)
 	lacks(t, src, "Tuple_string_number", "rt.NewArray")
 	wantOutput(t, source, "make\nmake\nmake\nx make 3 2 2\n[ 1, 1 ]\n[ 1, 2 ]\n")
+}
+
+// TestCollections checks the Go of maps and sets (WSL-T-0046): a loop with a
+// [k, v] pattern and new Map([[k, v]]) build no tuple, an unused loop
+// variable is left out, the whole entry is one, and a new map or set has the
+// types its context expects.
+func TestCollections(t *testing.T) {
+	source := `const m = new Map([["a", 1], ["b", 2]]);
+for (const [k, v] of m) console.log(k, v);
+for (const [, v] of m) console.log(v);
+for (const [k] of m) console.log(k);
+for (const [] of m) console.log("none");
+m.forEach((v) => { console.log(v); });
+`
+	src := generate(t, source)
+	contains(t, src,
+		`m := rt.MapOf[string, float64](rt.Entry[string, float64]{Key: "a", Value: 1}, rt.Entry[string, float64]{Key: "b", Value: 2})`,
+		"for k, v := range m.Entries() {",
+		"for _, v := range m.Entries() {",
+		"for k := range m.Entries() {",
+		"for range m.Entries() {",
+		"m.ForEach(func(v float64, _ string, _ *rt.Map[string, float64]) {",
+	)
+	lacks(t, src, "Tuple_")
+
+	src = generate(t, `const s: Set<string | number> = new Set(["a"]);
+const m: Map<string, Set<string | number>> = new Map([["a", new Set([1])]]);
+for (const e of m) console.log(e, s);
+`)
+	contains(t, src, "rt.NewSet[any]("+`any("a")`+")", "rt.NewSet[any](any(1.0))", "e := &Tuple_string_Set_2{V0: k, V1: v}")
 }

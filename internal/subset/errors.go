@@ -1,6 +1,8 @@
 package subset
 
 import (
+	"slices"
+
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
@@ -33,22 +35,14 @@ func (v *validator) isError(t tsc.Type) bool {
 
 // holdsError reports whether a value of type t is or holds an error: an
 // error type or a subclass of Error, one that may be null or undefined, or
-// an array of such.
+// an array, a map or a set of such.
 func (v *validator) holdsError(t tsc.Type) bool {
 	r, err := v.m.ValueOf(t)
-	for err == nil {
-		switch {
-		case r.Kind() == typemap.KindError, r.Kind() == typemap.KindClass && r.Class().IsError():
-			return true
-		}
-		switch r.Kind() {
-		case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
-			r = r.Elem()
-			continue
-		}
-		break
-	}
-	return false
+	return err == nil && errorIn(r)
+}
+
+func errorIn(r typemap.Rep) bool {
+	return r.Kind() == typemap.KindError || r.Kind() == typemap.KindClass && r.Class().IsError() || slices.ContainsFunc(r.Elems(), errorIn)
 }
 
 // throwStatement allows throw e where e is an error (see isErrorValue), or a
@@ -69,7 +63,8 @@ func (v *validator) throwStatement(n *ast.Node) bool {
 	return false
 }
 
-// newExpression allows new Error(…), new TypeError(…) and new RangeError(…)
+// newExpression allows new of the program's classes (see newClass), new Map(…)
+// and new Set(…) (see newCollection), and new Error(…), new TypeError(…) and new RangeError(…)
 // of the standard library, with no argument or a message: a string, or
 // undefined or a string that may be undefined (both no message, as in
 // JavaScript). The options argument (with its cause) and spread arguments
@@ -81,6 +76,9 @@ func (v *validator) newExpression(n *ast.Node) bool {
 	}
 	name, ok := "", false
 	if ast.IsIdentifier(callee) {
+		if name, ok := typemap.CollectionName(v.c.SymbolAtLocation(callee)); ok {
+			return v.newCollection(n, name)
+		}
 		name, ok = typemap.ErrorName(v.c.SymbolAtLocation(callee))
 	}
 	if !ok {
@@ -88,7 +86,7 @@ func (v *validator) newExpression(n *ast.Node) bool {
 		if ast.IsIdentifier(callee) {
 			what = "'new " + callee.Text() + "(…)' is"
 		}
-		return v.reject(n, "%s not supported yet: 'new' is supported only for the program's classes and for Error, TypeError and RangeError.", what)
+		return v.reject(n, "%s not supported yet: 'new' is supported only for the program's classes and for Map, Set, Error, TypeError and RangeError.", what)
 	}
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
