@@ -124,3 +124,11 @@ let px = 0;
 console.log(px, ({ x: px } = point), px);
 const seven: O = { x: 0, y: 7 };
 console.log(point.x, ({ y: point.x } = seven), point.x);
+
+// A default that makes the array longer after the iterator reached its end.
+const short: number[] = [];
+const [grown = short.push(1, 2), after] = short;
+console.log(grown, after, short);
+const single = [1];
+const [only, more = single.push(5, 6), ...others] = single;
+console.log(only, more, others, single);

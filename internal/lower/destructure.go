@@ -198,6 +198,31 @@ func (l *lowerer) writes(p *pattern) map[tsc.Symbol]bool {
 	return out
 }
 
+// calls reports whether evaluating the pattern's defaults and assignment
+// targets calls a function other than console.log and console.error. A
+// library function that runs no program code writes no variable or property
+// (see writes), but it may change the length of the array that the pattern
+// reads (xs.push(1)).
+func (l *lowerer) calls(p *pattern) bool {
+	found := false
+	visit := func(n *tsast.Node) bool {
+		if n.Kind == tsast.KindCallExpression && !l.a.isConsoleCallee(skipParens(n.Expression())) {
+			found = true
+		}
+		return !found && n.Kind != tsast.KindArrowFunction && !isLiteralMethod(n)
+	}
+	for _, e := range p.elems {
+		if e.def != nil {
+			walkExpr(e.def, visit)
+		}
+		if e.target != nil {
+			walkExpr(e.target, visit)
+		}
+		found = found || e.sub != nil && l.calls(e.sub)
+	}
+	return found
+}
+
 // source evaluates the source of a pattern into a value that can be used
 // more than once: src itself if it is a variable that the pattern does not
 // assign (and needs no check of its initialization), else a temporary, which
@@ -305,7 +330,7 @@ func (l *lowerer) destructureArray(p *pattern, src value) []ast.Stmt {
 	// it is the iterator, if the pattern needs one (see the top of this
 	// file).
 	it := ""
-	if len(l.writes(p)) > 0 {
+	if len(l.writes(p)) > 0 || l.calls(p) {
 		it = l.scope.Fresh("it")
 		out = append(out, at(l, assignStmt(ident(it), token.DEFINE, methodCall(src.x, "Iter")), p.node))
 	}

@@ -604,15 +604,18 @@
 // JavaScript evaluates operands left to right. Go orders the calls of an
 // expression, but may read a variable after a later call (gc does in
 // x + f()). An operand that reads a variable outside a call, followed by an
-// operand that may assign that variable (directly, or by calling a function
-// that assigns variables of an enclosing function), is wrapped in rt.Num or
-// rt.Val, an identity call that Go evaluates in order (see
-// lowerer.operands). A property read (the field o.p, also of an object of a
+// operand that may assign that variable (directly, or by running code of
+// the program, which may assign the variables that some function assigns), is
+// wrapped in rt.Num or rt.Val, an identity call that Go evaluates in order
+// (see lowerer.operands). A call runs code of the program unless it calls a
+// library function that is given none to call: xs.map(f), m.forEach(f) and
+// Array.from(ys, f) do; xs.push(v), m.get(k) and console.log do not
+// (analysis.runsProgramCode). A property read (the field o.p, also of an object of a
 // class, and a class's static field) is a memory read like a variable read:
-// the analysis counts it as a read of heap, which any call other than
-// console.log and console.error (methods, getters, setters and
-// constructors included), and any property assignment, may write, so
-// o.p + f() is rt.Num(o.p) + f().
+// the analysis counts it as a read of heap, which any call that runs code of
+// the program (methods, getters, setters and constructors included), and
+// any property assignment, may write, so o.p + f() is rt.Num(o.p) + f(), and
+// o.p + xs.push(v) stays o.p + xs.Push(v).
 //
 // # Unused variables
 //

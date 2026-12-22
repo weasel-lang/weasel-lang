@@ -50,7 +50,8 @@ type analysis struct {
 // heap stands for the properties of every object in the sets of variables
 // that mayWrite and readsUnordered return: a read of a property (o.p, the
 // field o.P) is a memory read that Go does not order with the calls around
-// it, as a variable read is, and any call may write a property.
+// it, as a variable read is, and any call that runs program code (see
+// runsProgramCode) may write a property.
 var heap tsc.Symbol
 
 // refSymbol returns the symbol that the identifier n refers to: for the name
@@ -285,11 +286,10 @@ func (a *analysis) isConst(s tsc.Symbol) bool {
 }
 
 // mayWrite returns the variables that evaluating the expression n may
-// assign: those it assigns itself, and, if it calls a function, every
-// variable that some function assigns (closureWritten). It includes heap if
-// n may write a property or a tuple's element: if it assigns one, or calls anything but
-// console.log or console.error (a function, or an array method that calls
-// one).
+// assign: those it assigns itself, and, if it runs program code (see
+// runsProgramCode), every variable that some function assigns
+// (closureWritten). It includes heap if n may write a property or a tuple's
+// element: if it assigns one, or runs program code.
 func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
 	calls := false
@@ -301,15 +301,8 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 		case tsast.KindArrowFunction:
 			return false // defining a function runs none of it
 		case tsast.KindCallExpression:
-			callee := skipParens(e.Expression())
-			if callee.Kind != tsast.KindPropertyAccessExpression || isDictAccess(a.c, callee) || isShapeType(a.c, a.c.TypeAtLocation(callee.Expression())) ||
-				classAccess(a.c, callee) != accessNone {
-				calls = true // push and console.log call no program code; a function property and a method do
-			}
-			if _, ok := a.objectFunction(e); ok || a.isArrayFrom(callee) {
-				calls = true // it, or its argument, may call a function
-			}
-			if !a.isConsoleCallee(callee) {
+			if a.runsProgramCode(e) {
+				calls = true
 				out[heap] = true
 			}
 		case tsast.KindNewExpression:
@@ -344,6 +337,78 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 		}
 	}
 	return out
+}
+
+// runsProgramCode reports whether the call n may run code of the program: a
+// function, method or function value of the program, or a library function
+// that is given one to call (xs.map(f), m.forEach(f), Array.from(ys, f)). It
+// is true unless the library declares the callee and no parameter that gets
+// an argument may be a function: push, m.get and Math.max run no program
+// code, also where the elements are functions (xs.push(f)), as a parameter
+// of the type T is one that the library cannot call. So a library function
+// supported later counts without being listed here. (The set methods and the
+// functions that take an iterable call methods of their argument, but the
+// subset accepts only the library's own objects there.)
+//
+// A library function that runs no program code assigns no variable and no
+// property that Go reads as a field (heap): it changes at most the inside of
+// an array, a map, a set or a dictionary, which Go reads through calls. (The
+// conversion of an object to a string runs none either: the subset has no
+// toString or valueOf of the program's own.)
+func (a *analysis) runsProgramCode(n *tsast.Node) bool {
+	callee := skipParens(n.Expression())
+	if a.isConsoleCallee(callee) {
+		return false
+	}
+	name := callee
+	if callee.Kind == tsast.KindPropertyAccessExpression {
+		name = callee.Name()
+		if a.mayBeFunction(a.c.TypeAtLocation(callee.Expression())) {
+			return true // f.call(…)
+		}
+	} else if !tsast.IsIdentifier(callee) {
+		return true
+	}
+	if !a.c.SymbolAtLocation(name).IsStandardLibrary() {
+		return true
+	}
+	// The signature as the library declares it, in which an element is a T.
+	decl := a.c.ResolvedSignature(n).Declaration()
+	if decl == nil {
+		return true
+	}
+	sig := a.c.SignatureFromDeclaration(decl)
+	args, spread := n.Arguments(), false // a spread's elements may reach any parameter
+	for _, arg := range args {
+		spread = spread || arg.Kind == tsast.KindSpreadElement
+	}
+	for i := range sig.Parameters() {
+		if !spread && i >= len(args) {
+			break // it and those after it get no argument
+		}
+		t := a.c.TypeOfParameter(sig, i)
+		if k := t.Kind(); (k == tsc.KindAny || k == tsc.KindUnknown) && !spread && !sig.HasRestParameter() {
+			t = a.c.TypeAtLocation(args[i]) // String(x), of a parameter that takes anything
+		}
+		if a.mayBeFunction(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// mayBeFunction reports whether a value of type t may be a function: t, or a
+// member of the union t, can be called, or t says nothing about its values.
+func (a *analysis) mayBeFunction(t tsc.Type) bool {
+	if k := t.Kind(); k == tsc.KindInvalid || k == tsc.KindAny || k == tsc.KindUnknown {
+		return true
+	}
+	for _, m := range t.UnionMembers() {
+		if a.mayBeFunction(m) {
+			return true
+		}
+	}
+	return len(a.c.CallSignatures(t)) > 0
 }
 
 // readsUnordered returns the variables that the Go code for the expression n
