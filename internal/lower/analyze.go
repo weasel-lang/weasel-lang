@@ -287,7 +287,7 @@ func (a *analysis) isConst(s tsc.Symbol) bool {
 // mayWrite returns the variables that evaluating the expression n may
 // assign: those it assigns itself, and, if it calls a function, every
 // variable that some function assigns (closureWritten). It includes heap if
-// n may write a property: if it assigns one, or calls anything but
+// n may write a property or a tuple's element: if it assigns one, or calls anything but
 // console.log or console.error (a function, or an array method that calls
 // one).
 func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
@@ -320,6 +320,12 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 				calls = true // a getter or setter (of a class, or of an interface's object)
 				out[heap] = true
 			}
+		case tsast.KindElementAccessExpression:
+			// An element of a tuple is a field. (An array's is written by
+			// a call, Set, which Go orders with the calls that read it.)
+			if write, _ := writeKind(e); write && isTupleType(a.c, a.c.TypeAtLocation(e.Expression())) {
+				out[heap] = true
+			}
 		case tsast.KindIdentifier:
 			if write, _ := writeKind(e); write {
 				if s := a.c.SymbolAtLocation(e); a.decls[s] != nil {
@@ -345,7 +351,8 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 // left out: nothing can change them.
 //
 // A property of a data shape is read outside a call (o.P), so the result
-// includes heap and the variables of the object's expression.
+// includes heap and the variables of the object's expression; so does an
+// element of a tuple.
 func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
 	var visit func(e *tsast.Node) bool
@@ -375,7 +382,13 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 				out[s] = true
 			}
 			return false
-		case tsast.KindCallExpression, tsast.KindElementAccessExpression,
+		case tsast.KindElementAccessExpression:
+			if isTupleType(a.c, a.c.TypeAtLocation(e.Expression())) {
+				out[heap] = true // t[0] is the field t.V0
+				walkExpr(e.Expression(), visit)
+			}
+			return false
+		case tsast.KindCallExpression,
 			tsast.KindArrowFunction, tsast.KindPostfixUnaryExpression,
 			tsast.KindSpreadElement: // xs.Spread(), rt.SpreadMap(xs, …)
 			return false

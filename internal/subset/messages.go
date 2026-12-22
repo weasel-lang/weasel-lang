@@ -62,7 +62,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindObjectKeyword:       "The type 'object' is",
 	ast.KindSymbolKeyword:       "The type 'symbol' is",
 	ast.KindBigIntKeyword:       "The type 'bigint' is",
-	ast.KindTupleType:           "Tuple types are",
 	ast.KindIntersectionType:    "Intersection types are",
 	ast.KindConditionalType:     "Conditional types are",
 	ast.KindMappedType:          "Mapped types are",

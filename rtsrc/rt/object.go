@@ -22,6 +22,10 @@ type ObjectType struct {
 	Name string
 	// Props are the properties, indexed as Object.JSProp indexes them.
 	Props []Prop
+	// Tuple reports the struct of a tuple type ([A, B]), which JavaScript
+	// sees as an array: Props are its elements, without names, and it has
+	// neither a name nor an order.
+	Tuple bool
 	// Order is the order of the properties when the objects do not carry
 	// their own (Ordered is false): each rune is an index into Props. ""
 	// means the order of Props.
@@ -60,8 +64,8 @@ type Prop struct {
 	Nulls uint64
 }
 
-// Object is implemented by the struct pointer of every data shape and class
-// that a program may print.
+// Object is implemented by the struct pointer of every data shape, tuple and
+// class that a program may print.
 type Object interface {
 	// JSObject returns the description of the object's struct, or nil if
 	// the pointer is nil (the absent value).

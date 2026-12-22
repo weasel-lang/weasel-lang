@@ -25,7 +25,8 @@ import (
 // && and || around it still short-circuit.
 
 // target is the place an assignment stores to: a variable, an element of
-// an array, or a property of a data shape.
+// an array, or a property of a data shape; an element of a tuple is a
+// property.
 type target struct {
 	node *tsast.Node
 	// rep is the representation of the stored value: the variable's
@@ -85,6 +86,9 @@ func (l *lowerer) variableTarget(n *tsast.Node) (*target, bool) {
 // stay as they are, unless rhs may assign the variable; anything else goes
 // into a temporary. It returns the statements that set the temporaries.
 func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) {
+	if l.isTupleAccess(n) {
+		return l.propertyTarget(n, rhs)
+	}
 	e := n.AsElementAccessExpression()
 	writes := map[tsc.Symbol]bool{}
 	if rhs != nil {
@@ -200,7 +204,10 @@ func (l *lowerer) assignStmts(n *tsast.Node) []ast.Stmt {
 func (l *lowerer) assignExpr(n *tsast.Node) value {
 	defer l.enter()()
 	stmts, result := l.assign(n, true)
-	if want := l.valueRepOf(l.typeAt(n), n); want.HasGoType() && !want.Equal(result.rep) {
+	// The type is the right-hand side's own, which may have no
+	// representation where the target's has one (t = u = [null], a [string |
+	// null]): the value then keeps the target's.
+	if want, err := l.m.ValueOf(l.typeAt(n)); err == nil && want.HasGoType() && !want.Equal(result.rep) {
 		if conv, ok := typemap.Convert(result.rep, want); ok {
 			result = value{x: conv.Apply(result.x, want), rep: want}
 		}
@@ -241,6 +248,9 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 		return l.assignVariable(n, op, t, rhs, asValue)
 
 	case tsast.KindElementAccessExpression:
+		if l.isTupleAccess(lhs) {
+			return l.assignProperty(n, op, lhs, rhs, asValue)
+		}
 		return l.assignElement(n, op, lhs, rhs, asValue)
 
 	case tsast.KindPropertyAccessExpression:
@@ -364,7 +374,8 @@ func (l *lowerer) assignElement(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.No
 }
 
 // assignProperty lowers the assignment or compound assignment n of the
-// property lhs (o.p) of a data shape. JavaScript evaluates o, then the
+// property lhs (o.p) of a data shape, or element lhs (t[0]) of a tuple.
+// JavaScript evaluates o, then the
 // right-hand side, then (for a compound assignment) reads o.p, computes and
 // stores. As a statement, o.p = v is o.P = v, with o pinned if v may
 // assign it (see operands); o.p op= v reads the field before v is evaluated

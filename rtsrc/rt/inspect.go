@@ -33,7 +33,7 @@ type withNulls struct {
 	mask uint64 // bit d: the absent values at depth d are null
 }
 
-// arrayLike is implemented by every *Array instantiation.
+// arrayLike is implemented by every *Array instantiation, and by jsTuple.
 type arrayLike interface {
 	isNil() bool
 	jsLen() int
@@ -50,7 +50,13 @@ type jsArray struct {
 
 func (a jsArray) len() int { return a.a.jsLen() }
 
-func (a jsArray) elem(i int) any { return toJS(a.a.jsElem(i), a.nulls, a.depth+1) }
+func (a jsArray) elem(i int) any {
+	if t, ok := a.a.(jsTuple); ok {
+		// Each element of a tuple has a type, and so marks, of its own.
+		return toJS(t.jsElem(i), t.t.Props[i].Nulls, 0)
+	}
+	return toJS(a.a.jsElem(i), a.nulls, a.depth+1)
+}
 
 // jsValue returns the JavaScript value that a console argument stands for:
 // a float64, string or bool, Undefined, Null, a jsArray or a jsObject.
@@ -101,6 +107,9 @@ func toJS(v any, nulls uint64, depth int) any {
 		if t == nil {
 			return absent()
 		}
+		if t.Tuple {
+			return jsArray{a: jsTuple{o: x, t: t}}
+		}
 		return jsObject{o: x, t: t}
 	}
 	badArg(v)
@@ -109,7 +118,7 @@ func toJS(v any, nulls uint64, depth int) any {
 
 // arrayToString converts an array to a string as JavaScript's String(a)
 // does: the elements joined with commas, with null and undefined as empty
-// strings.
+// strings, and an array inside itself (see joinArray) too.
 func arrayToString(a jsArray) string { return joinArray(a, ",") }
 
 // Options of util.inspect that the console functions use.

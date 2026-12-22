@@ -273,7 +273,7 @@ var rejectCases = []struct {
 	{"object literal method", "const o = { m() { return 1; } };\nconsole.log(o.m(), o);\n", nil, ""},
 	{"object literal getter", "const o = { get a() { return 1; } };\n", []string{"1:17 WSL2002"}, "Getters and setters in object literals are not supported yet."},
 	{"shorthand of a global", "const o = { NaN };\n", []string{"1:13 WSL2002"}, "write 'NaN: NaN' instead"},
-	{"readonly outside a property", "function f(xs: readonly number[]): void {}\nlet t: readonly [number];\n", []string{"2:8 WSL2001"}, ""},
+	{"readonly outside a property", "function f(xs: readonly number[]): void {}\nlet t: readonly [number];\n", nil, ""},
 	{"printing an object", "interface O { a: number; b: { c: string }[]; d: number | undefined; e: string | null }\nconst o: O = { a: 1, b: [{ c: \"x\" }], d: undefined, e: null };\nconst ps: ({ a: number } | null)[] = [];\nconsole.log(o, ps, ...ps);\nconsole.log(\"%s %j %o %O %d\", o, o, o, o, o);\n", nil, ""},
 	{"printing an object with a function", "const o = { a: 1, f: (x: number) => x };\nconsole.log(o);\nconsole.log([{ inner: o }]);\n", []string{"2:13 WSL2003", "3:13 WSL2003"}, "Printing a value of type '{ a: number; f: (x: number) => number; }' is not supported yet: console.log and console.error print numbers, strings, booleans, null and undefined, and arrays and objects of these (not functions or errors inside them)."},
 	{"printing an object with an error", "const o = { e: new Error(\"x\") };\nconsole.log(o);\n", []string{"2:13 WSL2003"}, ""},
@@ -293,8 +293,8 @@ var rejectCases = []struct {
 	{"using", "function f(d: Disposable): void {\n    using x = d;\n}\n", []string{"1:15 WSL2001", "2:5 WSL2002"}, "Type 'Disposable'"},
 	{"var", "var x = 1;\n", []string{"1:1 WSL2002"}, "'var' declarations are not supported yet"},
 	{"destructuring", "const [a, b] = [1, \"s\"];\nconst xs: number[] = [];\nconst [c, , d = 1, ...e] = xs;\nconst o = { p: 1, q: { r: \"s\" } };\nconst { p, q: { r: rr }, ...rest } = { ...o, z: 2 };\nfor (const { p: pp } of [o]) {}\n", nil, ""},
-	{"destructuring a tuple", "function f(t: number[][]): void {}\nconst [[a, b]] = [[1, 2]];\n", []string{"2:8 WSL2002"}, "Destructuring a tuple of type '[number, number]' is not supported yet"},
-	{"destructuring a string", "const [c] = \"ab\";\nconst { length: n } = [1];\n", []string{"1:7 WSL2002", "2:7 WSL2002"}, "only arrays can be destructured"},
+	{"destructuring a tuple", "const [[a, b]] = [[1, 2]];\nconst t: [x: number, y?: string] = [1];\nfunction f([n, s = \"\"]: readonly [number, string | undefined]): void {}\nlet p: [number, string] = [1, \"a\"];\n[p[0], , ] = [2, p[1]];\n", []string{"2:10 WSL2001"}, "optional elements in tuple types are not supported yet"},
+	{"destructuring a string", "const [c] = \"ab\";\nconst { length: n } = [1];\n", []string{"1:7 WSL2002", "2:7 WSL2002"}, "only arrays and tuples can be destructured"},
 	{"computed and quoted keys in patterns", "const o = { a: 1 };\nconst k = \"a\";\nconst { [k]: x } = o;\nconst { \"a\": y } = o;\nlet z = 0;\n({ [k]: z } = o);\n", []string{"3:9 WSL2002", "4:9 WSL2002", "6:4 WSL2002"}, "Computed keys in destructuring patterns are not supported yet"},
 	{"destructuring in a for loop", "for (let [i] = [0]; ; ) { break; }\n", []string{"1:10 WSL2002"}, "Destructuring the variables of a 'for' loop"},
 	{"nested rest in an assignment", "const o = { a: { b: 1, c: 2 } };\nlet r = { c: 0 };\nlet b = 0;\n({ a: { b, ...r } } = o);\n", []string{"4:12 WSL2002"}, "An object rest element in a nested destructuring pattern"},
@@ -455,7 +455,7 @@ var rejectCases = []struct {
 	{"template placeholder", "const xs: number[] = [];\nconsole.log(`${xs}`);\n", []string{"2:16 WSL2002"}, ""},
 	{"mixed array literal", "console.log([1, \"a\"].length);\n", nil, ""},
 	{"array literal of a number and an array", "console.log([1, [2]].length);\n", []string{"1:13 WSL2001"}, ""},
-	{"tuple from as const", "const t = [1, 2] as const;\n", []string{"1:11 WSL2001"}, ""},
+	{"tuple from as const", "const t = [1, 2] as const;\nconst e = [] as const;\n", []string{"2:11 WSL2001"}, "an empty tuple is not supported"},
 
 	// Lone surrogates in literal values (WSL-A-0004); a pair written as two
 	// escapes is one code point.
@@ -493,7 +493,7 @@ var rejectCases = []struct {
 	{"split with a limit", "const s: string = \"a,b\";\nconsole.log(s.split(\",\", 1));\n", []string{"2:26 WSL2003"}, "The 'limit' argument of 'split' is not supported yet"},
 	{"replaceAll with an empty pattern", "const s: string = \"abc\";\nconsole.log(s.replaceAll(\"\", \"-\"), s.replace(\"\", \"-\"));\n", []string{"2:26 WSL2003"}, "'replaceAll' with an empty search string is not available"},
 	{"replace with a function", "const s: string = \"abc\";\nconsole.log(s.replace(\"b\", (m) => m), s.replaceAll(\"b\", () => \"x\"));\n", []string{"2:28 WSL2003", "2:57 WSL2003"}, "A replacement of type '(m: string) => string' is not supported yet: 'replace' takes a replacement string, not a function."},
-	{"string method with a spread argument", "const s: string = \"abc\";\nconst xs: [string] = [\"b\"];\nconsole.log(s.includes(...xs));\n", []string{"2:11 WSL2001", "3:24 WSL2003"}, ""},
+	{"string method with a spread argument", "const s: string = \"abc\";\nconst xs: [string] = [\"b\"];\nconsole.log(s.includes(...xs));\n", []string{"3:24 WSL2003"}, ""},
 	{"string length", "const s: string = \"abc\";\nconsole.log(s.length);\n", []string{"2:13 WSL2003"}, "The string property 'length' is not available: weasel-ts strings are UTF-8 Go strings"},
 	{"string literal length", "console.log(\"abc\".length);\n", []string{"1:13 WSL2003"}, "The string property 'length' is not available"},
 	{"literal-typed string length", "const s: \"a\" | \"b\" = \"a\";\nconsole.log(s.length);\n", []string{"2:13 WSL2003"}, "The string property 'length'"},
@@ -538,7 +538,13 @@ var rejectCases = []struct {
 
 	// Types.
 	{"unknown", "let k: unknown;\n", []string{"1:8 WSL2001"}, "The type 'unknown' is supported only as the type of a catch binding"},
-	{"tuple type", "let t: [number, string];\n", []string{"1:8 WSL2001"}, ""},
+	{"tuple types", "let t: [number, string];\nlet u: readonly [a: number, b: [string]] | undefined;\ntype R = [number, R | null];\nlet r: R;\n", nil, ""},
+	{"tuple type with a rest element", "let t: [number, ...string[]];\n", []string{"1:8 WSL2001"}, "rest elements in tuple types are not supported yet"},
+	{"tuple type with an unsupported element", "let t: [a: number, b: Map<string, number>];\n", []string{"1:23 WSL2001"}, "Type 'Map<string, number>'"},
+	{"union of tuple types", "let t: [number] | readonly [x: number];\nlet u: [number] | [string];\n", []string{"2:8 WSL2001"}, "a union of tuple types with different elements"},
+	{"tuple length and elements", "const t: [number, string] = [1, \"a\"];\nt[0] += t.length;\nconst b = t[(1)];\nconst same = t === t;\n", nil, ""},
+	{"tuple index", "const t: [number, number] = [1, 2];\nlet i = 0;\nconst x = t[i];\nt[i] = 1;\n", []string{"3:13 WSL2001", "4:3 WSL2001"}, "the index must be a number literal, as in 't[0]'. Destructure the tuple instead"},
+	{"array method on a tuple", "const t: [number, number] = [1, 2];\nconst x = t.map((n) => n);\n", []string{"2:11 WSL2003"}, "The array method 'map' on a tuple of type '[number, number]' is not supported yet: weasel-ts represents a tuple by a Go struct, not by an array. Destructure it"},
 	{"object type", "let o: { a: number };\n", nil, ""},
 	{"object type with an unsupported property", "let o: { a: Map<string, number> };\n", []string{"1:13 WSL2001"}, ""},
 	{"ReadonlyArray", "let r: ReadonlyArray<number> = [];\n", []string{"1:8 WSL2001"}, ""},

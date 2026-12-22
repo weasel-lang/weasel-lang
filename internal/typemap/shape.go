@@ -37,6 +37,8 @@ type Shape struct {
 	// ordered reports that each object of the shape carries its property
 	// order (see SetOrdered).
 	ordered bool
+	// tuple reports the struct of a tuple type (see tuple.go).
+	tuple bool
 	// Decl is the declaration that names the shape (the syntax node of an
 	// interface or type alias declaration, as DeclareShape was given it),
 	// or nil. It is opaque here: this package does not depend on tsc's
@@ -185,7 +187,7 @@ func shapeKey(fields []Field) string {
 // until the shapes are named).
 func (r Rep) key(b *strings.Builder) {
 	switch r.kind {
-	case KindStruct:
+	case KindStruct, KindTuple:
 		fmt.Fprintf(b, "#%d", r.shape.id)
 	case KindClass:
 		fmt.Fprintf(b, "class#%d", r.class.id)
@@ -245,7 +247,7 @@ func synthesizedName(fields []Field) string {
 func (m *Mapper) shape(t tsc.Type) result {
 	sym := t.Symbol()
 	switch {
-	case !sym.IsObjectShape() || sym.IsInDeclarationFile() || m.c.IsTupleType(t):
+	case !sym.IsObjectShape() || sym.IsInDeclarationFile():
 		return m.unsupported(t, "")
 	case len(m.c.CallSignatures(t)) > 0 || len(m.c.ConstructSignatures(t)) > 0:
 		return m.unsupported(t, "object types with call or construct signatures are not supported yet")
@@ -356,7 +358,7 @@ func withoutUndefined(c *tsc.Checker, t tsc.Type) tsc.Type {
 
 // DeclareShape maps t, the declared type of an interface or type alias
 // named name, and if it is a data shape or a behavioural interface that no
-// declaration names yet, names it name and records decl as its declaration. The lowering calls it for
+// declaration names yet, or a tuple, names it name and records decl as its declaration. The lowering calls it for
 // every interface and type alias in source order before it maps anything
 // else, so that a struct is named after the first named declaration of its
 // structure (WSL-I-0005 decision A). It returns the error of mapping t, if
@@ -366,7 +368,7 @@ func (m *Mapper) DeclareShape(t tsc.Type, name string, decl any) error {
 	if r.err != nil {
 		return r.err
 	}
-	if s := r.rep.shape; r.rep.kind == KindStruct && !s.named {
+	if s := r.rep.shape; (r.rep.kind == KindStruct || r.rep.kind == KindTuple) && !s.named {
 		s.hint, s.named, s.Decl = name, true, decl
 		if m.namer != nil {
 			s.name = m.namer(name)

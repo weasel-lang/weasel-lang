@@ -180,7 +180,13 @@ func (v *validator) parameter(n *ast.Node) bool {
 		// rule names the cause (as for variables).
 		return false
 	}
-	if pt := v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)); !typeFailed && !(isNever(pt) && p.DotDotDotToken == nil && p.QuestionToken == nil && p.Initializer == nil) {
+	if pt := v.c.TypeOfSymbol(v.c.SymbolAtLocation(name)); !typeFailed && p.DotDotDotToken != nil && v.isTuple(pt) {
+		at := name
+		if p.Type != nil {
+			at = p.Type
+		}
+		v.report(diag.UnsupportedType, at, "A rest parameter of the tuple type '%s' is not supported yet: a rest parameter must have an array type. Declare a parameter for each element instead.", v.str(pt))
+	} else if !typeFailed && !(isNever(pt) && p.DotDotDotToken == nil && p.QuestionToken == nil && p.Initializer == nil) {
 		v.checkType(name, p.Type, describe("parameter", name), pt, false, false)
 	}
 	return false
@@ -291,7 +297,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined, typemap.KindMixed:
 		return true
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple:
 		return hasNullish(t)
 	}
 	return false
@@ -450,7 +456,9 @@ func (v *validator) forOfStatement(n *ast.Node) bool {
 	if s.Initializer.Kind != ast.KindVariableDeclarationList {
 		return v.reject(s.Initializer, "A 'for…of' loop that assigns an existing variable is not supported yet: declare the loop variable with 'const' or 'let'.")
 	}
-	if t := v.typeOf(s.Expression); !v.isArray(t) && !v.isString(t) && !v.anyIn(t) {
+	if t := v.typeOf(s.Expression); v.isTuple(t) {
+		return v.reject(s.Expression, "A 'for…of' loop over a tuple of type '%s' is not supported yet: %s.", v.str(t), tupleAdvice)
+	} else if !v.isArray(t) && !v.isString(t) && !v.anyIn(t) {
 		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays and strings can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
 	}
 	return true
@@ -587,7 +595,7 @@ func (v *validator) fitsContext(n *ast.Node) bool {
 		return false
 	}
 	_, err := v.m.Result(ctx)
-	return err == nil
+	return err == nil && v.tupleContextFits(n, ctx)
 }
 
 // nullish checks a ?? b and x ??= y. The left operand must be a value that
@@ -770,6 +778,8 @@ func (v *validator) binary(n *ast.Node) bool {
 			v.report(diag.UnsupportedSyntax, n, "Comparing functions with '%s' is not supported yet.", text)
 		case (v.isShape(lt) || v.isShape(rt) || v.isClassInstance(lt) || v.isClassInstance(rt) || v.isIface(lt) || v.isIface(rt) || v.isUnion(lt) || v.isUnion(rt)) && !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing an object of type '%s' with one of type '%s' is not supported: weasel-ts represents each data shape and each class by a Go struct of its own, and an object can only ever have one, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
+		case (v.isTuple(lt) || v.isTuple(rt)) && !v.samePresent(lt, rt):
+			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported: weasel-ts represents each tuple structure by a Go struct of its own, and a tuple can only ever have one, so they are never the same tuple (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
 		}
@@ -921,7 +931,7 @@ func (v *validator) isConsoleCall(callee *ast.Node) bool {
 	return ok && recv == "console" && (member == "log" || member == "error")
 }
 
-// propertyAccess allows .length on arrays, the array methods of
+// propertyAccess allows .length on arrays and tuples, the array methods of
 // arrayMethods (as callees, see arrayCall), the string methods of
 // stringMethods (as callees, see stringMember and stringCall), toString
 // and toFixed on numbers and toString on booleans (see primitiveMember),
@@ -997,6 +1007,10 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	case v.isArray(t):
 		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet: the supported ones are length and the methods %s.", member, arrayMethodList)
 		return false
+	case v.isTuple(t):
+		if !v.tupleMember(n, t, member) {
+			return false
+		}
 	case v.isError(t):
 		return v.errorMember(n, member)
 	case !v.mappable(t):
@@ -1012,7 +1026,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	return false
 }
 
-// elementAccess allows indexing arrays with a number. Indexing a string is
+// elementAccess allows indexing arrays with a number and tuples with a
+// number literal (see tupleIndex). Indexing a string is
 // reported as not available (msgStringIndex).
 func (v *validator) elementAccess(n *ast.Node) bool {
 	v.optionalChainValue(n)
@@ -1027,7 +1042,10 @@ func (v *validator) elementAccess(n *ast.Node) bool {
 			v.deferred++ // as in propertyAccess
 			return true
 		}
-		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays can be indexed.", v.str(t))
+		if v.isTuple(t) {
+			return v.tupleIndex(n, t)
+		}
+		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays and tuples can be indexed.", v.str(t))
 	}
 	if it := v.typeOf(e.ArgumentExpression); !v.isNumber(it) && !v.anyIn(it) {
 		return v.reject(e.ArgumentExpression, "An index of type '%s' is not supported yet: arrays are indexed by numbers.", v.str(it))
@@ -1047,7 +1065,9 @@ func (v *validator) spread(n *ast.Node) bool {
 	if v.since(m) {
 		return false
 	}
-	if t := v.typeOf(e); !v.isArray(t) && !v.anyIn(t) {
+	if t := v.typeOf(e); v.isTuple(t) {
+		return v.reject(n, "Spreading a tuple of type '%s' is not supported yet: write its elements one by one, as in 't[0], t[1]'.", v.str(t))
+	} else if !v.isArray(t) && !v.anyIn(t) {
 		return v.reject(n, "Spreading a value of type '%s' is not supported yet: only arrays can be spread.", v.str(v.c.BaseTypeOfLiteralType(t)))
 	}
 	p, _ := parentSkippingParens(n)
@@ -1075,7 +1095,7 @@ func (v *validator) arrayLiteral(n *ast.Node) bool {
 	if p := n.Parent; p != nil && p.Kind == ast.KindVariableDeclaration && p.Initializer() == n {
 		return true
 	}
-	if ctx := v.c.ContextualType(n); !ctx.IsZero() && (v.mappable(ctx) || !isPatternDefault(n)) {
+	if ctx := v.c.ContextualType(n); !ctx.IsZero() && (v.mappable(ctx) || !isPatternDefault(n)) && v.tupleContextFits(n, ctx) {
 		return true
 	}
 	t := v.typeOf(n)
@@ -1134,10 +1154,10 @@ func (v *validator) typeReference(n *ast.Node) bool {
 	return false
 }
 
-// typeOperator allows readonly T[].
+// typeOperator allows readonly T[] and readonly [A, B].
 func (v *validator) typeOperator(n *ast.Node) bool {
 	o := n.AsTypeOperatorNode()
-	if o.Operator == ast.KindReadonlyKeyword && o.Type.Kind == ast.KindArrayType {
+	if o.Operator == ast.KindReadonlyKeyword && (o.Type.Kind == ast.KindArrayType || o.Type.Kind == ast.KindTupleType) {
 		return true
 	}
 	v.report(diag.UnsupportedType, n, "Type '%s' is not supported yet.", scanner.GetTextOfNode(n))

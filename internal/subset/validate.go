@@ -199,6 +199,18 @@ func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 			}
 		}
 		return true
+	case typemap.KindTuple:
+		s := r.Tuple()
+		if seen[s] {
+			return true
+		}
+		seen[s] = true
+		for _, f := range s.Fields() {
+			if !v.inspectableRep(f.Rep, seen) {
+				return false
+			}
+		}
+		return true
 	case typemap.KindClass:
 		c := r.Class()
 		if c.IsError() {
@@ -234,8 +246,8 @@ func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 }
 
 // printableRep reports whether r is a primitive, null or undefined, or an
-// optional value or array of these: a value that String() converts as the
-// runtime does.
+// optional value, array or tuple of these: a value that String() converts as
+// the runtime does. (A recursive tuple is not: it may hold itself.)
 func printableRep(r typemap.Rep) bool {
 	switch r.Kind() {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindMixed,
@@ -243,6 +255,16 @@ func printableRep(r typemap.Rep) bool {
 		return true
 	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
 		return printableRep(r.Elem())
+	case typemap.KindTuple:
+		if r.Tuple().Recursive() {
+			return false
+		}
+		for _, f := range r.Tuple().Fields() {
+			if !printableRep(f.Rep) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

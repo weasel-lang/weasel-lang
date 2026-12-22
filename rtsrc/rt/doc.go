@@ -67,7 +67,9 @@
 // prints as undefined. A method of an object literal is a property that
 // holds a Function, its name and length, which prints as Node.js prints a
 // function ([Function: m], and its length and name with %o) and which
-// JSON.stringify leaves out. As converts a value of a behavioural
+// JSON.stringify leaves out. The struct of a tuple describes itself in the
+// same way, with a table marked Tuple whose properties are the elements, and
+// is formatted and joined as the array it is in JavaScript (tuple.go). As converts a value of a behavioural
 // interface to an object of a class. Arrays of more than six entries are laid out in columns by
 // the display width of the entries, which the runtime knows only for ASCII
 // and the characters from U+00A0 to U+052F; another character traps there.

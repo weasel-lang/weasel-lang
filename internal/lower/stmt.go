@@ -302,7 +302,7 @@ func (l *lowerer) forStmt(n *tsast.Node) []ast.Stmt {
 					prefix = append(prefix, at(l, blank(ident(name)), d))
 				}
 			}
-			loop.Init = assign
+			loop.Init = l.inClause(assign)
 		} else if stmts := l.exprStmt(init); len(stmts) == 1 && isSimple(stmts[0]) {
 			loop.Init = l.inClause(stmts[0])
 		} else {
@@ -323,9 +323,18 @@ func (l *lowerer) forStmt(n *tsast.Node) []ast.Stmt {
 
 // inClause returns s, a statement for a Go for clause, without its own
 // position: the for statement's line directive covers the clause, and a
-// directive inside it would only clutter it.
+// directive inside it would only clutter it. A composite literal assigned
+// in it is parenthesized: Go would take the brace of &P{…} for the start of
+// the loop's body.
 func (l *lowerer) inClause(s ast.Stmt) ast.Stmt {
 	delete(l.unit.Positions, s)
+	if a, ok := s.(*ast.AssignStmt); ok {
+		for i, x := range a.Rhs {
+			if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
+				a.Rhs[i] = &ast.ParenExpr{X: x}
+			}
+		}
+	}
 	return s
 }
 

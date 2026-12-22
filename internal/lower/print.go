@@ -140,6 +140,10 @@ func (l *lowerer) analyzeObjects() {
 		switch n.Kind {
 		case tsast.KindCallExpression:
 			callee := skipParens(n.Expression())
+			if elem, ok := l.stringifiedElem(n, callee); ok {
+				f.collectPrinted(elem)
+				return
+			}
 			if callee.Kind != tsast.KindPropertyAccessExpression || !l.isConsole(callee.Expression()) {
 				return
 			}
@@ -531,8 +535,8 @@ func (f *objectFacts) collectPrinted(r typemap.Rep) {
 	switch r.Kind() {
 	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
 		f.collectPrinted(r.Elem())
-	case typemap.KindStruct:
-		s := r.Shape()
+	case typemap.KindStruct, typemap.KindTuple:
+		s := structOf(r)
 		if f.printed[s] {
 			return
 		}
@@ -611,6 +615,9 @@ func fixedOrder(n int, orders [][]int) (string, bool) {
 // shapeField returns the shape and field of the property access n (o.p) on
 // a data shape, as the checker types o.
 func (l *lowerer) shapeField(n *tsast.Node) (*typemap.Shape, typemap.Field, bool) {
+	if n.Kind != tsast.KindPropertyAccessExpression {
+		return nil, typemap.Field{}, false // t[0] = v, on a tuple
+	}
 	r, err := l.m.ValueOf(l.typeAt(n.Expression()))
 	if err != nil || present(r).Kind() != typemap.KindStruct {
 		return nil, typemap.Field{}, false
@@ -653,8 +660,8 @@ func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 	switch r.Kind() {
 	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray:
 		l.checkPrinted(r.Elem(), n)
-	case typemap.KindStruct:
-		if !l.objs.printed[r.Shape()] {
+	case typemap.KindStruct, typemap.KindTuple:
+		if !l.objs.printed[structOf(r)] {
 			l.internal(n, "printing %s, which the analysis of printed objects did not find", r)
 		}
 	case typemap.KindClass:
@@ -694,7 +701,8 @@ func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 //		return nil
 //	}
 //
-// and, for an Ordered shape, func (o *Point) JSOrder() rt.Order.
+// and, for an Ordered shape, func (o *Point) JSOrder() rt.Order. The table
+// of a tuple says so (Tuple: true) and gives its elements no names.
 func (l *lowerer) printDecls(shapes []*typemap.Shape) []ast.Decl {
 	var out []ast.Decl
 	for _, s := range shapes {
@@ -708,7 +716,14 @@ func (l *lowerer) printDecls(shapes []*typemap.Shape) []ast.Decl {
 		if s.Ordered() {
 			extra = append(extra, &ast.KeyValueExpr{Key: ident("Ordered"), Value: ident("true")})
 		}
-		out = append(out, l.objectDecls(s.GoName(), "", s.Fields(), extra, s.Ordered())...)
+		fields := s.Fields()
+		if s.IsTuple() {
+			extra = append(extra, &ast.KeyValueExpr{Key: ident("Tuple"), Value: ident("true")})
+			for i := range fields {
+				fields[i].Name = ""
+			}
+		}
+		out = append(out, l.objectDecls(s.GoName(), "", fields, extra, s.Ordered())...)
 	}
 	return out
 }
@@ -808,7 +823,10 @@ func (l *lowerer) objectDeclsWith(goName, name string, fields []typemap.Field, e
 	table := l.pkg.Fresh(goName + "_js")
 	var props []ast.Expr
 	for _, f := range fields {
-		p := &ast.CompositeLit{Elts: []ast.Expr{&ast.KeyValueExpr{Key: ident("Name"), Value: quote(f.Name)}}}
+		p := &ast.CompositeLit{}
+		if f.Name != "" { // an element of a tuple has none
+			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Name"), Value: quote(f.Name)})
+		}
 		if f.Optional {
 			p.Elts = append(p.Elts, &ast.KeyValueExpr{Key: ident("Optional"), Value: ident("true")})
 		}

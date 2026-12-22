@@ -91,6 +91,11 @@ const (
 	// values move between mixed unions unchanged, and Go's == on two of
 	// them is JavaScript's ===.
 	KindMixed
+	// KindTuple is *S, for a tuple type [A, B] of a fixed number of
+	// elements: a struct with a field per element. Tuple says which struct.
+	// A reference. It is a kind of its own, apart from KindStruct, because a
+	// tuple is an array to JavaScript, not an object with named properties.
+	KindTuple
 )
 
 var kindNames = [...]string{
@@ -115,6 +120,7 @@ var kindNames = [...]string{
 	KindUnion:           "union",
 	KindNever:           "never",
 	KindMixed:           "mixed",
+	KindTuple:           "tuple",
 }
 
 func (k Kind) String() string {
@@ -137,8 +143,8 @@ type Rep struct {
 	// stands for: KindUndefined or KindNull, or for a reference that cannot
 	// be absent KindInvalid. It is not part of the Go type.
 	absent Kind
-	// shape is the struct of a KindStruct: one per structure, shared by
-	// every Rep of it (see Shape).
+	// shape is the struct of a KindStruct or a KindTuple: one per
+	// structure, shared by every Rep of it (see Shape).
 	shape *Shape
 	// class is the class of a KindClass.
 	class *Class
@@ -335,21 +341,35 @@ func (r Rep) Result() Rep {
 }
 
 // IsReference reports whether r is a reference representation, whose absent
-// value (undefined) is Go's nil: Array, Func, Error, Struct, Class, Iface
-// and Union. A
+// value (undefined) is Go's nil: Array, Func, Error, Struct, Class, Iface,
+// Union and Tuple. A
 // T | undefined over a reference representation is represented by the
 // reference itself.
 func (r Rep) IsReference() bool {
 	switch r.kind {
-	case KindArray, KindFunc, KindError, KindStruct, KindClass, KindIface, KindUnion:
+	case KindArray, KindFunc, KindError, KindStruct, KindClass, KindIface, KindUnion, KindTuple:
 		return true
 	}
 	return false
 }
 
 // Shape returns the struct of a Struct representation, or nil for other
-// kinds.
-func (r Rep) Shape() *Shape { return r.shape }
+// kinds (a Tuple included, see Tuple).
+func (r Rep) Shape() *Shape {
+	if r.kind != KindStruct {
+		return nil
+	}
+	return r.shape
+}
+
+// Tuple returns the struct of a Tuple representation, whose fields are the
+// tuple's elements in order, or nil for other kinds.
+func (r Rep) Tuple() *Shape {
+	if r.kind != KindTuple {
+		return nil
+	}
+	return r.shape
+}
 
 // IsValue reports whether r is a value representation, whose absent value
 // needs an rt.Opt: Float64, Bool, String, and Opt and Nullish themselves.
@@ -383,7 +403,7 @@ func (r Rep) Equal(o Rep) bool {
 		return r.absent == o.absent && r.elem.Equal(*o.elem)
 	case KindArray, KindNullish:
 		return r.elem.Equal(*o.elem)
-	case KindStruct:
+	case KindStruct, KindTuple:
 		return r.shape == o.shape
 	case KindClass:
 		return r.class == o.class
@@ -423,7 +443,7 @@ func (r Rep) GoType() ast.Expr {
 		return runtimeType("Opt", r.elem.GoType())
 	case KindNullish:
 		return runtimeType("Nullish", r.elem.GoType())
-	case KindStruct:
+	case KindStruct, KindTuple:
 		return &ast.StarExpr{X: r.shape.TypeName()}
 	case KindClass:
 		return &ast.StarExpr{X: r.class.TypeName()}
@@ -466,7 +486,7 @@ func (r Rep) String() string {
 
 func (r Rep) write(b *strings.Builder) {
 	switch r.kind {
-	case KindStruct:
+	case KindStruct, KindTuple:
 		b.WriteString("*" + r.shape.GoName())
 	case KindClass:
 		b.WriteString("*" + r.class.GoName())
@@ -524,7 +544,7 @@ func (r Rep) Describe() string {
 
 func (r Rep) describe(b *strings.Builder) {
 	switch r.kind {
-	case KindStruct:
+	case KindStruct, KindTuple:
 		b.WriteString("*" + r.shape.GoName())
 	case KindClass:
 		b.WriteString("*" + r.class.GoName())

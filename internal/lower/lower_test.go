@@ -1577,3 +1577,37 @@ func TestErrorSubclassUnprintableFields(t *testing.T) {
 		}
 	}
 }
+
+// TestTuples checks the Go of tuples (WSL-T-0045): literals built as the
+// struct the context expects, in written order, element accesses as fields,
+// the base of a compound assignment evaluated once, a literal in the header
+// of a for loop, and destructuring that allocates nothing.
+func TestTuples(t *testing.T) {
+	source := `type Entry = [string, number];
+function f(s: string): string {
+    console.log(s);
+    return s;
+}
+function make(): Entry { return [f("make"), 1]; }
+function first([a]: readonly [name: string, n: number]): string { return a; }
+const e: Entry = make();
+e[1] += 2;
+make()[1] += 2;
+const [key, n] = e;
+console.log(first(["x", 1]), key, n, e.length, make().length);
+for (let i = 0, p: [number, number] = [0, 1]; i < 2; i++) {
+    p = [p[1], p[0] + p[1]];
+    console.log(p);
+}
+`
+	src := generate(t, source)
+	contains(t, src,
+		"type Entry struct {\n\tV0 string\n\tV1 float64\n}",
+		"return &Entry{V0: f(\"make\"), V1: 1.0}",
+		"first(&Entry{V0: \"x\", V1: 1.0})",
+		"e.V1 += 2",
+		"p := 0.0, (&Tuple_number_number{V0: 0.0, V1: 1.0})",
+	)
+	lacks(t, src, "Tuple_string_number", "rt.NewArray")
+	wantOutput(t, source, "make\nmake\nmake\nx make 3 2 2\n[ 1, 1 ]\n[ 1, 2 ]\n")
+}

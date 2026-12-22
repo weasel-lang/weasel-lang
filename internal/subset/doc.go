@@ -107,8 +107,8 @@
 //     declarations, parameters (with defaults), for…of variables and
 //     assignments, with renaming, defaults, nesting, holes and rest
 //     elements; an object pattern destructures a data shape and an array
-//     pattern an array, or an array literal destructured directly (a tuple
-//     otherwise, a string or anything else is WSL2002); keys must be
+//     pattern an array, a tuple, or an array literal destructured directly
+//     (a string or anything else is WSL2002); keys must be
 //     identifiers (computed and quoted keys are WSL2002); a rest element
 //     must be a name; an object rest element in an assignment only in a
 //     pattern assigned directly; patterns are not supported for the
@@ -121,6 +121,16 @@
 //     have a representation, and include undefined where a '?.' receiver is
 //     a variable or property that the checker has narrowed (it is tested
 //     all the same, as the narrowing may not hold);
+//   - tuples (tuples.go, WSL-T-0045): tuple types of a fixed number of
+//     elements, labelled or readonly or not, at least one; optional and
+//     rest elements, a rest parameter of a tuple type, and a union of
+//     tuple types of different structures or of a tuple type with another
+//     type are WSL2001. An element is read and written with a number
+//     literal as the index (anything else is WSL2001) or by destructuring;
+//     of the array properties only length is supported, read (WSL2003);
+//     for…of over a tuple and spreading one are WSL2002. Assigning a tuple
+//     to an array type, or to a tuple type of another structure (WSL-A-0003
+//     rule 5), is reported by the lowering (WSL2002);
 //   - classes (classes.go, WSL-T-0034): class declarations at the top
 //     level of the file (not in a function or block, WSL2002), named, not
 //     generic, extending at most a class the program declares or Error,
@@ -317,8 +327,7 @@
 //     console.error, or in arguments that the checker matches to a rest
 //     parameter: tsc accepts f(...xs) where f's parameters are all
 //     optional, which weasel-ts rejects (WSL2002). An array literal spread
-//     into a call (f(...[1, 2])) has a tuple type, which is not supported
-//     yet (WSL2001);
+//     into a call (f(...[1, 2])) has a tuple type, which cannot be spread;
 //   - a switch's value must be a number, a string or a boolean (or a
 //     literal type or union of literals of one), or a mixed union of these,
 //     and each case must have the same representation (for a mixed union,

@@ -103,7 +103,7 @@ func typeofName(r typemap.Rep) string {
 		return "boolean"
 	case typemap.KindFunc:
 		return "function"
-	case typemap.KindArray, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion:
+	case typemap.KindArray, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple:
 		return "object"
 	}
 	return ""

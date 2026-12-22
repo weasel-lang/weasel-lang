@@ -173,7 +173,7 @@ func (l *lowerer) conditional(n *tsast.Node) value {
 // that type has no absent value (a ?? b ?? 0 returned as a number).
 func (l *lowerer) slotRep(n *tsast.Node) typemap.Rep {
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() && !isDefaulted(n) {
-		if r, err := l.m.Result(ctx); err == nil {
+		if r, err := l.m.Result(ctx); err == nil && l.tupleContextFits(n, r, ctx) {
 			return r
 		}
 	}

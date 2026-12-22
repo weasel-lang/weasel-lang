@@ -66,8 +66,8 @@ func init() {
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.wsl.ts", check: (*validator).postfixUnary},
 		ast.KindCallExpression:           {conformance: "functions.wsl.ts closures.wsl.ts console.wsl.ts console_arrays.wsl.ts arrays.wsl.ts null.wsl.ts parameters.wsl.ts spread.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts", check: (*validator).call},
 		ast.KindPropertyAccessExpression: {conformance: "arrays.wsl.ts console.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts errors.wsl.ts objects.wsl.ts classes.wsl.ts class_statics.wsl.ts class_private.wsl.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), message and name of errors, the properties of data shapes, and the members of classes
-		ast.KindElementAccessExpression:  {conformance: "arrays.wsl.ts", check: (*validator).elementAccess},
-		ast.KindArrayLiteralExpression:   {conformance: "arrays.wsl.ts spread.wsl.ts", check: (*validator).arrayLiteral},
+		ast.KindElementAccessExpression:  {conformance: "arrays.wsl.ts tuples.wsl.ts", check: (*validator).elementAccess},
+		ast.KindArrayLiteralExpression:   {conformance: "arrays.wsl.ts spread.wsl.ts tuples.wsl.ts tuple_order.wsl.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.wsl.ts math.wsl.ts", check: (*validator).spread}, // of arrays, into array literals and rest parameters
 		ast.KindArrowFunction:            {conformance: "closures.wsl.ts", check: (*validator).function},
 		ast.KindEqualsGreaterThanToken:   {conformance: "closures.wsl.ts"},
@@ -185,7 +185,9 @@ func init() {
 		ast.KindUnionType:         {conformance: "types.wsl.ts undefined.wsl.ts null.wsl.ts union_discriminated.wsl.ts union_result.wsl.ts union_classes.wsl.ts union_mixed.wsl.ts union_mixed_print.wsl.ts"}, // unions of object types and mixed unions of primitives too (see unions.go)
 		ast.KindParenthesizedType: {conformance: "types.wsl.ts"},
 		ast.KindArrayType:         {conformance: "arrays.wsl.ts types.wsl.ts"},
-		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                // readonly T[]
+		ast.KindTupleType:         {conformance: "tuples.wsl.ts tuple_print.wsl.ts", check: (*validator).tupleType}, // of a fixed number of elements (see tuples.go)
+		ast.KindNamedTupleMember:  {conformance: "tuples.wsl.ts", check: (*validator).namedTupleMember},
+		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                // readonly T[], readonly [A, B]
 		ast.KindTypeReference:     {conformance: "arrays.wsl.ts errors.wsl.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError
 		ast.KindFunctionType:      {conformance: "closures.wsl.ts types.wsl.ts parameters.wsl.ts", check: (*validator).functionType},
 
@@ -204,7 +206,7 @@ func init() {
 		// Destructuring, object spread and optional chaining (see
 		// patterns.go). Destructuring assignments are checked by binary.
 		ast.KindObjectBindingPattern: {conformance: "destructure_objects.wsl.ts destructure_order.wsl.ts", check: (*validator).objectBindingPattern},
-		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).arrayBindingPattern},
+		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts tuple_destructure.wsl.ts", check: (*validator).arrayBindingPattern},
 		ast.KindBindingElement:       {conformance: "destructure_objects.wsl.ts destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).bindingElement},
 		ast.KindSpreadAssignment:     {conformance: "object_spread.wsl.ts", check: (*validator).spreadAssignment},
 		ast.KindQuestionDotToken:     {conformance: "optional_chaining.wsl.ts class_types.wsl.ts"},

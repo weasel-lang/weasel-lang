@@ -50,7 +50,11 @@ narrowed with `instanceof`, created from literals, stored, passed,
 compared and printed as in Node.js; and mixed unions of primitives such as
 `string | number`, with `null` and `undefined` too, narrowed by `typeof` in
 `if` and `switch`, compared with `===`, converted to strings and printed as
-in Node.js, and `typeof` as an expression for every value), to
+in Node.js, and `typeof` as an expression for every value), and the first
+of [`WSL-I-0006`](.vloom/WSL-I-0006.md) (tuples of a fixed number of
+elements, `readonly` and labelled ones included: literals, element reads and
+writes with a literal index, `length`, destructuring, arrays of tuples,
+identity and printing as in Node.js), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

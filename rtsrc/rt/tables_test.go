@@ -82,6 +82,7 @@ const (
 	objectsByDeclaration objectLayout = iota // Props in property order
 	objectsOrdered                           // Props sorted by name, order in the object
 	objectsByTypeOrder                       // Props reversed, order in the ObjectType
+	arraysAsTuples                           // as objectsByDeclaration, and every array the struct of a tuple
 )
 
 // testObject is an Object (and OrderedObject) built from a reference table.
@@ -166,6 +167,14 @@ func (a jsArg) valueIn(t *testing.T, refs map[int]any, layout objectLayout) any 
 			o.t.Order = string(order)
 		}
 		return o
+	case a.A != nil && a.ID != nil && layout == arraysAsTuples:
+		tuple := &testObject{t: &ObjectType{Tuple: true}}
+		refs[*a.ID] = tuple
+		for _, e := range *a.A {
+			tuple.vals = append(tuple.vals, e.valueIn(t, refs, layout))
+			tuple.t.Props = append(tuple.t.Props, Prop{})
+		}
+		return tuple
 	case a.A != nil && a.ID != nil:
 		arr := NewArray[any]()
 		refs[*a.ID] = arr

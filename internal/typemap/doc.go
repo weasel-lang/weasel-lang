@@ -3,7 +3,8 @@
 // null (WSL-T-0021), optional, default and rest parameters (WSL-T-0022),
 // the error types (WSL-T-0015), data shapes (WSL-T-0031), classes
 // (WSL-T-0034), behavioural interfaces (WSL-T-0037), unions of object
-// types (WSL-T-0038) and mixed unions of primitives (WSL-T-0039).
+// types (WSL-T-0038), mixed unions of primitives (WSL-T-0039) and tuples
+// (WSL-T-0045).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -23,6 +24,7 @@
 //	Error, TypeError, RangeError             *rt.Error (and unions of them)
 //	(a: A, b: B) => R                        func(A', B') R'
 //	interface / type / { x: A; y?: B }       *S, a struct per structure (see Data shapes)
+//	[A, B], readonly [x: A, y: B]            *S, a struct per structure (see Tuples)
 //	class C (its instance type, and this)     *C, a struct per class (see Classes)
 //	interface / type / { m(): R; x: A }       I, a Go interface (see Behavioural interfaces)
 //	A | B, data shapes and classes           U, a sealed Go interface (see Unions of object types)
@@ -33,7 +35,7 @@
 //
 // Value representations are float64, bool, string, rt.Opt and rt.Nullish;
 // reference representations, whose absent value is nil, are *rt.Array,
-// func, *rt.Error, the *S of a data shape, the *C of a class and the Go
+// func, *rt.Error, the *S of a data shape or a tuple, the *C of a class and the Go
 // interface of a behavioural interface. A mixed union of primitives (Go
 // any) is neither: it holds both absent values itself. The error types are those of the standard library
 // (lib.es5.d.ts and the later lib files that extend them), recognised by
@@ -67,9 +69,9 @@
 // way.
 //
 // Every other type (unknown outside ValueOf, any, never, bigint, symbol, other object types,
-// tuples, enums, intersections, type parameters, other unions (a primitive
+// tuples with optional or rest elements, enums, intersections, type parameters, other unions (a primitive
 // with an object type, an array or a function among them), recursive
-// types other than data shapes, and void, undefined or null outside the places above) is not supported
+// types other than data shapes and tuples, and void, undefined or null outside the places above) is not supported
 // yet: the Mapper returns an *Unsupported error naming the TypeScript type as
 // tsc writes it, and Mapper.At or Unsupported.Diagnostic turn it into a
 // WSL2001 diagnostic at the use site. The Mapper never panics on a type it
@@ -132,6 +134,24 @@
 // name through a namer (the lowering's package scope), and Mapper.Shapes
 // lists them for their declarations (Shape.GoDecl); Shape.Used says which the
 // generated code refers to.
+//
+// # Tuples
+//
+// A tuple type of a fixed number of elements, at least one, maps to a Shape
+// too (tuple.go), the Go struct S used as *S, with the fields V0, V1, … for
+// its elements. Its kind is KindTuple, not KindStruct, and Rep.Tuple, not
+// Rep.Shape, gives the struct, so that no code for data shapes takes a tuple
+// for one. There is one struct per structure: labels and readonly are not
+// part of it, the element types' literal types and the members of their
+// mixed unions are, as for a data shape and for the same reason (["a",
+// number] seen as [string, number] could be given another string). The
+// struct is named after the first alias of the structure
+// (Mapper.DeclareShape) or after its elements (Tuple_string_number). A tuple
+// type may refer to itself (type L = [number, L | null]), with a struct of
+// its own, as a recursive data shape has. Mapper.TupleOf makes the
+// representation of a tuple from its elements'. An empty tuple is not
+// supported: Go may give two variables of size zero the same address, so
+// it would have no identity.
 //
 // # Classes
 //

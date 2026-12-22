@@ -356,6 +356,32 @@
 // chain is lowered on the receiver's present value, so nothing after an
 // absent receiver is evaluated.
 //
+// # Tuples
+//
+// A tuple (tuples.go, WSL-T-0045) is a pointer to a struct with a field per
+// element, declared as a data shape's is:
+//
+//	const t: [string, number] = [f(), 1]   t := &Tuple_string_number{V0: f(), V1: 1}
+//	t[1] += 2                              t.V1 += 2
+//	t.length                               rt.TupleLen(t, 2)
+//	const [a, , b = 1] = t                 a := t.V0; b := t.V2.ValueOr(1)
+//
+// An array literal is a tuple or an array by the type its context expects:
+// where that type is a tuple's, the literal is built as it (arrayLiteralRep).
+// The default of a destructuring pattern has no such context in tsc, so the
+// lowering records what it expects of the literals in it (expectLiteral).
+// Element reads and writes are field accesses and go through the code for
+// data-shape properties (field, propertyTarget); for the order of evaluation
+// they are reads and writes of the heap, as those are. Destructuring reads
+// the fields in order (destructureTuple; destructureFields takes the values
+// themselves, for a source that need not be allocated); there is no
+// iterator, since the length is fixed, but a field is read only when its
+// element's turn comes, after the defaults and targets before it. A rest
+// element is a new tuple. A tuple describes itself to the runtime as an
+// object does, with a table marked Tuple, and prints as an array. A tuple
+// where an array, or a tuple of another struct, is expected is rejected
+// (tupleRule5).
+//
 // # Classes
 //
 // A class (classes.go, WSL-T-0034), declared at the top level, is the Go

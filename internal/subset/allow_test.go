@@ -58,6 +58,10 @@ var plannedCases = []string{
 	"iface_repo.wsl.ts",
 	"instanceof.wsl.ts",
 	"labels.wsl.ts",
+	"tuple_destructure.wsl.ts",
+	"tuple_order.wsl.ts",
+	"tuple_print.wsl.ts",
+	"tuples.wsl.ts",
 	"typeof.wsl.ts",
 	"union_classes.wsl.ts",
 	"union_discriminated.wsl.ts",
@@ -141,7 +145,7 @@ func TestAllowListNamesConformanceCases(t *testing.T) {
 }
 
 // TestAllowListIsTheSlice pins the allow-list to the slice of WSL-I-0001
-// and the tasks of WSL-I-0004 and WSL-I-0005 done so far: in particular, none of the
+// and the tasks of WSL-I-0004, WSL-I-0005 and WSL-I-0006 done so far: in particular, none of the
 // constructs that they leave out may slip in.
 func TestAllowListIsTheSlice(t *testing.T) {
 	for _, k := range []ast.Kind{
@@ -155,7 +159,7 @@ func TestAllowListIsTheSlice(t *testing.T) {
 		ast.KindEmptyStatement,
 		ast.KindAmpersandAmpersandEqualsToken, ast.KindBarBarEqualsToken,
 		ast.KindCommaToken,
-		ast.KindAnyKeyword, ast.KindTupleType, ast.KindNonNullExpression,
+		ast.KindAnyKeyword, ast.KindOptionalType, ast.KindRestType, ast.KindNonNullExpression,
 		ast.KindTypeAssertionExpression, ast.KindAsyncKeyword, ast.KindDefaultKeyword,
 	} {
 		if _, ok := allowList[k]; ok {

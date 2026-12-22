@@ -19,9 +19,10 @@ import (
 //     renaming, defaults, nesting and a rest element;
 //   - an array pattern destructures an array (its elements are T | undefined
 //     under noUncheckedIndexedAccess), with holes, defaults, nesting and a
-//     rest element that is a name; a tuple is rejected (tuples are not
-//     supported yet), except an array literal destructured directly, as in
-//     [a, b] = [b, a], whose elements are assigned one by one;
+//     rest element that is a name; or a tuple, whose rest element is a
+//     tuple of the remaining elements; or an array literal destructured
+//     directly, as in [a, b] = [b, a], whose elements are assigned one by
+//     one;
 //   - in an assignment, an object rest element only in a pattern that is
 //     assigned directly ({ a, ...rest } = o), not in a nested one.
 //
@@ -45,7 +46,7 @@ func (v *validator) objectBindingPattern(n *ast.Node) bool {
 }
 
 // arrayBindingPattern checks an array binding pattern: its source must be an
-// array, or, for the pattern of a variable declaration whose initializer is
+// array or a tuple, or, for the pattern of a variable declaration whose initializer is
 // an array literal without spread elements (whose type is a tuple), that
 // literal. The elements are walked; a hole is skipped.
 func (v *validator) arrayBindingPattern(n *ast.Node) bool {
@@ -53,7 +54,7 @@ func (v *validator) arrayBindingPattern(n *ast.Node) bool {
 	if v.anyIn(t) {
 		return false
 	}
-	if !v.isArray(t) && !v.literalSource(n) {
+	if r, err := v.m.ValueOf(t); !v.isArray(t) && !v.literalSource(n) && !(err == nil && r.Kind() == typemap.KindTuple && r.Absent().IsZero()) {
 		return v.rejectArraySource(n)
 	}
 	for _, e := range n.AsBindingPattern().Elements.Nodes {
@@ -97,13 +98,14 @@ func isHole(e *ast.Node) bool {
 }
 
 // rejectArraySource rejects the array pattern n, whose source is not an
-// array.
+// array or a tuple with a representation.
 func (v *validator) rejectArraySource(n *ast.Node) bool {
 	tt := v.typeOf(n)
 	if v.c.IsTupleType(tt) {
-		return v.reject(n, "Destructuring a tuple of type '%s' is not supported yet: tuples are not supported yet. Destructure an array, or an array literal directly, as in '[a, b] = [b, a]'.", v.str(tt))
+		v.checkType(n, nil, "the destructured tuple", tt, false, false)
+		return false
 	}
-	return v.reject(n, "Destructuring a value of type '%s' with an array pattern is not supported yet: only arrays can be destructured.", v.str(tt))
+	return v.reject(n, "Destructuring a value of type '%s' with an array pattern is not supported yet: only arrays and tuples can be destructured.", v.str(tt))
 }
 
 // bindingElement checks an element of a binding pattern: a key that is an
@@ -158,7 +160,7 @@ func (v *validator) destructuringAssignment(n *ast.Node) bool {
 	if left.Kind == ast.KindArrayLiteralExpression && isPlainArrayLiteral(b.Right) && !v.isArray(t) {
 		// [a, b] = [b, a]: each element of the literal to its target.
 		if !discardedOrClause(n) {
-			return v.reject(n, "A destructuring assignment of an array literal used as a value is not supported yet: its value is a tuple. Write it as a statement of its own.")
+			return v.reject(n, "A destructuring assignment of an array literal used as a value is not supported yet: write it as a statement of its own.")
 		}
 		elems := ast.SkipParentheses(b.Right).Elements()
 		for i, e := range left.Elements() {
@@ -195,12 +197,23 @@ func discardedOrClause(n *ast.Node) bool {
 
 // assignmentPattern checks the object or array literal n, a destructuring
 // assignment pattern whose source has the representation src: a data
-// shape or an array. top says that n is assigned directly, rather than
+// shape, an array or a tuple. top says that n is assigned directly, rather than
 // nested in another pattern.
 func (v *validator) assignmentPattern(n *ast.Node, src typemap.Rep, top bool) {
 	if n.Kind == ast.KindArrayLiteralExpression {
+		if src.Kind() == typemap.KindTuple && src.Absent().IsZero() {
+			fields := src.Tuple().Fields()
+			for i, e := range n.Elements() {
+				var fr typemap.Rep
+				if i < len(fields) {
+					fr = fields[i].Rep
+				}
+				v.assignmentElement(e, fr)
+			}
+			return
+		}
 		if src.Kind() != typemap.KindArray || !src.Absent().IsZero() {
-			v.reject(n, "Destructuring a value that is not an array with an array pattern is not supported yet: only arrays, and array literals assigned directly, can be destructured.")
+			v.reject(n, "Destructuring a value that is not an array with an array pattern is not supported yet: only arrays, tuples, and array literals assigned directly, can be destructured.")
 			return
 		}
 		for _, e := range n.Elements() {
@@ -371,8 +384,9 @@ func (v *validator) optionalChainValue(n *ast.Node) {
 	}
 }
 
-// declaredType returns the declared type of the variable or property that
-// the identifier or property access n refers to, or the zero Type.
+// declaredType returns the declared type of the variable, property or tuple
+// element that the identifier, property access or element access n refers
+// to, or the zero Type.
 func (v *validator) declaredType(n *ast.Node) tsc.Type {
 	switch n.Kind {
 	case ast.KindIdentifier:
@@ -383,6 +397,8 @@ func (v *validator) declaredType(n *ast.Node) tsc.Type {
 		return v.c.TypeOfSymbol(s)
 	case ast.KindPropertyAccessExpression:
 		return v.c.TypeOfSymbol(v.c.SymbolAtLocation(n.Name()))
+	case ast.KindElementAccessExpression:
+		return v.c.TupleElementType(n)
 	}
 	return tsc.Type{}
 }

@@ -43,9 +43,10 @@ import (
 // array or call a function, the pattern reads through an rt.ArrayIter
 // instead, which follows JavaScript's iterator protocol: it reads the
 // length at each step, and once it has reached the end it stays there. An
-// array literal destructured directly ([x, y] = [y, x], whose type is a
-// tuple) evaluates its elements into temporaries first, as JavaScript builds
-// the array first, and then assigns them.
+// array literal destructured directly ([x, y] = [y, x]) evaluates its
+// elements into temporaries first, as JavaScript builds the array first, and
+// then assigns them. A tuple is destructured by reading its fields, each
+// where the pattern reaches it, without allocating (see destructureTuple).
 
 // pattern is a destructuring pattern: an object or array binding pattern
 // (of a declaration, a parameter or a for…of variable), or an object or array
@@ -262,6 +263,9 @@ func hasSpread(n *tsast.Node) bool {
 // destructure returns the statements that destructure src, a value that may
 // be evaluated more than once, with p.
 func (l *lowerer) destructure(p *pattern, src value) []ast.Stmt {
+	if p.array && src.rep.Kind() == typemap.KindTuple {
+		return l.destructureTuple(p, src)
+	}
 	if p.array {
 		return l.destructureArray(p, src)
 	}
@@ -542,6 +546,7 @@ func (l *lowerer) literalDefault(raw value, want typemap.Rep, def *tsast.Node) (
 //	if v := raw; v != nil { x = v } else { x = def }         (a reference, a mixed union)
 //	if v := raw; !v.IsUndefined() { x = … } else { x = def } (an rt.Nullish)
 func (l *lowerer) storeDefault(s sink, raw value, def *tsast.Node, node *tsast.Node) []ast.Stmt {
+	defer l.expectLiteral(def, s.rep)()
 	if raw.x == nil {
 		// The value undefined (or null, which keeps no default).
 		if raw.rep.Kind() == typemap.KindNull {

@@ -104,6 +104,9 @@ type lowerer struct {
 	// declared types rather than the checker's narrowed ones (see
 	// narrowedPresent).
 	unnarrowed map[*tsast.Node]bool
+	// expected holds the representation that an array literal is built in,
+	// where its contextual type does not say (see expectLiteral).
+	expected map[*tsast.Node]typemap.Rep
 	// classes holds the program's classes, by symbol; tdzRefs the uses of
 	// a class that check its initialization flag (see classes.go).
 	classes    map[tsc.Symbol]*classInfo

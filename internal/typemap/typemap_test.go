@@ -210,7 +210,13 @@ var mapCases = []struct {
 	{ts: "typeof TypeError", err: "Type 'TypeErrorConstructor' is not supported yet."},
 	{ts: `1 | "a"`, want: "any", desc: "any(number|string)"},
 	{ts: "number[] | string[]", parts: []string{"Type '", "number[]", "string[]", "' is not supported yet: unions other than"}},
-	{ts: "[number, string]", err: "Type '[number, string]' is not supported yet."},
+	{ts: "[number, string]", want: "*Tuple_number_string"},
+	{ts: "readonly [a: number, b: string] | undefined", want: "*Tuple_number_string"},
+	{ts: "[number, string][]", want: "*rt.Array[*Tuple_number_string]"},
+	{ts: "[number, string?]", err: "Type '[number, string?]' is not supported yet: optional elements in tuple types are not supported yet: a tuple has a fixed number of elements; write 'T | undefined' for an element that may be undefined."},
+	{ts: "[number, ...string[]]", err: "Type '[number, ...string[]]' is not supported yet: rest elements in tuple types are not supported yet: a tuple has a fixed number of elements; use an array, or an object with an array property."},
+	{ts: "[]", err: "Type '[]' is not supported yet: an empty tuple is not supported."},
+	{ts: "[string] | [number]", err: "Type '[string] | [number]' is not supported yet: a union of tuple types with different elements, or of a tuple type with other types, is not supported yet; only 'T | undefined', 'T | null' and 'T | null | undefined' of a tuple type are."},
 	{ts: "Color", err: "Type 'Color' is not supported yet."},
 	{ts: "Color.Red", err: "Type 'Color.Red' is not supported yet."},
 	{ts: "{ a: number } & { b: string }", err: "Type '{ a: number; } & { b: string; }' is not supported yet."},
@@ -223,7 +229,7 @@ var mapCases = []struct {
 	{ts: "(a: number | undefined, b: number) => number", want: "func(rt.Opt[float64], float64) float64"},
 	{ts: "(...xs: number[]) => void", want: "func(*rt.Array[float64])", desc: "func(...*rt.Array[float64])"},
 	{ts: "(a: string, ...xs: (number | undefined)[]) => void", want: "func(string, *rt.Array[rt.Opt[float64]])", desc: "func(string, ...*rt.Array[rt.Opt[float64](undefined)])"},
-	{ts: "(...xs: [number, string]) => void", err: "Type '(xs_0: number, xs_1: string) => void' is not supported yet because of '[number, string]'."},
+	{ts: "(...xs: [number, string]) => void", err: "Type '(xs_0: number, xs_1: string) => void' is not supported yet: a rest parameter must have an array type."},
 	{ts: "typeof generic", err: "Type '<T>(value: T) => T' is not supported yet: generic functions are not supported yet."},
 	{ts: "(this: string) => void", err: "Type '(this: string) => void' is not supported yet: 'this' parameters are not supported yet."},
 	{ts: "{ (x: number): void; (x: string): void }", err: "Type '{ (x: number): void; (x: string): void; }' is not supported yet: overloaded function types are not supported yet."},
@@ -1523,5 +1529,88 @@ type SNU = { v?: string | number };
 	fsnu, _ := snu.Shape().Field("v")
 	if !fsn.Rep.Equal(fsb.Rep) || fsn.Rep.Describe() != "any(number|string)" || fsnu.Rep.Describe() != "any(number|string|undefined)" {
 		t.Errorf("fields %s, %s, %s", fsn.Rep.Describe(), fsb.Rep.Describe(), fsnu.Rep.Describe())
+	}
+}
+
+// TestTuples maps tuple types (WSL-T-0045): an alias, an inline type, a
+// labelled type and a readonly one of one structure are one Go type, named
+// after the alias; literal types and the absent values of the elements are
+// part of the structure; TupleOf gives the same struct as the type; a
+// tuple's struct is never a data shape's; and a tuple may refer to itself.
+func TestTuples(t *testing.T) {
+	p := load(t, `
+declare const inline: [string, number];
+type Entry = [string, number];
+type Again = readonly [string, number];
+declare const labelled: [name: string, count: number];
+declare const both: [string, number] | readonly [string, number];
+declare const swapped: [number, string];
+declare const literal: ["a" | "b", number];
+declare const undef: [string, number | undefined];
+declare const nul: [string, number | null];
+declare const nested: [Entry[], [boolean], Entry | undefined];
+declare const long: [number, number, number, number, number];
+type List = [number, List | null];
+declare const data: { V0: string; V1: number };
+`)
+	c := p.Checker()
+	m := typemap.New(c)
+	of := func(name string) typemap.Rep {
+		t.Helper()
+		r, err := m.Of(declaredType(t, p, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return r
+	}
+	typeOf := func(name string) tsc.Type {
+		return c.DeclaredTypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+	}
+	// The inline type is mapped before any declaration names it.
+	inline := of("inline")
+	for _, name := range []string{"Entry", "Again", "List"} {
+		if err := m.DeclareShape(typeOf(name), name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	made := m.TupleOf(typemap.String, typemap.Float64)
+	m.NameShapes(names.NewScope(nil).Fresh)
+	entry, _ := m.Of(typeOf("Entry"))
+	again, _ := m.Of(typeOf("Again"))
+	for name, r := range map[string]typemap.Rep{"inline": inline, "Again": again, "labelled": of("labelled"), "both": of("both"), "TupleOf": made} {
+		if !r.Equal(entry) || r.Tuple() != entry.Tuple() || r.String() != "*Entry" {
+			t.Errorf("%s is %s, not the struct of Entry, %s", name, r.Describe(), entry.Describe())
+		}
+	}
+	if entry.Kind() != typemap.KindTuple || entry.Shape() != nil || !entry.Tuple().IsTuple() || !entry.IsReference() {
+		t.Errorf("Entry is %s of kind %s, with the data shape %v", entry, entry.Kind(), entry.Shape())
+	}
+	for _, name := range []string{"swapped", "literal", "undef", "nul", "data"} {
+		if of(name).Equal(entry) {
+			t.Errorf("%s is the struct of Entry", name)
+		}
+	}
+	if of("undef").Equal(of("nul")) {
+		t.Errorf("an element that may be undefined and one that may be null are one structure")
+	}
+
+	list, _ := m.Of(typeOf("List"))
+	for _, c := range []struct {
+		r          typemap.Rep
+		name, want string
+	}{
+		{entry, "*Entry", "V0 string; V1 float64"},
+		{of("swapped"), "*Tuple_number_string", "V0 float64; V1 string"},
+		{of("nested"), "*Tuple_TupleArray_Tuple_Tuple", "V0 *rt.Array[*Entry]; V1 *Tuple_boolean; V2 *Entry(undefined)"},
+		{of("long"), "*Tuple_number_number_number_number_etc", "V0 float64; V1 float64; V2 float64; V3 float64; V4 float64"},
+		{list, "*List", "V0 float64; V1 *List(null)"},
+	} {
+		var got []string
+		for _, f := range c.r.Tuple().Fields() {
+			got = append(got, f.GoName+" "+f.Rep.Describe())
+		}
+		if c.r.String() != c.name || strings.Join(got, "; ") != c.want {
+			t.Errorf("%s: %s, want %s: %s", c.r, strings.Join(got, "; "), c.name, c.want)
+		}
 	}
 }

@@ -91,7 +91,7 @@ func TestConsoleObjects(t *testing.T) {
 	}
 	cases := readTable[consoleCase](t, "objects.json")
 	stdout, stderr := captureOutput(t)
-	for _, layout := range []objectLayout{objectsByDeclaration, objectsOrdered, objectsByTypeOrder} {
+	for _, layout := range []objectLayout{objectsByDeclaration, objectsOrdered, objectsByTypeOrder, arraysAsTuples} {
 		for _, c := range cases {
 			refs := map[int]any{}
 			args := make([]any, len(c.Args))

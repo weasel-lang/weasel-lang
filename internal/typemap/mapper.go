@@ -193,7 +193,7 @@ func (m *Mapper) of(t tsc.Type) result {
 	if s := m.building[t]; s != nil {
 		// A data shape that refers to itself, as interface L { next: L |
 		// null } does, directly or through other types.
-		return result{rep: Rep{kind: KindStruct, shape: m.recursive(s)}}
+		return result{rep: m.recursive(s).rep()}
 	}
 	if m.pending[t] && t.Kind() != tsc.KindUnion {
 		// A recursive type such as type A = A[] or type F = (f: F) => void.
@@ -258,8 +258,8 @@ func (m *Mapper) compute(t tsc.Type) result {
 }
 
 // union maps T | undefined, T | null, T | null | undefined, unions of
-// literals of one primitive, unions of errors, unions of object types (see
-// objectUnion) and mixed unions of primitives (Mixed, which holds null and
+// literals of one primitive, unions of errors, unions of tuple types that are
+// one struct (see tupleUnion), unions of object types (see objectUnion) and mixed unions of primitives (Mixed, which holds null and
 // undefined itself; see mixedMembers). tsc flattens unions, so boolean | undefined
 // arrives as true | false | undefined and "a" | "b" | undefined as three
 // members.
@@ -291,6 +291,10 @@ func (m *Mapper) union(t tsc.Type) result {
 		// Error, which flows in as the rt.Error inside it.
 		base = result{rep: Error}
 	default:
+		if r, ok := m.tupleUnion(rest); ok {
+			base = r
+			break
+		}
 		if r, ok := m.objectUnion(t, rest); ok {
 			if r.err != nil {
 				return r
@@ -310,7 +314,7 @@ func (m *Mapper) union(t tsc.Type) result {
 			return result{rep: MixedOf(members)}
 		}
 		if !ok {
-			return m.unsupported(t, unionReason(rest))
+			return m.unsupported(t, unionReason(m.c, rest))
 		}
 		base = result{rep: prim}
 	}
@@ -360,11 +364,16 @@ func primitiveOfAll(ts []tsc.Type) (Rep, bool) {
 
 // unionReason says why a union whose members other than null and undefined
 // are ts has no representation.
-func unionReason(ts []tsc.Type) string {
+func unionReason(c *tsc.Checker, ts []tsc.Type) string {
 	prims := 0
 	for _, t := range ts {
 		if _, ok := primitiveOfAll([]tsc.Type{t}); ok {
 			prims++
+		}
+	}
+	for _, t := range ts {
+		if c.IsTupleType(t) {
+			return "a union of tuple types with different elements, or of a tuple type with other types, is not supported yet; only 'T | undefined', 'T | null' and 'T | null | undefined' of a tuple type are"
 		}
 	}
 	if prims > 0 && prims < len(ts) {
@@ -394,9 +403,9 @@ func mixedMembers(ts []tsc.Type) (MixedMembers, bool) {
 	return s, s != MixedNumber && s != MixedString && s != MixedBoolean
 }
 
-// object maps arrays, function types, the error types of ErrorName, the
+// object maps arrays, tuples (see tuple), function types, the error types of ErrorName, the
 // program's classes, behavioural interfaces (see iface) and data shapes
-// (see shape); every other object type (tuples, Map, …) is not supported
+// (see shape); every other object type (Map, Date, …) is not supported
 // yet.
 func (m *Mapper) object(t tsc.Type) result {
 	if IsErrorType(t) {
@@ -414,6 +423,9 @@ func (m *Mapper) object(t tsc.Type) result {
 			return m.because(t, elem.err)
 		}
 		return result{rep: ArrayOf(elem.rep)}
+	}
+	if m.c.IsTupleType(t) {
+		return m.tuple(t)
 	}
 	if IsBehavioural(m.c, t) {
 		return m.iface(t)

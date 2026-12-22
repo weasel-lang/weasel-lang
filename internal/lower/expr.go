@@ -179,22 +179,26 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 	if !ok {
 		// A B | null | undefined (an rt.Nullish) narrowed to a subclass of
 		// B, or an Error | null | undefined to a subclass of Error.
-		if v, ok := l.convertClass(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
-			return v
-		}
-		if v, ok := l.convertError(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
-			return v
-		}
-		if v, ok := l.convertIface(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
-			return v
-		}
-		if v, ok := l.convertUnion(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
+		if v, ok := l.convertNarrowed(value{x: x, rep: declared, pure: pure}, narrowed, id); ok {
 			return v
 		}
 		l.internal(id, "no conversion from the declared %s to the narrowed %s", declared, narrowed)
 		return bad(narrowed)
 	}
 	return value{x: conv.Apply(x, narrowed), rep: narrowed, pure: pure}
+}
+
+// convertNarrowed converts v, a reference to a variable, property or
+// element, to the representation of the type the checker has narrowed it to,
+// where typemap.Convert does not: a class, an error, a behavioural interface
+// or a union of object types narrowed to one of its own.
+func (l *lowerer) convertNarrowed(v value, narrowed typemap.Rep, n *tsast.Node) (value, bool) {
+	for _, conv := range []func(value, typemap.Rep, *tsast.Node) (value, bool){l.convertClass, l.convertError, l.convertIface, l.convertUnion} {
+		if w, ok := conv(v, narrowed, n); ok {
+			return w, true
+		}
+	}
+	return value{}, false
 }
 
 // convert converts v to the representation of the slot it flows into: a
@@ -986,6 +990,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 	if v.rep.Kind() == typemap.KindArray {
 		return value{x: methodCall(v.x, "Len"), rep: typemap.Float64}
 	}
+	if v.rep.Kind() == typemap.KindTuple {
+		return tupleLen(v)
+	}
 	l.internal(n, "the length of a value of representation %s", v.rep)
 	return bad(typemap.Float64)
 }
@@ -995,6 +1002,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 // type the checker gives the read here (Rule 0: a read the checker has
 // narrowed is unwrapped).
 func (l *lowerer) elementRead(n *tsast.Node) value {
+	if l.isTupleAccess(n) {
+		return l.fieldRead(n, l.expr(n.Expression()))
+	}
 	e := n.AsElementAccessExpression()
 	vals := l.operands([]*tsast.Node{e.Expression, e.ArgumentExpression}, func(i int, x *tsast.Node) value {
 		if i == 0 {
@@ -1106,16 +1116,12 @@ func nullDepths(r typemap.Rep, d int, depths []ast.Expr) []ast.Expr {
 // elements as params.go describes. The element type comes from the
 // contextual type, if there is one (the declared type of the variable it
 // initializes, the parameter it is passed to), so that [] and [1] fit a
-// (number | undefined)[]; else from the literal's own type.
+// (number | undefined)[]; else from the literal's own type. Where that is a
+// tuple type, the literal is a tuple (see tupleLiteral).
 func (l *lowerer) arrayLiteral(n *tsast.Node) value {
-	rep := typemap.Rep{}
-	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
-		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindArray {
-			rep = present(r)
-		}
-	}
-	if rep.IsZero() {
-		rep = l.repOf(l.typeAt(n), n)
+	rep := l.arrayLiteralRep(n)
+	if rep.Kind() == typemap.KindTuple {
+		return l.tupleLiteral(n, rep)
 	}
 	if rep.Kind() != typemap.KindArray {
 		l.internal(n, "an array literal of representation %s", rep)

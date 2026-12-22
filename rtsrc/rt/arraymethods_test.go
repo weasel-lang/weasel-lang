@@ -554,3 +554,21 @@ func TestSortTable(t *testing.T) {
 		}
 	}
 }
+
+// TestJoinTuples checks that join converts a tuple as the array it is in
+// JavaScript, and an array met again inside itself, which only a tuple can
+// hold, to the empty string.
+func TestJoinTuples(t *testing.T) {
+	tuple := func(vals ...any) *testObject {
+		return &testObject{t: &ObjectType{Tuple: true, Props: make([]Prop, len(vals))}, vals: vals}
+	}
+	a := NewArray(tuple("a", 1.0, Undefined), tuple(tuple(true), Null, NewArray(2.0, 3.0)))
+	if got, want := a.Join("; "), "a,1,; true,,2,3"; got != want {
+		t.Errorf("join = %q, want %q", got, want)
+	}
+	c := tuple(1.0, nil, 2.0)
+	c.vals[1] = c
+	if got, want := NewArray(c, c).Join("|"), "1,,2|1,,2"; got != want {
+		t.Errorf("join of a circular tuple = %q, want %q", got, want)
+	}
+}

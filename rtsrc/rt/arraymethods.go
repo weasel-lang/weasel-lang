@@ -516,7 +516,17 @@ func isUndefinedElem(v any, nulls bool) bool {
 // joinArray converts the array a to a string as Array.prototype.join does,
 // with the separator sep: the elements as String converts them, null and
 // undefined as empty strings.
-func joinArray(a jsArray, sep string) string {
+//
+// An array can hold itself only through a tuple. JavaScript then converts
+// it, met again inside itself, to the empty string.
+func joinArray(a jsArray, sep string) string { return joinInside(a, sep, nil) }
+
+// joinInside is joinArray for an array inside those of outer.
+func joinInside(a jsArray, sep string, outer []arrayLike) string {
+	if slices.Contains(outer, a.a) {
+		return ""
+	}
+	outer = append(outer, a.a)
 	var b strings.Builder
 	for i := range a.len() {
 		if i > 0 {
@@ -524,6 +534,8 @@ func joinArray(a jsArray, sep string) string {
 		}
 		switch e := a.elem(i).(type) {
 		case UndefinedType, NullType:
+		case jsArray:
+			b.WriteString(joinInside(e, ",", outer))
 		default:
 			b.WriteString(toJSString(e))
 		}

@@ -7,7 +7,7 @@
 // @expect WSL2002 @line 31
 // @expect WSL2002 @line 32
 // @expect WSL2001 @line 33
-// @expect WSL2002 @line 34
+// @expect WSL2001 @line 34
 // @expect WSL2002 @line 38
 // @expect WSL2002 @line 39
 // @expect WSL2002 @line 43
@@ -26,11 +26,11 @@ const { "y": qy } = p;
 let ax = 0;
 ({ [key]: ax } = p);
 
-// Tuples, strings and other values that are not arrays or objects.
-const [[t0, t1]] = [[1, 2]];
+// Strings and other values that are not arrays, tuples or objects.
+const [[t0, t1]] = ["ab"];
 const [c0] = "ab";
 const { length: len } = xs;
-function pair(t: [number, string]): void {
+function pair(t: [number, string?]): void {
     const [n, s] = t;
 }
 

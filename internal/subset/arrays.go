@@ -49,7 +49,8 @@ var callbackMethods = map[string]bool{
 //     value whose truthiness is supported (see testable);
 //   - concat's arguments are arrays of the receiver's type, or elements
 //     that are not arrays: JavaScript spreads every array argument, so an
-//     array that would be one element of an array of arrays is rejected;
+//     array (or tuple) that would be one element of an array of arrays is
+//     rejected;
 //   - the call's result has a Go representation (map to void, for one,
 //     has none).
 func (v *validator) arrayCall(n *ast.Node, member string) bool {
@@ -88,10 +89,12 @@ func (v *validator) arrayCall(n *ast.Node, member string) bool {
 		}
 	case member == "join" || member == "sort" && len(args) == 0:
 		if !printableRep(elem) {
-			v.report(diag.UnsupportedLibrary, n, "'%s' on an array of type '%s' is not supported yet: it converts the elements to strings, and weasel-ts converts numbers, strings, booleans, null, undefined and arrays of these, not functions.", member, v.str(recvType))
+			v.report(diag.UnsupportedLibrary, n, "'%s' on an array of type '%s' is not supported yet: it converts the elements to strings, and weasel-ts converts numbers, strings, booleans, null, undefined and arrays and tuples of these, not functions or objects.", member, v.str(recvType))
 		}
 	case member == "concat":
-		nested := elem.Kind() == typemap.KindArray || elem.Kind() == typemap.KindNullish && elem.Elem().Kind() == typemap.KindArray
+		// JavaScript spreads a tuple too, which is an array there.
+		isArray := func(r typemap.Rep) bool { return r.Kind() == typemap.KindArray || r.Kind() == typemap.KindTuple }
+		nested := isArray(elem) || elem.Kind() == typemap.KindNullish && isArray(elem.Elem())
 		for _, a := range args {
 			t := v.typeOf(a)
 			r, err := v.m.ValueOf(t)
@@ -101,7 +104,9 @@ func (v *validator) arrayCall(n *ast.Node, member string) bool {
 				v.report(diag.UnsupportedLibrary, a, "'concat' of a value of type '%s' is not supported yet: it is an array that may be absent, which JavaScript spreads or adds as an element depending on its value. Narrow it first.", v.str(t))
 			case r.Equal(recv):
 			case nested:
-				v.report(diag.UnsupportedLibrary, a, "'concat' of a single element to an array of arrays is not supported: JavaScript spreads every argument that is an array. Wrap the element in an array, as in 'xss.concat([xs])'.")
+				v.report(diag.UnsupportedLibrary, a, "'concat' of a single element to an array of arrays or tuples is not supported: JavaScript spreads every argument that is an array. Wrap the element in an array, as in 'xss.concat([xs])'.")
+			case v.isTuple(t):
+				v.report(diag.UnsupportedLibrary, a, "'concat' of a tuple of type '%s' is not supported yet: write an array of its elements instead, as in 'xs.concat([t[0], t[1]])'.", v.str(t))
 			case v.isArray(t):
 				v.report(diag.UnsupportedLibrary, a, "'concat' of an array of type '%s' to one of type '%s' is not supported yet: the element types must have the same Go representation.", v.str(t), v.str(recvType))
 			default:

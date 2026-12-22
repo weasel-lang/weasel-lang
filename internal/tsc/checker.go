@@ -1,6 +1,7 @@
 package tsc
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -398,9 +399,69 @@ func (c *Checker) ShorthandAssignmentValueSymbol(n *ast.Node) Symbol {
 	return Symbol{c.c.GetShorthandAssignmentValueSymbol(n)}
 }
 
+// TupleIndex returns the index of the element access n (t[i]) if it is a
+// number literal that is a whole number, such as t[0].
+func TupleIndex(n *ast.Node) (int, bool) {
+	if n.Kind != ast.KindElementAccessExpression {
+		return 0, false
+	}
+	i := ast.SkipParentheses(n.AsElementAccessExpression().ArgumentExpression)
+	if i == nil || i.Kind != ast.KindNumericLiteral {
+		return 0, false
+	}
+	v, err := strconv.Atoi(i.Text())
+	return v, err == nil && v >= 0
+}
+
+// TupleElementType returns the declared type of the element of a tuple that
+// the element access n (t[0]) refers to, or the zero Type if n's receiver,
+// apart from null and undefined, is not a tuple type or its index is not a
+// literal (see TupleIndex).
+func (c *Checker) TupleElementType(n *ast.Node) Type {
+	i, ok := TupleIndex(n)
+	if !ok {
+		return Type{}
+	}
+	elems := c.TupleElements(c.NonNullableType(c.TypeAtLocation(n.Expression())))
+	if i >= len(elems) {
+		return Type{}
+	}
+	return elems[i].Type
+}
+
 // IsTupleType reports whether t is a tuple type such as [number, string].
 func (c *Checker) IsTupleType(t Type) bool {
 	return !t.IsZero() && checker.IsTupleType(t.t)
+}
+
+// TupleElement is an element of a tuple type.
+type TupleElement struct {
+	// Type is the element's type; for a rest element (...T[]) it is T.
+	Type Type
+	// Optional reports an optional element ([A, B?]).
+	Optional bool
+	// Variable reports an element that stands for any number of elements:
+	// a rest element ([A, ...B[]]) or a variadic one ([A, ...T]).
+	Variable bool
+}
+
+// TupleElements returns the elements of the tuple type t, in order, or nil
+// for any other type.
+func (c *Checker) TupleElements(t Type) []TupleElement {
+	if !c.IsTupleType(t) {
+		return nil
+	}
+	flags := t.t.TargetTupleType().ElementFlags()
+	args := c.TypeArguments(t)
+	out := make([]TupleElement, len(flags))
+	for i, f := range flags {
+		out[i] = TupleElement{
+			Type:     args[i],
+			Optional: f&checker.ElementFlagsOptional != 0,
+			Variable: f&checker.ElementFlagsVariable != 0,
+		}
+	}
+	return out
 }
 
 // IsProperty reports whether s is a property (of an interface, a type

@@ -195,7 +195,8 @@ func (l *lowerer) chainLinks(top *tsast.Node, links []*tsast.Node, s sink, absen
 }
 
 // narrowedPresent reports whether recv, the receiver of a '?.', is a
-// variable (other than a const, see chainLinks) or property whose declared type may be null or undefined but
+// variable (other than a const, see chainLinks), property or tuple element
+// whose declared type may be null or undefined but
 // which the checker has narrowed to a type that cannot (as after an
 // assignment, x = f(); x?.y). The checker's conclusion does not survive a
 // call that assigns the variable or property, which it does not see, so the
@@ -207,14 +208,17 @@ func narrowedPresent(c *tsc.Checker, recv *tsast.Node) bool {
 	return !d.IsZero() && hasNullishType(d) && !hasNullishType(c.TypeAtLocation(recv))
 }
 
-// declaredTypeOf returns the declared type of the variable or property that
-// the identifier or property access n refers to, or the zero Type.
+// declaredTypeOf returns the declared type of the variable, property or
+// tuple element that the identifier, property access or element access n
+// refers to, or the zero Type.
 func declaredTypeOf(c *tsc.Checker, n *tsast.Node) tsc.Type {
 	switch n.Kind {
 	case tsast.KindIdentifier:
 		return c.TypeOfSymbol(refSymbol(c, n))
 	case tsast.KindPropertyAccessExpression:
 		return c.TypeOfSymbol(c.SymbolAtLocation(n.Name()))
+	case tsast.KindElementAccessExpression:
+		return c.TupleElementType(n)
 	}
 	return tsc.Type{}
 }

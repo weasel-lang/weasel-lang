@@ -50,7 +50,7 @@ func (l *lowerer) registerShapes() {
 			tsast.KindArrayLiteralExpression, tsast.KindCallExpression, tsast.KindPropertyAccessExpression,
 			tsast.KindElementAccessExpression, tsast.KindConditionalExpression, tsast.KindBinaryExpression:
 			_, _ = l.m.ValueOf(l.typeAt(n))
-			if ctx := l.c.ContextualType(n); !ctx.IsZero() && n.Kind == tsast.KindObjectLiteralExpression {
+			if ctx := l.c.ContextualType(n); !ctx.IsZero() && (n.Kind == tsast.KindObjectLiteralExpression || n.Kind == tsast.KindArrayLiteralExpression) {
 				_, _ = l.m.Of(ctx)
 			}
 		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindMethodDeclaration,
@@ -206,7 +206,7 @@ func (l *lowerer) literalShape(n *tsast.Node) *typemap.Shape {
 }
 
 // fieldRead lowers the read of the property n (o.p) of the object recv, a
-// data shape: the field, converted from its representation to that of the
+// data shape, or of the element n (t[0]) of the tuple recv: the field, converted from its representation to that of the
 // type the checker gives the read at this point (Rule 0): an optional
 // property reads as T | undefined, and as T once narrowed.
 func (l *lowerer) fieldRead(n *tsast.Node, recv value) value {
@@ -221,6 +221,9 @@ func (l *lowerer) fieldRead(n *tsast.Node, recv value) value {
 	}
 	conv, ok := typemap.Convert(f.Rep, narrowed)
 	if !ok {
+		if v, ok := l.convertNarrowed(value{x: x, rep: f.Rep, pure: recv.pure}, narrowed, n); ok {
+			return v
+		}
 		l.internal(n, "no conversion from the property's %s to the narrowed %s", f.Rep.Describe(), narrowed.Describe())
 		return bad(narrowed)
 	}
@@ -228,8 +231,12 @@ func (l *lowerer) fieldRead(n *tsast.Node, recv value) value {
 }
 
 // field returns the field of the property access n on a value of
-// representation recv: a data shape, or an object of a class.
+// representation recv, a data shape or an object of a class, or of the
+// element access n (t[0]) on a tuple.
 func (l *lowerer) field(n *tsast.Node, recv typemap.Rep) (typemap.Field, bool) {
+	if n.Kind == tsast.KindElementAccessExpression {
+		return l.tupleField(n, recv)
+	}
 	if recv.Kind() == typemap.KindClass {
 		cls := recv.Class()
 		if m, ok := cls.Member(n.Name().Text(), false); ok && m.Kind == tsc.MemberField {
@@ -272,10 +279,10 @@ func isShapeType(c *tsc.Checker, t tsc.Type) bool {
 }
 
 // involvesShape reports whether r is or contains a Struct, a Class, an
-// Iface or a Union.
+// Iface, a Union or a Tuple.
 func involvesShape(r typemap.Rep) bool {
 	switch r.Kind() {
-	case typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion:
+	case typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple:
 		return true
 	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
 		return involvesShape(r.Elem())
@@ -305,6 +312,10 @@ func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
 	name := ""
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)
+	}
+	if involvesTuple(from) || involvesTuple(to) {
+		l.tupleRule5(node, src, dst, name, from, to)
+		return
 	}
 	if innerUnion(from) != nil && l.unionRule5(node, src, dst, from, to) {
 		return
