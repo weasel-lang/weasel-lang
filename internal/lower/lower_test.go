@@ -239,6 +239,38 @@ console.log(x, y, i++, ++i, (y -= 2), i);
 	wantOutput(t, source, "8 7 1 3 5 3\n")
 }
 
+// TestArrayPatternIterator: an array pattern reads through an iterator where
+// a default or a target may change the array, also by assigning an element,
+// and by index otherwise.
+func TestArrayPatternIterator(t *testing.T) {
+	const decls = `const xs: number[] = [1];
+const ys: number[] = [1];
+const t: [number, number] = [1, 2];
+const d: Record<string, number> = {};
+const fs: (() => number)[] = [];
+`
+	for _, stmt := range []string{
+		"const [a = (ys[0] = 1), b] = xs; console.log(a, b);",
+		"if (ys[0] !== undefined) { const [a = (ys[0] += 1), b] = xs; console.log(a, b); }",
+		"if (ys[0] !== undefined) { const [a = ys[0]++, b] = xs; console.log(a, b); }",
+		"if (ys[0] !== undefined) { const [a = --ys[0], b] = xs; console.log(a, b); }",
+		"const [a = [(ys[0]) = 1].length, b] = xs; console.log(a, b);",
+		"const [a = ([ys[0] = 0] = ys).length, b] = xs; console.log(a, b);",
+		"const [a = ys.push(1), b] = xs; console.log(a, b);",
+		"[ys[0] = 1, ys[1] = 2] = xs;",
+	} {
+		contains(t, generate(t, decls+stmt), "it := xs.Iter()")
+	}
+	for _, stmt := range []string{
+		"const [a = ys[0], b = ys.length, ...c] = xs; console.log(a, b, c);",
+		"const [a = (t[0] === 1 ? 1 : 2), b = d.k] = xs; console.log(a, b);",
+		"const [a = (d.k = 1), b = (d[\"m\"] = 2)] = xs; console.log(a, b);",
+		"const [a = () => (ys[0] = 1), b = () => ys.push(1)] = fs; console.log(a(), b());",
+	} {
+		lacks(t, generate(t, decls+stmt), ".Iter()")
+	}
+}
+
 // TestEvaluationOrder checks that a variable read before a call that
 // assigns it is pinned, so that Go reads it first, as JavaScript does.
 func TestEvaluationOrder(t *testing.T) {

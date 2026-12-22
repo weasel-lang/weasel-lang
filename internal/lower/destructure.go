@@ -39,10 +39,11 @@ import (
 //
 // An array pattern reads the elements with Array.Get, which gives undefined
 // past the end, and a rest element (...rest) copies the remaining elements
-// into a new array (Array.Rest). Where a default or a target may change the
-// array or call a function, the pattern reads through an rt.ArrayIter
-// instead, which follows JavaScript's iterator protocol: it reads the
-// length at each step, and once it has reached the end it stays there. An
+// into a new array (Array.Rest). Where a default or a target assigns
+// anything or calls a function (see writes and changesArray), so that it may
+// change the array, the pattern reads through an rt.ArrayIter instead, which
+// follows JavaScript's iterator protocol: it reads the length at each step,
+// and once it has reached the end it stays there. An
 // array literal destructured directly ([x, y] = [y, x]) evaluates its
 // elements into temporaries first, as JavaScript builds the array first, and
 // then assigns them. A tuple is destructured by reading its fields, each
@@ -198,18 +199,27 @@ func (l *lowerer) writes(p *pattern) map[tsc.Symbol]bool {
 	return out
 }
 
-// calls reports whether evaluating the pattern's defaults and assignment
-// targets calls a function other than console.log and console.error. A
-// library function that runs no program code writes no variable or property
-// (see writes), but it may change the length of the array that the pattern
-// reads (xs.push(1)).
-func (l *lowerer) calls(p *pattern) bool {
+// changesArray reports whether evaluating the pattern's defaults and
+// assignment targets may change the length of an array in a way that writes
+// does not report: whether it calls a function other than console.log and
+// console.error, or assigns an element of an array. A library function that
+// runs no program code (xs.push(1)) and the store of an element (xs[i] = 1,
+// xs[i]++, or xs[i] as a target) write no variable or property, but either
+// may make the array that the pattern reads longer, maybe under another name.
+func (l *lowerer) changesArray(p *pattern) bool {
 	found := false
 	visit := func(n *tsast.Node) bool {
-		if n.Kind == tsast.KindCallExpression && !l.a.isConsoleCallee(skipParens(n.Expression())) {
-			found = true
+		switch n.Kind {
+		case tsast.KindArrowFunction:
+			return false
+		case tsast.KindCallExpression:
+			found = found || !l.a.isConsoleCallee(skipParens(n.Expression()))
+		case tsast.KindElementAccessExpression:
+			// A tuple's length is fixed, and a dictionary is no array.
+			write, _ := writeKind(n)
+			found = found || write && !l.isTupleAccess(n) && !isDictAccess(l.c, n)
 		}
-		return !found && n.Kind != tsast.KindArrowFunction && !isLiteralMethod(n)
+		return !found && !isLiteralMethod(n)
 	}
 	for _, e := range p.elems {
 		if e.def != nil {
@@ -218,7 +228,7 @@ func (l *lowerer) calls(p *pattern) bool {
 		if e.target != nil {
 			walkExpr(e.target, visit)
 		}
-		found = found || e.sub != nil && l.calls(e.sub)
+		found = found || e.sub != nil && l.changesArray(e.sub)
 	}
 	return found
 }
@@ -330,7 +340,7 @@ func (l *lowerer) destructureArray(p *pattern, src value) []ast.Stmt {
 	// it is the iterator, if the pattern needs one (see the top of this
 	// file).
 	it := ""
-	if len(l.writes(p)) > 0 || l.calls(p) {
+	if len(l.writes(p)) > 0 || l.changesArray(p) {
 		it = l.scope.Fresh("it")
 		out = append(out, at(l, assignStmt(ident(it), token.DEFINE, methodCall(src.x, "Iter")), p.node))
 	}
