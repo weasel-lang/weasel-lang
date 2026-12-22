@@ -258,7 +258,7 @@ func (l *lowerer) reportableRep(r typemap.Rep, seen map[any]bool) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return true
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		for _, e := range r.Elems() {
 			if !l.reportableRep(e, seen) {
 				return false

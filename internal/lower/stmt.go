@@ -130,6 +130,8 @@ func (l *lowerer) stmt(n *tsast.Node) []ast.Stmt {
 		return l.forStmt(n)
 	case tsast.KindForOfStatement:
 		return []ast.Stmt{l.forOfStmt(n)}
+	case tsast.KindForInStatement:
+		return []ast.Stmt{l.forInStmt(n)}
 	case tsast.KindDoStatement:
 		return []ast.Stmt{l.doStmt(n)}
 	case tsast.KindLabeledStatement:
@@ -536,7 +538,7 @@ func jumpsTo(stmts []ast.Stmt, name string) bool {
 // isLoop reports whether the statement n is a loop.
 func isLoop(n *tsast.Node) bool {
 	switch n.Kind {
-	case tsast.KindForStatement, tsast.KindForOfStatement, tsast.KindWhileStatement, tsast.KindDoStatement:
+	case tsast.KindForStatement, tsast.KindForOfStatement, tsast.KindForInStatement, tsast.KindWhileStatement, tsast.KindDoStatement:
 		return true
 	}
 	return false

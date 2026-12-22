@@ -534,7 +534,7 @@ func (l *lowerer) siteOrder(site spreadSite, s *typemap.Shape, self []int) ([]in
 // printed: a printed object's properties are printed too.
 func (f *objectFacts) collectPrinted(r typemap.Rep) {
 	switch r.Kind() {
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		for _, e := range r.Elems() {
 			f.collectPrinted(e)
 		}
@@ -661,7 +661,7 @@ func literalOrder(fields []typemap.Field) ast.Expr {
 // objects would have no table or order.
 func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 	switch r.Kind() {
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		for _, e := range r.Elems() {
 			l.checkPrinted(e, n)
 		}

@@ -199,8 +199,6 @@ func (m *Mapper) iface(t tsc.Type) result {
 		return m.unsupported(t, "generic interfaces are not supported yet")
 	case len(m.c.CallSignatures(t)) > 0 || len(m.c.ConstructSignatures(t)) > 0:
 		return m.unsupported(t, "object types with call or construct signatures are not supported yet")
-	case m.c.HasIndexSignatures(t):
-		return m.unsupported(t, "object types with index signatures are not supported yet")
 	}
 	props := m.c.Properties(t)
 	i := &Iface{id: len(m.ifaces), sym: sym, t: t}

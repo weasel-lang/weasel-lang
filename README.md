@@ -62,7 +62,11 @@ iteration with `for…of`, and printing as in Node.js; and `keys()`,
 `values()` and `entries()` of arrays, maps and sets, which like maps, sets
 and strings can be iterated, spread, copied with `new Map` and `new Set`,
 and passed to `Array.from`, with a callback too, but not stored as iterator
-objects; and `Array.from({ length: n }, (_, i) => …)`), to
+objects; and `Array.from({ length: n }, (_, i) => …)`; and dictionaries,
+`Record<string, V>` and types with only a string index signature: literals
+with computed keys and spread of dictionaries, reads that give
+`V | undefined`, writes, compound assignment and `??=`, `in`, `delete`,
+`for…in`, and printing, with the keys in JavaScript's order), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design
@@ -214,6 +218,21 @@ listed here, each with a test that pins weasel's output.
   compares the name-and-message line and the error's properties, not the
   rest (see [Test corpus](#test-corpus)). Pinned by `TestRunUncaught` in
   `rtsrc/rt` and `TestErrors` in `internal/lower`.
+- **Dictionary keys that every JavaScript object inherits.** A JavaScript
+  object used as a dictionary (`Record<string, V>`) inherits twelve
+  properties from `Object.prototype`, such as `toString`, `constructor` and
+  `__proto__`. A constant key with one of these names is rejected (WSL2002),
+  except in `in`. For a key known only when the program runs, `k in d`,
+  `delete d[k]`, `for…in`, writes and object literals behave as in Node.js,
+  apart from two cases. Reading one that the dictionary does not have itself
+  gives `undefined`, as the type `V | undefined` says, where Node.js gives
+  the inherited function or object, whatever `V` is. And assigning an object
+  or `null` to the key `__proto__` of a dictionary that has no such key
+  throws a `TypeError`, where JavaScript would replace the object's
+  prototype; so does assigning `undefined`, which JavaScript ignores, unless
+  `V` is a mixed union of primitives (other primitives are ignored, as in
+  Node.js). A `Map` has none of this. Pinned by `TestDictPrototype` in
+  `internal/lower` and `TestDictProto` in `rtsrc/rt`.
 - **An uncaught error whose fields weasel cannot print.** For an
   uncaught object of a subclass of `Error`, Node.js lists the object's own
   fields in braces after the stack trace, and weasel does too, exactly,

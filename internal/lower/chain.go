@@ -212,6 +212,9 @@ func narrowedPresent(c *tsc.Checker, recv *tsast.Node) bool {
 // tuple element that the identifier, property access or element access n
 // refers to, or the zero Type.
 func declaredTypeOf(c *tsc.Checker, n *tsast.Node) tsc.Type {
+	if isDictAccess(c, n) {
+		return tsc.Type{} // as an element of an array: see dictRead
+	}
 	switch n.Kind {
 	case tsast.KindIdentifier:
 		return c.TypeOfSymbol(refSymbol(c, n))

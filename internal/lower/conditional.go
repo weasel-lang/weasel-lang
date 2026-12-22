@@ -219,8 +219,8 @@ func isLiteral(e *tsast.Node) bool {
 // nullish lowers a ?? b used as a value (see the top of this file).
 func (l *lowerer) nullish(n *tsast.Node) value {
 	b := n.AsBinaryExpression()
-	own := l.valueRepOf(l.typeAt(n), n)
 	if isLiteral(b.Right) {
+		own := l.valueRepOf(l.typeAt(n), n)
 		left := l.expr(b.Left)
 		if (left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish) && left.rep.Elem().Equal(own) {
 			right := l.convert(l.expr(b.Right), own, b.Right)

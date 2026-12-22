@@ -31,7 +31,6 @@ var unsupportedMessages = map[ast.Kind]string{
 
 	// Statements.
 	ast.KindEmptyStatement:    "Empty statements are",
-	ast.KindForInStatement:    "'for…in' loops are",
 	ast.KindWithStatement:     "'with' statements are",
 	ast.KindDebuggerStatement: "'debugger' statements are",
 
@@ -39,7 +38,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindFunctionExpression:          "Function expressions are",
 	ast.KindClassExpression:             "Class expressions are",
 	ast.KindTaggedTemplateExpression:    "Tagged templates are",
-	ast.KindDeleteExpression:            "'delete' expressions are",
 	ast.KindVoidExpression:              "'void' expressions are",
 	ast.KindAwaitExpression:             "'await' expressions are",
 	ast.KindYieldExpression:             "'yield' expressions are",
@@ -50,7 +48,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindMetaProperty:                "Meta-properties such as 'import.meta' are",
 	ast.KindExpressionWithTypeArguments: "Instantiation expressions are",
 	ast.KindPrivateIdentifier:           "Private names are",
-	ast.KindComputedPropertyName:        "Computed property names are",
 	ast.KindClassStaticBlockDeclaration: "Static blocks are",
 
 	// Operators that are not on the allow-list.
@@ -73,7 +70,6 @@ var unsupportedMessages = map[ast.Kind]string{
 	ast.KindConstructorType:     "Constructor types are",
 	ast.KindInferType:           "'infer' types are",
 	ast.KindTypeParameter:       "Type parameters are",
-	ast.KindIndexSignature:      "Index signatures are",
 	ast.KindCallSignature:       "Call signatures in object types are",
 	ast.KindConstructSignature:  "Construct signatures are",
 }

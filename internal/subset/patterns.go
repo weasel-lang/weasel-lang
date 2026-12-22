@@ -39,6 +39,9 @@ func (v *validator) objectBindingPattern(n *ast.Node) bool {
 	if v.anyIn(t) {
 		return false
 	}
+	if v.isDict(t) {
+		return v.reject(n, msgDictPattern, v.str(t))
+	}
 	if r, err := v.m.ValueOf(t); err != nil || r.Kind() != typemap.KindStruct || !r.Absent().IsZero() {
 		return v.reject(n, "Destructuring a value of type '%s' with an object pattern is not supported yet: only objects (data shapes) can be destructured.", v.str(t))
 	}
@@ -235,6 +238,10 @@ func (v *validator) assignmentPattern(n *ast.Node, src typemap.Rep, top bool) {
 		}
 		return
 	}
+	if src.Kind() == typemap.KindDict {
+		v.reject(n, msgDictPattern, "Record<string, …>")
+		return
+	}
 	if src.Kind() != typemap.KindStruct || !src.Absent().IsZero() {
 		v.reject(n, "Destructuring a value that is not an object with an object pattern is not supported yet: only objects (data shapes) can be destructured.")
 		return
@@ -346,7 +353,9 @@ func (v *validator) spreadAssignment(n *ast.Node) bool {
 	if v.since(m) {
 		return false
 	}
-	if t := v.typeOf(e); !v.isShape(t) && !v.anyIn(t) {
+	if t := v.typeOf(e); v.isDict(t) {
+		v.report(diag.UnsupportedSyntax, n, "Spreading a dictionary of type '%s' into an object whose type is not a dictionary is not supported: give the object literal the type of a dictionary, as in 'const copy: Record<string, number> = { ...d }'.", v.str(t))
+	} else if !v.isShape(t) && !v.anyIn(t) {
 		v.report(diag.UnsupportedSyntax, n, "Spreading a value of type '%s' into an object is not supported yet: only objects (data shapes), which may be null or undefined, can be spread.", v.str(t))
 	}
 	return false
@@ -402,6 +411,9 @@ func (v *validator) optionalChainValue(n *ast.Node) {
 // element that the identifier, property access or element access n refers
 // to, or the zero Type.
 func (v *validator) declaredType(n *ast.Node) tsc.Type {
+	if v.isDictAccess(n) {
+		return tsc.Type{} // as an element of an array
+	}
 	switch n.Kind {
 	case ast.KindIdentifier:
 		s := v.c.SymbolAtLocation(n)

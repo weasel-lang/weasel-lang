@@ -302,7 +302,7 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 			return false // defining a function runs none of it
 		case tsast.KindCallExpression:
 			callee := skipParens(e.Expression())
-			if callee.Kind != tsast.KindPropertyAccessExpression || isShapeType(a.c, a.c.TypeAtLocation(callee.Expression())) ||
+			if callee.Kind != tsast.KindPropertyAccessExpression || isDictAccess(a.c, callee) || isShapeType(a.c, a.c.TypeAtLocation(callee.Expression())) ||
 				classAccess(a.c, callee) != accessNone {
 				calls = true // push and console.log call no program code; a function property and a method do
 			}
@@ -316,8 +316,8 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 			calls = true // a constructor of the program, or of an error, which calls none but is harmless
 			out[heap] = true
 		case tsast.KindPropertyAccessExpression:
-			if write, _ := writeKind(e); write {
-				out[heap] = true
+			if write, _ := writeKind(e); write && !isDictAccess(a.c, e) {
+				out[heap] = true // (a dictionary's is written by a call, as an array's element is)
 			}
 			if classAccess(a.c, e) == accessAccessor || isIfaceType(a.c, a.c.TypeAtLocation(e.Expression())) {
 				calls = true // a getter or setter (of a class, or of an interface's object)

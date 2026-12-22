@@ -94,7 +94,7 @@ func (l *lowerer) cond(e *tsast.Node) ast.Expr {
 		}
 		return binary(l.cond(b.Left), tok, l.cond(b.Right))
 	}
-	return l.truthy(l.expr(e), e, false)
+	return l.truthy(l.exprOrMissing(e), e, false)
 }
 
 // truthy returns the Go bool expression that tests v, the lowered value of
@@ -141,10 +141,10 @@ func (l *lowerer) truthy(v value, e *tsast.Node, negate bool) ast.Expr {
 			return not(methodCall(v.x, "ValueOr", ident("false")))
 		case typemap.KindFloat64:
 			return not(rtCall("Truthy", methodCall(v.x, "ValueOr", intLit(0))))
-		case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet:
+		case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 			return not(methodCall(v.x, "IsPresent"))
 		}
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		return binary(v.x, eq, ident("nil"))
 	case typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined:
 		return ident(boolName(negate))

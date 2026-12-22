@@ -88,10 +88,15 @@ func (l *lowerer) collectionRep(n *tsast.Node) typemap.Rep {
 // collectionElem lowers e, a key or a value of a new map or set, converted
 // to its representation slot. An array literal, or a new map or set, is
 // built in that representation, if it can be: its contextual type is what
-// tsc infers from it, which may be narrower than slot (see newCollection).
+// tsc infers from it, which may be narrower than slot (see newCollection). So
+// is the object literal of a dictionary.
 func (l *lowerer) collectionElem(e *tsast.Node, slot typemap.Rep) value {
 	defer l.expectLiteral(e, slot)()
-	if x, want := skipParens(e), present(slot).Present(); x.Kind == tsast.KindNewExpression {
+	x, want := skipParens(e), present(slot).Present()
+	if x.Kind == tsast.KindObjectLiteralExpression && want.Kind() == typemap.KindDict && !hasSpreadAssignment(x) {
+		return l.convert(l.dictLiteral(x, want), slot, e)
+	}
+	if x.Kind == tsast.KindNewExpression {
 		if name, ok := l.collectionName(x); ok && (name == "Map" && want.Kind() == typemap.KindMap || name == "Set" && want.Kind() == typemap.KindSet) {
 			if l.expected == nil {
 				l.expected = map[*tsast.Node]typemap.Rep{}
@@ -346,11 +351,11 @@ func (l *lowerer) collectionSize(n *tsast.Node) (value, bool) {
 	return value{x: methodCall(l.expr(n.Expression()).x, "Size"), rep: typemap.Float64}, true
 }
 
-// involvesCollection reports whether r is a Map or a Set, or an array, an
+// involvesCollection reports whether r is a Map, a Set or a Dict, or an array, an
 // optional value or a function type that contains one.
 func involvesCollection(r typemap.Rep) bool {
 	switch r.Kind() {
-	case typemap.KindMap, typemap.KindSet:
+	case typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		return true
 	case typemap.KindArray, typemap.KindOpt, typemap.KindNullish:
 		return involvesCollection(r.Elem())
@@ -369,6 +374,10 @@ func involvesCollection(r typemap.Rep) bool {
 // from, flowing into a slot of type dst and representation to, one of which
 // is or contains a Map or a Set, where the two differ (see rule5).
 func (l *lowerer) collectionRule5(node *tsast.Node, src, dst string, from, to typemap.Rep) {
+	if innerKind(from) == typemap.KindDict || innerKind(to) == typemap.KindDict {
+		l.dictRule5(node, src, dst, from, to)
+		return
+	}
 	if !involvesCollection(from) || !involvesCollection(to) {
 		l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: weasel-ts represents a Map or a Set by a Go value of its own, which is no other kind of object (WSL-A-0003 rule 5).", src, dst)
 		return

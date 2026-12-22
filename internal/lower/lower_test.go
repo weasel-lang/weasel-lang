@@ -1649,3 +1649,56 @@ for (const e of m) console.log(e, s);
 `)
 	contains(t, src, "rt.NewSet[any]("+`any("a")`+")", "rt.NewSet[any](any(1.0))", "e := &Tuple_string_Set_2{V0: k, V1: v}")
 }
+
+// TestDictPrototype pins the two listed differences of dictionaries
+// (WSL-T-0048, README.md "Known differences from Node.js"): the read of a
+// name that every JavaScript object inherits, which is undefined here, and
+// the assignment of an object, null or undefined to '__proto__', a TypeError
+// here. The keys are known only when the program runs: constant ones are
+// rejected.
+func TestDictPrototype(t *testing.T) {
+	const names = `const names = ["toString", "__proto__"];
+const inherited = names[0] ?? "";
+const proto = names[1] ?? "";
+`
+	for _, tt := range []struct {
+		name, source, stdout, stderr string
+	}{
+		{"reads", `const n: Record<string, number> = {};
+console.log(n[inherited], typeof n[inherited], n[inherited] ?? 1, n[proto], inherited in n);
+n[inherited] = 2;
+console.log(n[inherited], n);
+`, "undefined undefined 1 undefined true\n2 { toString: 2 }\n", ""},
+		{"primitives assigned to __proto__", `const n: Record<string, number | string | undefined> = {};
+n[proto] = 1;
+n[proto] = undefined;
+console.log(n);
+`, "{}\n", ""},
+		{"undefined assigned to __proto__", `const n: Record<string, number | undefined> = {};
+n[proto] = 1;
+n[proto] = undefined;
+`, "", "Uncaught TypeError: Cannot set the prototype of a dictionary (the key is '__proto__')\n    at main.wsl.ts:6\n"},
+		{"an object assigned to __proto__", `const o: Record<string, { a: number }> = {};
+try {
+    o[proto] = { a: 1 };
+} catch (e) {
+    if (e instanceof TypeError) console.log(e.message, o);
+}
+o[proto] = { a: 1 };
+`, "Cannot set the prototype of a dictionary (the key is '__proto__') {}\n",
+			"Uncaught TypeError: Cannot set the prototype of a dictionary (the key is '__proto__')\n    at main.wsl.ts:10\n"},
+		{"null assigned to __proto__", `const o: Record<string, string | null> = {};
+o[proto] = "ignored";
+o[proto] = null;
+`, "", "Uncaught TypeError: Cannot set the prototype of a dictionary (the key is '__proto__')\n    at main.wsl.ts:6\n"},
+	} {
+		wantCode := 0
+		if tt.stderr != "" {
+			wantCode = 1
+		}
+		stdout, stderr, code := run(t, names+tt.source)
+		if code != wantCode || stdout != tt.stdout || stderr != tt.stderr {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit %d, stdout %q, stderr %q", tt.name, code, stdout, stderr, wantCode, tt.stdout, tt.stderr)
+		}
+	}
+}

@@ -51,9 +51,11 @@ func (u *Unsupported) Diagnostic(at tsc.Position) diag.Diagnostic {
 // are cached per type. A Mapper is not safe for concurrent use, like the
 // Checker it wraps.
 type Mapper struct {
-	c       *tsc.Checker
-	cache   map[tsc.Type]result
-	pending map[tsc.Type]bool // types being mapped, to detect recursive types
+	c     *tsc.Checker
+	cache map[tsc.Type]result
+	// pending holds the types being mapped, to detect recursive types, each
+	// with the number of named types (see named) when its mapping started.
+	pending map[tsc.Type]int
 	// shapes maps the key of each structure (see shapeKey) to its Shape;
 	// order lists them in the order they were mapped.
 	shapes map[string]*Shape
@@ -88,7 +90,7 @@ type result struct {
 
 // New returns a Mapper for the types of c.
 func New(c *tsc.Checker) *Mapper {
-	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]bool{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}, classTypes: map[tsc.Type]*Class{},
+	return &Mapper{c: c, cache: map[tsc.Type]result{}, pending: map[tsc.Type]int{}, shapes: map[string]*Shape{}, building: map[tsc.Type]*Shape{}, classTypes: map[tsc.Type]*Class{},
 		ifaceSyms: map[tsc.Symbol]*Iface{}, ifaceTypes: map[tsc.Type]*Iface{}, unions: map[string]*Union{}}
 }
 
@@ -195,7 +197,8 @@ func (m *Mapper) of(t tsc.Type) result {
 		// null } does, directly or through other types.
 		return result{rep: m.recursive(s).rep()}
 	}
-	if m.pending[t] && t.Kind() != tsc.KindUnion {
+	named, pending := m.pending[t]
+	if pending && t.Kind() != tsc.KindUnion && m.named() == named {
 		// A recursive type such as type A = A[] or type F = (f: F) => void.
 		// It is not cached: the outer call reports it with its own subject.
 		//
@@ -205,14 +208,24 @@ func (m *Mapper) of(t tsc.Type) result {
 		// through the union, as interface L { next: L | null } does, is
 		// supported (see building), whichever is mapped first: the union
 		// (from an object literal of type { next: L | null }) or L.
+		//
+		// So is any type that refers to itself through a data shape, a
+		// class or an interface whose mapping has started since its own,
+		// as Record<string, T> does in interface T { kids: Record<string, T> }.
 		return result{err: &Unsupported{Subject: m.c.TypeToString(t), Reason: "recursive types are not supported yet"}}
 	}
-	m.pending[t] = true
+	m.pending[t] = m.named()
 	r := m.compute(t)
-	delete(m.pending, t)
+	if delete(m.pending, t); pending {
+		m.pending[t] = named
+	}
 	m.cache[t] = r
 	return r
 }
+
+// named returns the number of data shapes being mapped and of classes and
+// interfaces mapped so far: the types that may refer to themselves.
+func (m *Mapper) named() int { return len(m.building) + len(m.classTypes) + len(m.ifaceTypes) }
 
 // unsupported returns the result for t, which has no representation.
 func (m *Mapper) unsupported(t tsc.Type, reason string) result {
@@ -404,7 +417,7 @@ func mixedMembers(ts []tsc.Type) (MixedMembers, bool) {
 }
 
 // object maps arrays, tuples (see tuple), maps and sets (see collection), function types, the error types of ErrorName, the
-// program's classes, behavioural interfaces (see iface) and data shapes
+// program's classes, behavioural interfaces (see iface), dictionaries (see dict) and data shapes
 // (see shape); every other object type (WeakMap, Date, …) is not supported
 // yet.
 func (m *Mapper) object(t tsc.Type) result {
@@ -429,6 +442,9 @@ func (m *Mapper) object(t tsc.Type) result {
 	}
 	if name, ok := CollectionName(t.Symbol()); ok {
 		return m.collection(t, name)
+	}
+	if t.Symbol().IsObjectShape() && m.c.HasIndexSignatures(t) {
+		return m.dict(t)
 	}
 	if IsBehavioural(m.c, t) {
 		return m.iface(t)

@@ -39,8 +39,10 @@ type target struct {
 	// checks, or "" (see switchStmt).
 	tdz string
 	// For an element: the array and the index, as expressions that may be
-	// evaluated more than once (variables or constants).
+	// evaluated more than once (variables or constants); for a property of
+	// a dictionary (dict), the dictionary and the key.
 	array, index ast.Expr
+	dict         bool
 	// For a property: the object, as an expression that may be evaluated
 	// more than once, and the field's Go name.
 	object ast.Expr
@@ -89,6 +91,9 @@ func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) 
 	if l.isTupleAccess(n) {
 		return l.propertyTarget(n, rhs)
 	}
+	if isDictAccess(l.c, n) {
+		return l.dictTarget(n, rhs)
+	}
 	e := n.AsElementAccessExpression()
 	writes := map[tsc.Symbol]bool{}
 	if rhs != nil {
@@ -122,6 +127,9 @@ func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) 
 // may assign the variable or (for a chain) a property; anything else goes
 // into a temporary. It returns the statement that sets the temporary.
 func (l *lowerer) propertyTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) {
+	if isDictAccess(l.c, n) {
+		return l.dictTarget(n, rhs)
+	}
 	if info, mem, static, ok := l.classMember(n); ok && static {
 		t, pre := l.staticTarget(n, info, mem)
 		return t, pre, true
@@ -223,6 +231,9 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
 	lhs, rhs := skipParens(b.Left), b.Right
+	if isDictAccess(l.c, lhs) {
+		return l.assignDict(n, op, lhs, rhs, asValue)
+	}
 	if op == tsast.KindQuestionQuestionEqualsToken {
 		return l.nullishAssign(n)
 	}
@@ -350,6 +361,13 @@ func (l *lowerer) assignElement(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.No
 		s := &ast.ExprStmt{X: methodCall(vals[0].x, "Set", vals[1].x, vals[2].x)}
 		return []ast.Stmt{at(l, s, n)}, value{}
 	}
+	return l.assignElementTarget(n, op, lhs, rhs, asValue)
+}
+
+// assignElementTarget lowers the assignment or compound assignment n of the
+// element lhs, or of a property of a dictionary, with the array and the
+// index in expressions that can be used more than once (see elementTarget).
+func (l *lowerer) assignElementTarget(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	t, pre, ok := l.elementTarget(lhs, rhs)
 	if !ok {
 		return nil, bad(typemap.Float64)

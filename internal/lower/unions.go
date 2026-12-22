@@ -267,6 +267,9 @@ func (l *lowerer) unionCall(n, callee *tsast.Node, args []*tsast.Node) (value, b
 // of a union of data shapes (see the top of this file).
 func (l *lowerer) inExpr(n *tsast.Node) value {
 	b := n.AsBinaryExpression()
+	if isDictType(l.c, l.typeAt(b.Right)) {
+		return l.inDict(n)
+	}
 	name := skipParens(b.Left).Text()
 	v := l.expr(b.Right)
 	has := func(o ast.Expr, s *typemap.Shape) (ast.Expr, bool) {

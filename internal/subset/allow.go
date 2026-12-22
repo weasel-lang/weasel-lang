@@ -66,7 +66,7 @@ func init() {
 		ast.KindPostfixUnaryExpression:   {conformance: "assign.wsl.ts", check: (*validator).postfixUnary},
 		ast.KindCallExpression:           {conformance: "functions.wsl.ts closures.wsl.ts console.wsl.ts console_arrays.wsl.ts arrays.wsl.ts null.wsl.ts parameters.wsl.ts spread.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts maps.wsl.ts map_order.wsl.ts sets.wsl.ts set_methods.wsl.ts iterate_entries.wsl.ts array_from.wsl.ts array_from_context.wsl.ts", check: (*validator).call},
 		ast.KindPropertyAccessExpression: {conformance: "arrays.wsl.ts console.wsl.ts array_callbacks.wsl.ts array_methods.wsl.ts array_sort.wsl.ts string_methods.wsl.ts number_conversions.wsl.ts to_fixed.wsl.ts math.wsl.ts errors.wsl.ts objects.wsl.ts classes.wsl.ts class_statics.wsl.ts class_private.wsl.ts maps.wsl.ts sets.wsl.ts set_methods.wsl.ts iterate_entries.wsl.ts array_from.wsl.ts", check: (*validator).propertyAccess}, // length, the methods of arrayMethods and stringMethods, the members for numbers (numbers.go), message and name of errors, the properties of data shapes, the members of classes, and size and the methods of maps and sets (see collections.go)
-		ast.KindElementAccessExpression:  {conformance: "arrays.wsl.ts tuples.wsl.ts", check: (*validator).elementAccess},
+		ast.KindElementAccessExpression:  {conformance: "arrays.wsl.ts tuples.wsl.ts dicts.wsl.ts", check: (*validator).elementAccess},
 		ast.KindArrayLiteralExpression:   {conformance: "arrays.wsl.ts spread.wsl.ts tuples.wsl.ts tuple_order.wsl.ts", check: (*validator).arrayLiteral},
 		ast.KindSpreadElement:            {conformance: "spread.wsl.ts math.wsl.ts iterate_spread.wsl.ts", check: (*validator).spread}, // of arrays, strings, maps, sets and their iterators, into array literals and rest parameters
 		ast.KindArrowFunction:            {conformance: "closures.wsl.ts", check: (*validator).function},
@@ -121,12 +121,15 @@ func init() {
 		ast.KindInstanceOfKeyword: {conformance: "instanceof.wsl.ts try_catch.wsl.ts class_types.wsl.ts error_subclass_catch.wsl.ts union_classes.wsl.ts"},
 
 		// "p" in x, on data shapes and unions of them, where some member
-		// declares p (see inOperator).
-		ast.KindInKeyword: {conformance: "union_in.wsl.ts"},
+		// declares p (see inOperator), and k in d on dictionaries.
+		ast.KindInKeyword: {conformance: "union_in.wsl.ts dicts.wsl.ts"},
 
 		// typeof as an expression, of a value of any representation (see
 		// typeofExpression). typeof in a type position stays rejected.
 		ast.KindTypeOfExpression: {conformance: "typeof.wsl.ts union_mixed.wsl.ts maps.wsl.ts", check: (*validator).typeofExpression},
+
+		// delete d[k] and delete d.k, on a dictionary.
+		ast.KindDeleteExpression: {conformance: "dicts.wsl.ts", check: (*validator).deleteExpression},
 
 		// Assignment and compound assignment.
 		ast.KindEqualsToken:                                  {conformance: "assign.wsl.ts arrays.wsl.ts destructure_assign.wsl.ts"},
@@ -142,7 +145,7 @@ func init() {
 		ast.KindLessThanLessThanEqualsToken:                  {conformance: "bitwise.wsl.ts"},
 		ast.KindGreaterThanGreaterThanEqualsToken:            {conformance: "bitwise.wsl.ts"},
 		ast.KindGreaterThanGreaterThanGreaterThanEqualsToken: {conformance: "bitwise.wsl.ts"},
-		ast.KindQuestionQuestionEqualsToken:                  {conformance: "nullish.wsl.ts"}, // on a variable only (see binary)
+		ast.KindQuestionQuestionEqualsToken:                  {conformance: "nullish.wsl.ts dict_assign.wsl.ts"}, // on a variable or a property of a dictionary (see binary)
 
 		// Statements.
 		ast.KindBlock:                   {conformance: "control_flow.wsl.ts"},
@@ -153,6 +156,7 @@ func init() {
 		ast.KindWhileStatement:          {conformance: "control_flow.wsl.ts truthiness.wsl.ts", check: (*validator).whileStatement},
 		ast.KindForStatement:            {conformance: "control_flow.wsl.ts truthiness.wsl.ts", check: (*validator).forStatement},
 		ast.KindForOfStatement:          {conformance: "for_of.wsl.ts sum.wsl.ts string_for_of.wsl.ts map_iterate.wsl.ts sets.wsl.ts iterate_entries.wsl.ts", check: (*validator).forOfStatement},
+		ast.KindForInStatement:          {conformance: "dict_for_in.wsl.ts", check: (*validator).forInStatement}, // over a dictionary
 		ast.KindDoStatement:             {conformance: "do_while.wsl.ts labels.wsl.ts truthiness.wsl.ts", check: (*validator).doStatement},
 		ast.KindLabeledStatement:        {conformance: "labels.wsl.ts switch.wsl.ts", check: (*validator).labeledStatement},
 		ast.KindBreakStatement:          {conformance: "control_flow.wsl.ts labels.wsl.ts switch.wsl.ts try_finally.wsl.ts try_exits.wsl.ts try_exits_nested.wsl.ts", check: (*validator).jump},
@@ -187,8 +191,8 @@ func init() {
 		ast.KindArrayType:         {conformance: "arrays.wsl.ts types.wsl.ts"},
 		ast.KindTupleType:         {conformance: "tuples.wsl.ts tuple_print.wsl.ts", check: (*validator).tupleType}, // of a fixed number of elements (see tuples.go)
 		ast.KindNamedTupleMember:  {conformance: "tuples.wsl.ts", check: (*validator).namedTupleMember},
-		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                                        // readonly T[], readonly [A, B]
-		ast.KindTypeReference:     {conformance: "arrays.wsl.ts errors.wsl.ts maps.wsl.ts sets.wsl.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError, Map, Set, ReadonlyMap, ReadonlySet
+		ast.KindTypeOperator:      {conformance: "arrays.wsl.ts", check: (*validator).typeOperator},                                                     // readonly T[], readonly [A, B]
+		ast.KindTypeReference:     {conformance: "arrays.wsl.ts errors.wsl.ts maps.wsl.ts sets.wsl.ts dicts.wsl.ts", check: (*validator).typeReference}, // Array<T>, Error, TypeError, RangeError, Map, Set, ReadonlyMap, ReadonlySet, Record<string, V>
 		ast.KindFunctionType:      {conformance: "closures.wsl.ts types.wsl.ts parameters.wsl.ts", check: (*validator).functionType},
 
 		// Data shapes: interfaces and type aliases with only properties,
@@ -199,16 +203,21 @@ func init() {
 		ast.KindPropertySignature:           {conformance: "objects.wsl.ts object_optional.wsl.ts object_nested.wsl.ts", check: (*validator).propertySignature},
 		ast.KindMethodSignature:             {conformance: "iface_repo.wsl.ts iface_extends.wsl.ts iface_props.wsl.ts", check: (*validator).methodSignature}, // of behavioural interfaces (see ifaces.go)
 		ast.KindReadonlyKeyword:             {conformance: "objects.wsl.ts classes.wsl.ts", check: (*validator).readonlyModifier},                            // on property signatures, fields and parameter properties
-		ast.KindObjectLiteralExpression:     {conformance: "objects.wsl.ts object_order.wsl.ts object_optional.wsl.ts object_nested.wsl.ts object_functions.wsl.ts object_print.wsl.ts object_print_order.wsl.ts iface_literals.wsl.ts array_from.wsl.ts", check: (*validator).objectLiteral},
-		ast.KindPropertyAssignment:          {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).propertyAssignment},
-		ast.KindShorthandPropertyAssignment: {conformance: "objects.wsl.ts object_order.wsl.ts", check: (*validator).shorthandPropertyAssignment},
+		ast.KindObjectLiteralExpression:     {conformance: "objects.wsl.ts object_order.wsl.ts object_optional.wsl.ts object_nested.wsl.ts object_functions.wsl.ts object_print.wsl.ts object_print_order.wsl.ts iface_literals.wsl.ts array_from.wsl.ts dict_literals.wsl.ts", check: (*validator).objectLiteral},
+		ast.KindPropertyAssignment:          {conformance: "objects.wsl.ts object_order.wsl.ts dict_literals.wsl.ts", check: (*validator).propertyAssignment},
+		ast.KindShorthandPropertyAssignment: {conformance: "objects.wsl.ts object_order.wsl.ts dict_literals.wsl.ts", check: (*validator).shorthandPropertyAssignment},
+
+		// Dictionaries: [key: string]: V as the only member of a type, and
+		// computed keys in their literals (see dicts.go).
+		ast.KindIndexSignature:       {conformance: "dicts.wsl.ts dict_types.wsl.ts", check: (*validator).indexSignature},
+		ast.KindComputedPropertyName: {conformance: "dict_literals.wsl.ts", check: (*validator).computedPropertyName},
 
 		// Destructuring, object spread and optional chaining (see
 		// patterns.go). Destructuring assignments are checked by binary.
 		ast.KindObjectBindingPattern: {conformance: "destructure_objects.wsl.ts destructure_order.wsl.ts", check: (*validator).objectBindingPattern},
 		ast.KindArrayBindingPattern:  {conformance: "destructure_arrays.wsl.ts destructure_order.wsl.ts tuple_destructure.wsl.ts map_iterate.wsl.ts", check: (*validator).arrayBindingPattern},
 		ast.KindBindingElement:       {conformance: "destructure_objects.wsl.ts destructure_arrays.wsl.ts destructure_order.wsl.ts", check: (*validator).bindingElement},
-		ast.KindSpreadAssignment:     {conformance: "object_spread.wsl.ts", check: (*validator).spreadAssignment},
+		ast.KindSpreadAssignment:     {conformance: "object_spread.wsl.ts dict_literals.wsl.ts", check: (*validator).spreadAssignment},
 		ast.KindQuestionDotToken:     {conformance: "optional_chaining.wsl.ts class_types.wsl.ts"},
 
 		// Classes without inheritance (see classes.go): fields, parameter

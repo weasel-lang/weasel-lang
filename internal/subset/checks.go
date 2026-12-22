@@ -287,6 +287,8 @@ func (v *validator) condition(e *ast.Node) {
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a function is always truthy, so the condition would always hold. Did you mean to call it?", v.str(t))
 	case v.isCollection(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: a Map or a Set is always truthy, even when it is empty, so the condition would always hold. Test its size instead, as in 'm.size > 0'.", v.str(t))
+	case v.isDict(t):
+		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an object is always truthy, even when it has no properties, so the condition would always hold.", v.str(t))
 	case v.isErrorValue(t):
 		v.report(diag.UnsupportedSyntax, e, "A condition of type '%s' is not supported: an error is always truthy, so the condition would always hold.", v.str(t))
 	case v.isShape(t) || v.isClassInstance(t) || v.isIface(t) || v.isUnion(t):
@@ -312,7 +314,7 @@ func (v *validator) testable(t tsc.Type) bool {
 	case typemap.KindFloat64, typemap.KindString, typemap.KindBool, typemap.KindOpt, typemap.KindNullish,
 		typemap.KindUndefined, typemap.KindNull, typemap.KindNullOrUndefined, typemap.KindMixed:
 		return true
-	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet:
+	case typemap.KindArray, typemap.KindFunc, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		return hasNullish(t)
 	}
 	return false
@@ -510,7 +512,7 @@ func (v *validator) labeledStatement(n *ast.Node) bool {
 		inner = inner.AsLabeledStatement().Statement
 	}
 	switch inner.Kind {
-	case ast.KindForStatement, ast.KindForOfStatement, ast.KindWhileStatement, ast.KindDoStatement, ast.KindBlock, ast.KindSwitchStatement:
+	case ast.KindForStatement, ast.KindForOfStatement, ast.KindForInStatement, ast.KindWhileStatement, ast.KindDoStatement, ast.KindBlock, ast.KindSwitchStatement:
 	default:
 		return v.reject(n, "A label on this statement is not supported yet: only loops, blocks and switch statements can be labelled.")
 	}
@@ -634,15 +636,18 @@ func (v *validator) fitsContext(n *ast.Node) bool {
 // may be null or undefined: its type (for ??=, the variable's declared type)
 // is null, undefined or a union with one of them. On any other type the
 // right operand would never be evaluated; tsc reports that only for some
-// operands, such as literals, so weasel-ts checks it itself. ??= must assign a variable. The type of the
+// operands, such as literals, so weasel-ts checks it itself. ??= must assign
+// a variable or a property of a dictionary, whose value may always be
+// missing. The type of the
 // whole expression must have a Go representation.
 func (v *validator) nullish(n *ast.Node) bool {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
 	text := scanner.TokenToString(op)
 	left := ast.SkipParentheses(b.Left)
-	if op == ast.KindQuestionQuestionEqualsToken && !ast.IsIdentifier(left) {
-		return v.reject(b.Left, "'??=' is supported only on a variable yet.")
+	dict := v.isDictAccess(left)
+	if op == ast.KindQuestionQuestionEqualsToken && !ast.IsIdentifier(left) && !dict {
+		return v.reject(b.Left, "'??=' is supported only on a variable or a property of a dictionary yet.")
 	}
 	m := v.mark()
 	v.walkChildren(n)
@@ -650,15 +655,24 @@ func (v *validator) nullish(n *ast.Node) bool {
 		return false
 	}
 	lt := v.typeOf(b.Left)
-	if op == ast.KindQuestionQuestionEqualsToken {
+	if op == ast.KindQuestionQuestionEqualsToken && !dict {
 		lt = v.c.TypeOfSymbol(v.c.SymbolAtLocation(left))
 	}
 	if v.anyIn(lt) {
 		return false
 	}
-	if !hasNullish(lt) {
+	if !hasNullish(lt) && !(dict && op == ast.KindQuestionQuestionEqualsToken) {
 		v.report(diag.UnsupportedSyntax, b.Left, "'%s' on an operand of type '%s' is not supported: the operand cannot be null or undefined here, so the right operand would never be evaluated. Use the operand on its own instead.", text, v.str(lt))
 		return false
+	}
+	if k := lt.Kind(); dict && op == ast.KindQuestionQuestionToken && (k == tsc.KindUndefined || k == tsc.KindNull) {
+		return v.reject(b.Left, "'??' on a property of a dictionary that TypeScript knows to be '%s' here, as after 'delete', is not supported yet: use the right operand on its own.", v.str(lt))
+	}
+	if dict && op == ast.KindQuestionQuestionEqualsToken && discarded(n) {
+		return false // d[k] ??= {}, whose own type is {}
+	}
+	if ctx := v.c.ContextualType(n); op == ast.KindQuestionQuestionToken && !ctx.IsZero() && v.isDict(ctx) {
+		return false // d ?? {}, of the same type, delivered as the context's
 	}
 	v.checkType(n, nil, "the '"+text+"' expression", v.typeOf(n), false, false)
 	return false
@@ -814,6 +828,8 @@ func (v *validator) binary(n *ast.Node) bool {
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported: weasel-ts represents each tuple structure by a Go struct of its own, and a tuple can only ever have one, so they are never the same tuple (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case (v.isCollection(lt) || v.isCollection(rt)) && !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported: weasel-ts keeps maps and sets with different types of keys or values apart, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
+		case (v.isDict(lt) || v.isDict(rt)) && !v.samePresent(lt, rt):
+			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported: weasel-ts keeps dictionaries with different types of values apart, and apart from other objects, so they are never the same object (WSL-A-0003 rule 5).", v.str(lt), v.str(rt))
 		case !v.samePresent(lt, rt):
 			v.report(diag.UnsupportedSyntax, n, "Comparing a value of type '%s' with one of type '%s' is not supported yet: they can be equal only where both are null or undefined. Test each for null or undefined instead.", v.str(lt), v.str(rt))
 		}
@@ -1041,6 +1057,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 		return v.unionMember(n, u)
 	}
 	switch {
+	case v.isDict(t):
+		return v.dictMember(n, member)
 	case v.isShape(t):
 		return v.shapeMember(n)
 	case v.isString(t):
@@ -1089,8 +1107,9 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 	return false
 }
 
-// elementAccess allows indexing arrays with a number and tuples with a
-// number literal (see tupleIndex). Indexing a string is
+// elementAccess allows indexing arrays with a number, tuples with a
+// number literal (see tupleIndex) and dictionaries with a string or a number
+// (see dictIndex). Indexing a string is
 // reported as not available (msgStringIndex).
 func (v *validator) elementAccess(n *ast.Node) bool {
 	v.optionalChainValue(n)
@@ -1104,6 +1123,9 @@ func (v *validator) elementAccess(n *ast.Node) bool {
 		v.report(diag.UnsupportedLibrary, n, msgStringIndex)
 		return false
 	}
+	if v.isDict(t) {
+		return v.dictIndex(n)
+	}
 	if !v.isArray(t) {
 		if !v.mappable(t) {
 			v.deferred++ // as in propertyAccess
@@ -1112,7 +1134,7 @@ func (v *validator) elementAccess(n *ast.Node) bool {
 		if v.isTuple(t) {
 			return v.tupleIndex(n, t)
 		}
-		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays and tuples can be indexed.", v.str(t))
+		return v.reject(n, "Indexing a value of type '%s' is not supported yet: only arrays, tuples and dictionaries (Record<string, V>) can be indexed.", v.str(t))
 	}
 	if it := v.typeOf(e.ArgumentExpression); !v.isNumber(it) && !v.anyIn(it) {
 		return v.reject(e.ArgumentExpression, "An index of type '%s' is not supported yet: arrays are indexed by numbers.", v.str(it))
@@ -1197,7 +1219,8 @@ func isPatternDefault(n *ast.Node) bool {
 // --- Types ---
 
 // typeReference allows Array<T>, Error, TypeError, RangeError, Map<K, V>,
-// Set<T>, ReadonlyMap<K, V> and ReadonlySet<T> of the standard library, and the interfaces and type aliases the program
+// Set<T>, ReadonlyMap<K, V>, ReadonlySet<T> and Record<string, V> of the
+// standard library, and the interfaces and type aliases the program
 // declares. A reference to a declared type that has no representation is
 // not reported: the declaration is (see interfaceDeclaration and
 // typeAliasDeclaration); one to a type that has one is checked where it
@@ -1221,6 +1244,9 @@ func (v *validator) typeReference(n *ast.Node) bool {
 		}
 		if _, ok := typemap.CollectionName(s); ok {
 			return v.collectionType(n)
+		}
+		if r.TypeName.Text() == "Record" && s.IsStandardLibrary() && len(n.TypeArguments()) == 2 {
+			return v.recordType(n)
 		}
 		if iteratorTypes[r.TypeName.Text()] && s.IsStandardLibrary() {
 			v.report(diag.UnsupportedType, n, "Type '%s' is not supported: an iterator is not a value in weasel-ts. Use an array instead, made with 'Array.from(…)', or the type Map or Set of the collection itself.", scanner.GetTextOfNode(n))

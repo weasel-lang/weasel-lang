@@ -406,6 +406,19 @@
 // evaluated in order (operands); size is a call, which that ordering
 // already covers.
 //
+// # Dictionaries
+//
+// Record<string, V> and { [key: string]: V } (dicts.go, WSL-T-0048) are
+// rt.Dict, an object whose keys are known only at run time; the file lists
+// what each construct becomes. A read is an rt.Opt or a nil reference,
+// converted to the narrowed type as an element read is (narrowElement);
+// where a consumer can take undefined (console.log, typeof, ===, a
+// condition) it is read in full instead, because the checker keeps a
+// narrowing over a 'delete' (exprOrMissing). An object literal is a
+// dictionary where its context is one, and its entries are evaluated in
+// order. A data shape and a dictionary are never converted to each other,
+// nor are dictionaries with different values (dictRule5).
+//
 // # Iterables
 //
 // The operands of for…of, spread, Array.from, new Map and new Set

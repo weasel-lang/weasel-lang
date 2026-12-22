@@ -4,7 +4,7 @@
 // the error types (WSL-T-0015), data shapes (WSL-T-0031), classes
 // (WSL-T-0034), behavioural interfaces (WSL-T-0037), unions of object
 // types (WSL-T-0038), mixed unions of primitives (WSL-T-0039), tuples
-// (WSL-T-0045), and maps and sets (WSL-T-0046).
+// (WSL-T-0045), maps and sets (WSL-T-0046), and dictionaries (WSL-T-0048).
 //
 // A Rep describes a Go representation. Its GoType is a go/ast expression
 // that qualifies runtime types with the package identifier rt
@@ -16,6 +16,7 @@
 //	T[], Array<T>, readonly T[]              *rt.Array[T']
 //	Map<K, V>, ReadonlyMap<K, V>             *rt.Map[K', V'] (see Maps and sets)
 //	Set<T>, ReadonlySet<T>                   *rt.Set[T'] (see Maps and sets)
+//	Record<string, V>, { [k: string]: V }    *rt.Dict[V'] (see Dictionaries)
 //	T | undefined, T' a value representation rt.Opt[T']
 //	T | undefined, T' a reference            T', with nil for undefined
 //	T | null, T' a value representation      rt.Opt[T'], empty for null
@@ -172,6 +173,21 @@
 // (the hole of WSL-T-0044). Mapper.EntryOf is the tuple of a map's entries,
 // and Rep.NullMask what printing needs to know of the absent values inside
 // any representation.
+//
+// # Dictionaries
+//
+// An object type whose only member is an index signature with string keys
+// maps to *rt.Dict[V'] (dict.go), whether it is written as an interface, a
+// type literal or Record<string, V>, readonly or not. Index signatures with
+// other keys, or beside properties or methods, and a Record with literal
+// keys have no representation. As for maps, Rep.Equal is strict: V', its
+// literal types and its absent values are part of the representation, so
+// that a dictionary is never seen through a type that admits other values.
+//
+// A type may refer to itself through a data shape, a class or an interface,
+// also from inside an array, a map or a dictionary, whichever of them is
+// mapped first (Mapper.named); interface S { [k: string]: S } alone has no
+// Go type.
 //
 // # Classes
 //

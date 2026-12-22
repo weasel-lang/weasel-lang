@@ -199,7 +199,7 @@ func (r Rep) key(b *strings.Builder) {
 		fmt.Fprintf(b, "%s[", r.kind)
 		r.elem.key(b)
 		b.WriteString("]")
-	case KindMap, KindSet:
+	case KindMap, KindSet, KindDict:
 		fmt.Fprintf(b, "%s[", r.kind)
 		for i, e := range r.Elems() {
 			if i > 0 {
@@ -256,6 +256,8 @@ func synthesizedName(fields []Field) string {
 func (m *Mapper) shape(t tsc.Type) result {
 	sym := t.Symbol()
 	switch {
+	case sym.IsLibraryRecord():
+		return m.unsupported(t, "a Record is supported only with the key type string, as a dictionary; write the properties out, as in '{ a: number; b: number }'")
 	case !sym.IsObjectShape() || sym.IsInDeclarationFile():
 		return m.unsupported(t, "")
 	case len(m.c.CallSignatures(t)) > 0 || len(m.c.ConstructSignatures(t)) > 0:

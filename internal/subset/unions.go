@@ -69,8 +69,11 @@ func (v *validator) unionMember(n *ast.Node, u *typemap.Union) bool {
 func (v *validator) inOperator(n *ast.Node) bool {
 	b := n.AsBinaryExpression()
 	left := ast.SkipParentheses(b.Left)
+	if v.isDict(v.typeOf(b.Right)) {
+		return v.inDict(n)
+	}
 	if left.Kind != ast.KindStringLiteral && left.Kind != ast.KindNoSubstitutionTemplateLiteral {
-		return v.reject(b.Left, "'in' is supported only with a string literal as its left operand, as in '\"p\" in x'.")
+		return v.reject(b.Left, "'in' is supported only with a string literal as its left operand, as in '\"p\" in x', or on a dictionary.")
 	}
 	m := v.mark()
 	v.walk(b.Right)
@@ -99,7 +102,7 @@ func (v *validator) inOperator(n *ast.Node) bool {
 			shapes = append(shapes, mr.Shape())
 		}
 	default:
-		v.report(diag.UnsupportedSyntax, n, "'in' on a value of type '%s' is not supported yet: it is supported on objects of data shapes and on unions of them.", v.str(t))
+		v.report(diag.UnsupportedSyntax, n, "'in' on a value of type '%s' is not supported yet: it is supported on objects of data shapes, on unions of them and on dictionaries.", v.str(t))
 		return false
 	}
 	name := left.Text()

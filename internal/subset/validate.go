@@ -176,7 +176,8 @@ func (v *validator) isMixed(t tsc.Type) bool {
 // isPrintable reports whether console.log prints a value of type t as the
 // runtime does: a type whose representation is a primitive, null or
 // undefined, one of these that may be null or undefined, an array of
-// printable elements, a map or a set of printable keys and values, or an object (a data shape, or a class instance,
+// printable elements, a map or a set of printable keys and values, a dictionary of printable
+// values, or an object (a data shape, or a class instance,
 // whose private fields are not printed) of printable properties, either of
 // which may be null or undefined itself. A function or an error
 // inside an object is not printable: Node.js prints a function's name and
@@ -199,7 +200,7 @@ func maskable(r typemap.Rep) bool {
 // meets again.
 func (v *validator) inspectableRep(r typemap.Rep, seen map[any]bool) bool {
 	switch r.Kind() {
-	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet:
+	case typemap.KindOpt, typemap.KindNullish, typemap.KindArray, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		for _, e := range r.Elems() {
 			if !v.inspectableRep(e, seen) {
 				return false

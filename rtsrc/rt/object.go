@@ -126,9 +126,15 @@ func (o *Order) AddMapped(src Order, to string) {
 
 // jsObject is an object as a JavaScript value (see toJS): its properties
 // are converted by toJS when they are read.
+//
+// The properties of a dictionary (o is a dictLike) are its own, and absent
+// values in them are null at the depths in nulls, the dictionary being at
+// depth depth.
 type jsObject struct {
-	o Object
-	t *ObjectType
+	o     Object
+	t     *ObjectType
+	nulls uint64
+	depth int
 }
 
 // property is a property of a jsObject: its name and its JavaScript value.
@@ -141,6 +147,13 @@ type property struct {
 // list, in property order: not the hidden ones, nor the missing optional
 // ones.
 func (o jsObject) props() []property {
+	if d, ok := o.o.(dictLike); ok {
+		props := d.jsProps()
+		for i := range props {
+			props[i].value = toJS(props[i].value, o.nulls, o.depth+1)
+		}
+		return props
+	}
 	order := o.t.Order
 	if o.t.Ordered {
 		order = string(o.o.(OrderedObject).JSOrder())

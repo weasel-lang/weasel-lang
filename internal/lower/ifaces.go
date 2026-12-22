@@ -216,7 +216,7 @@ func (l *lowerer) registerLit(n *tsast.Node) {
 func (l *lowerer) literalRepOf(n *tsast.Node) typemap.Rep {
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
 		if r, err := l.m.Of(ctx); err == nil {
-			if p := present(r); p.Kind() == typemap.KindStruct || p.Kind() == typemap.KindIface {
+			if p := present(r); p.Kind() == typemap.KindStruct || p.Kind() == typemap.KindIface || p.Kind() == typemap.KindDict {
 				return p
 			}
 			if presentUnion(r) != nil {

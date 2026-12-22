@@ -15,7 +15,8 @@ import (
 
 // WithNulls marks the absent values at the given depths of v as null, for
 // printing: depth 0 is v itself, 1 its elements, 2 their elements, and so
-// on; the keys and the values of a Map are both at the next depth. An empty Opt and a nil array stand for undefined or for null, as the
+// on; the keys and the values of a Map are both at the next depth, and so are
+// the values of a dictionary. An empty Opt and a nil array stand for undefined or for null, as the
 // TypeScript type they represent says; generated code wraps a console
 // argument whose type has null where its representation has an Opt or a
 // reference. A Nullish knows which absent value it holds and needs no mark.
@@ -118,6 +119,11 @@ func toJS(v any, nulls uint64, depth int) any {
 			return absent()
 		}
 		return jsCollection{c: x, nulls: nulls, depth: depth}
+	case dictLike:
+		if x.isNil() {
+			return absent()
+		}
+		return jsObject{o: x, t: x.JSObject(), nulls: nulls, depth: depth}
 	case SelfObject:
 		// A class's object seen as one of its base classes: the object as
 		// its own class, the most-derived (see SelfObject).

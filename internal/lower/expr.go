@@ -64,6 +64,9 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		if info := l.lits[n]; info != nil {
 			return l.ifaceLiteral(n, info)
 		}
+		if rep := l.literalRepOf(n); rep.Kind() == typemap.KindDict {
+			return l.dictLiteral(n, rep)
+		}
 		if hasSpreadAssignment(n) {
 			return l.spreadLiteral(n)
 		}
@@ -86,6 +89,8 @@ func (l *lowerer) expr(n *tsast.Node) value {
 		return l.superValue(n)
 	case tsast.KindTypeOfExpression:
 		return l.typeofExpr(n)
+	case tsast.KindDeleteExpression:
+		return l.deleteExpr(n)
 	}
 	l.internal(n, "unexpected expression %s", describeKind(n))
 	return bad(typemap.Float64)
@@ -547,7 +552,7 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
 	loose := op == tsast.KindEqualsEqualsToken || op == tsast.KindExclamationEqualsToken
-	vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value { return l.expr(e) })
+	vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value { return l.exprOrMissing(e) })
 	x, y := vs[0], vs[1]
 	xLit, yLit := x.x == nil && isAbsentRep(x.rep), y.x == nil && isAbsentRep(y.rep)
 	if xc, yc := presentClass(x.rep), presentClass(y.rep); xc != nil && yc != nil && xc != yc {
@@ -703,7 +708,7 @@ func (l *lowerer) prefix(n *tsast.Node) value {
 		if isLogical(skipParens(u.Operand)) {
 			return value{x: unary(token.NOT, l.cond(u.Operand)), rep: typemap.Bool}
 		}
-		return value{x: l.truthy(l.expr(u.Operand), u.Operand, true), rep: typemap.Bool}
+		return value{x: l.truthy(l.exprOrMissing(u.Operand), u.Operand, true), rep: typemap.Bool}
 	case tsast.KindPlusToken:
 		return l.convert(l.expr(u.Operand), typemap.Float64, u.Operand)
 	case tsast.KindMinusToken:
@@ -888,7 +893,7 @@ func (l *lowerer) call(n *tsast.Node) value {
 					spread[i] = true
 					return l.spreadAny(e)
 				}
-				return boxed(l.expr(e))
+				return boxed(l.exprOrMissing(e))
 			})
 			xs, ellipsis := l.elements(vals, spread, ident("any"), func(i int, v value) ast.Expr {
 				switch {
@@ -923,7 +928,7 @@ func (l *lowerer) call(n *tsast.Node) value {
 			// A field holding a function: a function value.
 			return l.callFunc(n, callee, args)
 		}
-		if l.isShapeAccess(callee) {
+		if l.isShapeAccess(callee) || isDictAccess(l.c, callee) {
 			// A property of a function type: a function value.
 			return l.callFunc(n, callee, args)
 		}
@@ -991,6 +996,9 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 // Number (see libraryConstant), and the message and name of an error (see
 // errorMember).
 func (l *lowerer) property(n *tsast.Node) value {
+	if isDictAccess(l.c, n) {
+		return l.dictRead(n)
+	}
 	if v, ok := l.libraryConstant(n); ok {
 		return v
 	}
@@ -1034,6 +1042,9 @@ func (l *lowerer) property(n *tsast.Node) value {
 func (l *lowerer) elementRead(n *tsast.Node) value {
 	if l.isTupleAccess(n) {
 		return l.fieldRead(n, l.expr(n.Expression()))
+	}
+	if isDictAccess(l.c, n) {
+		return l.dictRead(n)
 	}
 	e := n.AsElementAccessExpression()
 	vals := l.operands([]*tsast.Node{e.Expression, e.ArgumentExpression}, func(i int, x *tsast.Node) value {

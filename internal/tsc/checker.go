@@ -326,6 +326,25 @@ func (c *Checker) HasIndexSignatures(t Type) bool {
 	return !t.IsZero() && len(c.c.GetIndexInfosOfType(t.t)) > 0
 }
 
+// IndexSignature is an index signature of an object type: [key: K]: V.
+type IndexSignature struct {
+	Key, Value Type
+}
+
+// IndexSignatures returns the index signatures of t, of a mapped type such as
+// Record<string, V> too.
+func (c *Checker) IndexSignatures(t Type) []IndexSignature {
+	if t.IsZero() {
+		return nil
+	}
+	infos := c.c.GetIndexInfosOfType(t.t)
+	out := make([]IndexSignature, len(infos))
+	for i, info := range infos {
+		out[i] = IndexSignature{Key: Type{info.KeyType()}, Value: Type{info.ValueType()}}
+	}
+	return out
+}
+
 // SignatureToString renders sig in arrow style as tsc writes a function type,
 // such as "(xs: number[]) => number".
 func (c *Checker) SignatureToString(sig Signature) string {
@@ -498,6 +517,17 @@ func (s Symbol) IsObjectShape() bool {
 	}
 	return s.s.Flags()&(ast.SymbolFlagsInterface|ast.SymbolFlagsTypeLiteral|ast.SymbolFlagsObjectLiteral) != 0 &&
 		s.s.Flags()&ast.SymbolFlagsClass == 0
+}
+
+// IsLibraryRecord reports whether s is the symbol of the mapped type that
+// the standard library's Record<K, V> stands for.
+func (s Symbol) IsLibraryRecord() bool {
+	for _, d := range s.Declarations() {
+		if p := d.Parent; d.Kind == ast.KindMappedType && p != nil && p.Kind == ast.KindTypeAliasDeclaration && p.Name().Text() == "Record" {
+			return s.IsStandardLibrary()
+		}
+	}
+	return false
 }
 
 // IsInDeclarationFile reports whether any declaration of s is in a

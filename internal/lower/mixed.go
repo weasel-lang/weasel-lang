@@ -37,7 +37,7 @@ import (
 
 // typeofExpr lowers typeof e, as JavaScript gives it.
 func (l *lowerer) typeofExpr(n *tsast.Node) value {
-	v := boxed(l.expr(n.Expression()))
+	v := boxed(l.exprOrMissing(n.Expression()))
 	str := func(s string) value { return value{x: quote(s), rep: typemap.String, pure: true} }
 	call := func(x ast.Expr) value { return value{x: x, rep: typemap.String} }
 	if v.x == nil {
@@ -103,7 +103,7 @@ func typeofName(r typemap.Rep) string {
 		return "boolean"
 	case typemap.KindFunc:
 		return "function"
-	case typemap.KindArray, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet:
+	case typemap.KindArray, typemap.KindError, typemap.KindStruct, typemap.KindClass, typemap.KindIface, typemap.KindUnion, typemap.KindTuple, typemap.KindMap, typemap.KindSet, typemap.KindDict:
 		return "object"
 	}
 	return ""

@@ -55,6 +55,14 @@
 // table also keeps count as V8's hash table does, to throw V8's RangeError
 // at the same size.
 //
+// Dict (dict.go) is a JavaScript object used as a dictionary. The keys that
+// are array indices are in a Go map, with a list of them that is sorted when
+// it is needed, and the others in a slice in insertion order with an index;
+// Keys, Entries and ForIn give them in JavaScript's order. ForIn takes the
+// keys when the loop starts and skips those deleted before their turn. Of
+// what a JavaScript object inherits from Object.prototype, Has knows the
+// names, and Get and Set differ (see there).
+//
 // The methods of Array.prototype follow the specification for arrays
 // without holes (arraymethods.go): the iterating ones read the length once
 // and skip removed elements; map and the find family trap where an element

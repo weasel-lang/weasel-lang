@@ -191,7 +191,9 @@ func (l *lowerer) literalRep(n *tsast.Node) typemap.Rep {
 // literal n (see literalRep), or nil, without reporting anything.
 func (l *lowerer) literalShape(n *tsast.Node) *typemap.Shape {
 	if ctx := l.c.ContextualType(n); !ctx.IsZero() {
-		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindStruct {
+		if r, err := l.m.Of(ctx); err == nil && present(r).Kind() == typemap.KindDict {
+			return nil
+		} else if err == nil && present(r).Kind() == typemap.KindStruct {
 			return present(r).Shape()
 		} else if err == nil && presentUnion(r) != nil {
 			if m, ok := l.literalMember(n, ctx); ok {
@@ -263,8 +265,8 @@ func (l *lowerer) isShapeAccess(n *tsast.Node) bool {
 
 // isShapeType reports whether t is (the type of a value that is) a data
 // shape the program declares, possibly with null or undefined: an
-// interface, type literal or object literal type, not an array or a type of
-// the library.
+// interface, type literal or object literal type, not a dictionary, an array
+// or a type of the library.
 func isShapeType(c *tsc.Checker, t tsc.Type) bool {
 	if members := t.UnionMembers(); members != nil {
 		for _, m := range members {
@@ -275,7 +277,7 @@ func isShapeType(c *tsc.Checker, t tsc.Type) bool {
 		return true
 	}
 	s := t.Symbol()
-	return t.Kind() == tsc.KindObject && s.IsObjectShape() && !s.IsInDeclarationFile() && !c.IsArrayType(t) && len(c.CallSignatures(t)) == 0
+	return t.Kind() == tsc.KindObject && s.IsObjectShape() && !typemap.IsDictType(c, t) && !s.IsInDeclarationFile() && !c.IsArrayType(t) && len(c.CallSignatures(t)) == 0
 }
 
 // involvesShape reports whether r is or contains a Struct, a Class, an

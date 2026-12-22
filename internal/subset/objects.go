@@ -161,7 +161,7 @@ func (v *validator) withoutUndefined(t tsc.Type) tsc.Type {
 // and a parameter property; readonly T[] is a type operator (see
 // typeOperator). tsc rejects writes to a readonly property.
 func (v *validator) readonlyModifier(n *ast.Node) bool {
-	if p := n.Parent; p != nil && (p.Kind == ast.KindPropertySignature || p.Kind == ast.KindPropertyDeclaration ||
+	if p := n.Parent; p != nil && (p.Kind == ast.KindPropertySignature || p.Kind == ast.KindPropertyDeclaration || p.Kind == ast.KindIndexSignature ||
 		p.Kind == ast.KindParameter && p.Parent != nil && p.Parent.Kind == ast.KindConstructor) {
 		return true
 	}
@@ -174,8 +174,11 @@ func (v *validator) readonlyModifier(n *ast.Node) bool {
 // decided by its context: a variable declaration (whose type is checked) or
 // a contextual type that maps to a data shape (the lowering builds the
 // struct of the contextual type, so that an optional property may be left
-// out).
+// out). The literal of a dictionary is checked by dictLiteral.
 func (v *validator) objectLiteral(n *ast.Node) bool {
+	if v.isDictLiteral(n) {
+		return v.dictLiteral(n)
+	}
 	m := v.mark()
 	v.walkChildren(n)
 	if v.since(m) {
@@ -229,7 +232,7 @@ func (v *validator) propertyName(name *ast.Node) bool {
 		v.walk(name)
 		return false
 	}
-	return v.reject(name, "Property names other than identifiers are not supported yet.")
+	return v.reject(name, "Property names other than identifiers are supported only in the object literal of a dictionary, one of a type such as 'Record<string, number>', yet.")
 }
 
 // shorthandPropertyAssignment allows { x } in an object literal, where x is

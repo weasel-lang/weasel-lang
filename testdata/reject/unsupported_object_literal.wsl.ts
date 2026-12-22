@@ -14,7 +14,7 @@
 // @expect WSL2001 @line 39
 // @expect WSL2001 @line 40
 // @expect WSL2002 @line 41
-// @expect WSL2002 @line 42
+// @expect WSL2001 @line 42
 // @expect WSL2001 @line 43
 // @expect WSL2003 @line 47
 // @expect WSL2002 @line 49
@@ -39,7 +39,7 @@ interface Maybe { value?: number | undefined }
 interface Empty {}
 type Nest = Nest[];
 type Pair<A> = { first: A; second: A };
-interface Dict { [k: string]: number }
+interface Dict { [k: string]: number; a: number }
 const empty = {};
 
 // Printing an object holding a function; objects of two shapes are never

@@ -143,6 +143,19 @@
 //     supported yet. A condition on a map or set that
 //     cannot be absent is WSL2002. Assigning one to a map or set type with
 //     different keys or values is reported by the lowering (WSL2002);
+//   - dictionaries (dicts.go, WSL-T-0048): Record<string, V>, and
+//     interfaces and object types with a string index signature alone; other
+//     key types, properties beside it and a Record with literal keys are
+//     WSL2001. Reads and writes by name or by a string or number key, in,
+//     delete and for…in with a new let or const variable, all on
+//     dictionaries only (WSL-I-0006 decision E); object literals with
+//     quoted, numeric and computed keys, methods, and spread of
+//     dictionaries. Constant keys that name a member of Object.prototype are
+//     WSL2002, except in 'in'. Spreading a data shape into a dictionary or
+//     the reverse, destructuring one, 'delete' of an optional chain and a
+//     condition on a dictionary that cannot be absent are WSL2002. Assigning
+//     a dictionary to another kind of object, or to a dictionary with other
+//     values, is reported by the lowering (WSL2002);
 //   - iterables (iterate.go, WSL-T-0047): arrays, strings, maps, sets and
 //     the calls keys(), values() and entries() of arrays, maps and sets are
 //     operands of for…of, spread, Array.from, new Map and new Set. An

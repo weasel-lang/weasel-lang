@@ -154,6 +154,8 @@ func elementName(r Rep) string {
 		return "Map"
 	case KindSet:
 		return "Set"
+	case KindDict:
+		return "Dict"
 	case KindStruct:
 		return r.shape.hint
 	case KindClass:

@@ -148,7 +148,7 @@ func (v *validator) literalIface(n *ast.Node) (*typemap.Iface, bool) {
 			if r.Kind() == typemap.KindNullish {
 				r = r.Elem()
 			}
-			if r.Kind() == typemap.KindStruct {
+			if r.Kind() == typemap.KindStruct || r.Kind() == typemap.KindDict {
 				return nil, false
 			}
 			if r.Kind() == typemap.KindIface {
