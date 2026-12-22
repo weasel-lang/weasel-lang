@@ -240,6 +240,11 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 			l.rule5(node, v.rep, to)
 			return bad(to)
 		}
+		if present(v.rep).Kind() == typemap.KindArray && present(to).Kind() == typemap.KindArray {
+			src, dst := l.typeTexts(node)
+			l.unsupported(node, "A value of type '%s' where type '%s' is expected is not supported: the elements of the two arrays have different Go representations, and weasel-ts does not copy an array silently, as the two would no longer be the same value (WSL-A-0003 rule 5). Give the array the type it is used with from the start, or build a new one, as in '[...xs]'.", src, dst)
+			return bad(to)
+		}
 		l.internal(node, "no conversion from %s to %s", v.rep, to)
 		return bad(to)
 	}
@@ -856,7 +861,7 @@ func (l *lowerer) toString(e *tsast.Node) value {
 // --- Calls and members ---
 
 // call lowers a call: console.log and console.error, a library function
-// for numbers (see numberLibraryCall), an array method (see arrayMethod), a
+// for numbers (see numberLibraryCall), Array.from (see arrayFrom), an array method (see arrayMethod), a
 // string method (see stringMethod), a method of a map or a set (see
 // collectionCall), or a call of a function value (a
 // function's name, a variable, any expression).
@@ -865,6 +870,9 @@ func (l *lowerer) call(n *tsast.Node) value {
 	args := n.Arguments()
 	if v, ok := l.numberLibraryCall(n, callee, args); ok {
 		return v
+	}
+	if l.a.isArrayFrom(callee) {
+		return l.arrayFrom(n, args)
 	}
 	if callee.Kind == tsast.KindPropertyAccessExpression {
 		recv, member := callee.Expression(), callee.Name().Text()
@@ -933,28 +941,40 @@ func (l *lowerer) call(n *tsast.Node) value {
 // spreadAny lowers the spread element e (...xs), an argument of console.log
 // or console.error, to a Go []any of the elements: rt.SpreadAny(xs), or with
 // the depths at which their absent values are null (see nullDepths)
-// rt.SpreadMap(xs, func(v T) any { return rt.WithNulls(v, …) }).
+// rt.SpreadMap(xs, func(v T) any { return rt.WithNulls(v, …) }); and
+// rt.Collect of an iterator for any other iterable (see iterate.go).
 func (l *lowerer) spreadAny(e *tsast.Node) value {
-	src := l.expr(e.Expression())
-	if src.rep.Kind() != typemap.KindArray {
-		l.internal(e, "spreading a value of representation %s", src.rep.Describe())
-		return bad(src.rep)
+	it, ok := l.iterate(e.Expression())
+	if !ok {
+		return bad(typemap.Float64)
 	}
-	l.checkPrinted(src.rep.Elem(), e)
-	depths := nullDepths(src.rep.Elem())
-	if len(depths) == 0 {
-		return value{x: rtCall("SpreadAny", src.x), rep: src.rep}
+	elem := it.elem
+	if it.pairs {
+		elem = it.entry
+	}
+	l.checkPrinted(elem, e)
+	depths := nullDepths(elem)
+	if it.array != nil && len(depths) == 0 {
+		return value{x: rtCall("SpreadAny", it.array.x), rep: elem}
+	}
+	anyType := []ast.Expr{ident("any")}
+	boxed := func(x ast.Expr) []ast.Expr {
+		if len(depths) > 0 {
+			x = rtCall("WithNulls", append([]ast.Expr{x}, depths...)...)
+		}
+		return []ast.Expr{x}
+	}
+	if it.pairs {
+		f := l.pairFunc(it, anyType, e, func(k, v value) []ast.Expr { return boxed(l.joined(it, k, v, it.entry, e).x) })
+		return value{x: rtCall("Collect", rtCall("Joined", it.seq, f)), rep: elem}
 	}
 	defer l.enter()()
 	v := l.scope.Fresh("v")
-	f := &ast.FuncLit{
-		Type: &ast.FuncType{
-			Params:  &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(v)}, Type: l.goType(src.rep.Elem(), e)}}},
-			Results: &ast.FieldList{List: []*ast.Field{{Type: ident("any")}}},
-		},
-		Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{rtCall("WithNulls", append([]ast.Expr{ident(v)}, depths...)...)}}}},
+	f := funcOf([]*ast.Field{{Names: []*ast.Ident{ident(v)}, Type: l.goType(elem, e)}}, anyType, boxed(ident(v)))
+	if it.array != nil {
+		return value{x: rtCall("SpreadMap", it.array.x, f), rep: elem}
 	}
-	return value{x: rtCall("SpreadMap", src.x, f), rep: src.rep}
+	return value{x: rtCall("Collect", rtCall("Mapped", it.seq, f)), rep: elem}
 }
 
 // isConsole reports whether n refers to the global console.

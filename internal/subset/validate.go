@@ -69,6 +69,13 @@ type validator struct {
 	// assignedThrough).
 	files  []*ast.SourceFile
 	writes map[string][]tsc.Type
+	// unusedParam is the callback parameter that parameter accepts
+	// whatever its type (see arrayFromLength).
+	unusedParam *ast.Node
+	// contextResult is the arrow function whose result function accepts as a
+	// never[] ('() => []'), because it is lowered with the result type of
+	// its context (see arrayFrom).
+	contextResult *ast.Node
 }
 
 // walk validates n and, unless it is rejected, its subtree. Deny rules come

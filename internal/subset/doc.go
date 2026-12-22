@@ -134,17 +134,27 @@
 //   - maps and sets (collections.go, WSL-T-0046): Map, Set, ReadonlyMap and
 //     ReadonlySet of the standard library; keys that are functions or may be
 //     undefined or null are WSL2001. new Map and new Set take nothing, null,
-//     undefined or an array (of tuples of two elements for a map); a new
+//     undefined or an iterable (of tuples of two elements for a map); a new
 //     Map() needs type arguments or a context that gives its type. The
 //     methods get, set, add, has, delete, clear and forEach (without
 //     thisArg), size, and the ES2025 methods of sets, whose argument must be
 //     a set with values of the same representation; methods only called,
-//     not as values. for…of iterates them. Their iterators (keys, values,
-//     entries), spreading and destructuring them, and building one from
-//     another iterable are not supported yet (WSL-T-0047), nor are extending
-//     Map or Set and instanceof with them. A condition on a map or set that
+//     not as values. Extending Map or Set and instanceof with them are not
+//     supported yet. A condition on a map or set that
 //     cannot be absent is WSL2002. Assigning one to a map or set type with
 //     different keys or values is reported by the lowering (WSL2002);
+//   - iterables (iterate.go, WSL-T-0047): arrays, strings, maps, sets and
+//     the calls keys(), values() and entries() of arrays, maps and sets are
+//     operands of for…of, spread, Array.from, new Map and new Set. An
+//     iterator is not a value (WSL-I-0006 decision C): such a call anywhere
+//     else, also inside a conditional or an optional chain that is an
+//     operand, the type of an iterator or iterable written out,
+//     x[Symbol.iterator] and an array pattern over a map or a set are
+//     WSL2001, suggesting Array.from. Array.from takes an iterable and
+//     optionally a callback (value, index), or an object literal whose only
+//     property is length and a callback that does not use its first
+//     parameter, which is undefined whatever its type says; thisArg, tuples,
+//     other array-likes and a length without a callback are WSL2003;
 //   - classes (classes.go, WSL-T-0034): class declarations at the top
 //     level of the file (not in a function or block, WSL2002), named, not
 //     generic, extending at most a class the program declares or Error,
@@ -336,10 +346,9 @@
 //   - parameters have plain names; they may be optional (x?: T), have a
 //     default value (an expression, validated as any other) or be a rest
 //     parameter (...xs: T[]);
-//   - a spread element ...xs spreads an array (not a string or another
-//     iterable), in an array literal, in the arguments of console.log and
-//     console.error, or in arguments that the checker matches to a rest
-//     parameter: tsc accepts f(...xs) where f's parameters are all
+//   - a spread element ...xs spreads an iterable (see iterables above), in an
+//     array literal, in the arguments of console.log and console.error, or
+//     in arguments that the checker matches to a rest parameter: tsc accepts f(...xs) where f's parameters are all
 //     optional, which weasel-ts rejects (WSL2002). An array literal spread
 //     into a call (f(...[1, 2])) has a tuple type, which cannot be spread;
 //   - a switch's value must be a number, a string or a boolean (or a

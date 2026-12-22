@@ -34,6 +34,16 @@ func MapOf[K comparable, V any](entries ...Entry[K, V]) *Map[K, V] {
 	return m
 }
 
+// MapFrom returns a new map with the entries of seq set in order, the
+// lowering of new Map(iterable).
+func MapFrom[K comparable, V any](seq iter.Seq2[K, V]) *Map[K, V] {
+	m := NewMap[K, V]()
+	for k, v := range seq {
+		m.Set(k, v)
+	}
+	return m
+}
+
 // Size returns the number of entries, the JavaScript property size.
 func (m *Map[K, V]) Size() float64 { return float64(m.t.size()) }
 
@@ -75,7 +85,7 @@ func (m *Map[K, V]) ForEach(f func(V, K, *Map[K, V])) {
 }
 
 // Entries returns an iterator over the entries in insertion order, the
-// lowering of for…of.
+// lowering of for…of and the JavaScript method entries.
 //
 // As in JavaScript, the iterator is live: it visits an entry added during
 // the iteration, and does not visit one deleted before it is reached.
@@ -90,11 +100,24 @@ func (m *Map[K, V]) Entries() iter.Seq2[K, V] {
 	}
 }
 
-// Keys returns an iterator over the keys (see Entries).
+// Keys returns an iterator over the keys, the JavaScript method keys (see
+// Entries).
 func (m *Map[K, V]) Keys() iter.Seq[K] {
 	return func(yield func(K) bool) {
 		for k := range m.Entries() {
 			if !yield(k) {
+				return
+			}
+		}
+	}
+}
+
+// Values returns an iterator over the values, the JavaScript method values
+// (see Entries).
+func (m *Map[K, V]) Values() iter.Seq[V] {
+	return func(yield func(V) bool) {
+		for _, v := range m.Entries() {
+			if !yield(v) {
 				return
 			}
 		}

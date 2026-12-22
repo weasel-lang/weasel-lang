@@ -152,12 +152,13 @@ func (l *lowerer) analyzeObjects() {
 				if a.Kind == tsast.KindSpreadElement {
 					e = a.Expression()
 				}
+				if a.Kind == tsast.KindSpreadElement {
+					f.collectPrinted(l.yielded(e))
+					continue
+				}
 				r, err := l.m.ValueOf(l.typeAt(e))
 				if err != nil {
 					continue
-				}
-				if a.Kind == tsast.KindSpreadElement {
-					r = r.Elem()
 				}
 				f.collectPrinted(r)
 			}

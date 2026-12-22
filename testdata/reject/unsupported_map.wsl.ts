@@ -1,46 +1,38 @@
 // Maps and sets (WSL-T-0046): what the subset leaves out, from the types
-// of keys to iterators (WSL-T-0047) and set-likes.
-// @expect WSL2001 @line 45
-// @expect WSL2001 @line 46
-// @expect WSL2001 @line 47
-// @expect WSL2001 @line 48
-// @expect WSL2001 @line 49
-// @expect WSL2004 @line 50
-// @expect WSL2004 @line 51
+// of keys to set-likes. See unsupported_iterator for their iterators.
+// @expect WSL2001 @line 37
+// @expect WSL2001 @line 38
+// @expect WSL2001 @line 39
+// @expect WSL2001 @line 40
+// @expect WSL2001 @line 41
+// @expect WSL2004 @line 42
+// @expect WSL2004 @line 43
+// @expect WSL2001 @line 44
+// @expect WSL2002 @line 50
+// @expect WSL2002 @line 51
 // @expect WSL2001 @line 52
+// @expect WSL2002 @line 53
+// @expect WSL2003 @line 54
+// @expect WSL2003 @line 55
+// @expect WSL2003 @line 56
 // @expect WSL2003 @line 57
 // @expect WSL2003 @line 58
-// @expect WSL2003 @line 59
+// @expect WSL2002 @line 59
 // @expect WSL2002 @line 60
-// @expect WSL2002 @line 61
-// @expect WSL2002 @line 62
 // @expect WSL2002 @line 63
-// @expect WSL2002 @line 65
 // @expect WSL2002 @line 66
-// @expect WSL2003 @line 67
-// @expect WSL2002 @line 68
-// @expect WSL2002 @line 69
+// @expect WSL2002 @line 67
+// @expect WSL2003 @line 68
+// @expect WSL2003 @line 69
 // @expect WSL2003 @line 70
 // @expect WSL2003 @line 71
 // @expect WSL2003 @line 72
 // @expect WSL2003 @line 73
-// @expect WSL2003 @line 74
+// @expect WSL2002 @line 74
 // @expect WSL2002 @line 75
 // @expect WSL2002 @line 76
-// @expect WSL2002 @line 79
-// @expect WSL2002 @line 82
-// @expect WSL2002 @line 83
-// @expect WSL2003 @line 84
-// @expect WSL2003 @line 85
-// @expect WSL2003 @line 86
-// @expect WSL2003 @line 87
-// @expect WSL2003 @line 88
-// @expect WSL2003 @line 89
-// @expect WSL2002 @line 90
-// @expect WSL2002 @line 91
-// @expect WSL2002 @line 92
-// @expect WSL2001 @line 95
-// @expect WSL2002 @line 96
+// @expect WSL2001 @line 79
+// @expect WSL2002 @line 80
 type Callback = () => void;
 let functionKey: Map<Callback, number>;
 let undefinedKey: Set<string | undefined>;
@@ -54,17 +46,9 @@ const unknownSet = new Set();
 const m = new Map<string, number>([["a", 1]]);
 const s = new Set([1, 2]);
 const pairs: [string, number][] = [["a", 1]];
-m.keys();
-m.values();
-s.entries();
-const spreadSet = [...s];
-const copy = new Map(m);
-const fromSet = new Set(s);
-const fromString = new Set("abc");
 const constant = ["a", "b"] as const;
 const fromConstant = new Set(constant);
 new Map(m.size > 0 ? pairs : undefined);
-Array.from(s);
 const [one] = s;
 const { size } = m;
 const get = m.get;

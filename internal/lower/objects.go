@@ -297,6 +297,19 @@ func involvesShape(r typemap.Rep) bool {
 	return false
 }
 
+// typeTexts returns the type of the expression node and the type that its
+// context expects, for a message.
+func (l *lowerer) typeTexts(node *tsast.Node) (src, dst string) {
+	src, dst = l.c.TypeToString(l.typeAt(node)), "the expected type"
+	if elem, ok := l.arrayFromElem(node); ok {
+		return src, l.c.TypeToString(elem)
+	}
+	if ctx := l.c.ContextualType(node); !ctx.IsZero() {
+		dst = l.c.TypeToString(ctx)
+	}
+	return src, dst
+}
+
 // rule5 reports the value node, of representation from, flowing into a
 // slot of representation to, which is or contains a data shape, where the
 // two differ: assignment between data shapes with different property sets,
@@ -304,11 +317,7 @@ func involvesShape(r typemap.Rep) bool {
 // data shape is expected (TypeScript allows a string where
 // { length: number } is expected).
 func (l *lowerer) rule5(node *tsast.Node, from, to typemap.Rep) {
-	src := l.c.TypeToString(l.typeAt(node))
-	dst := "the expected type"
-	if ctx := l.c.ContextualType(node); !ctx.IsZero() {
-		dst = l.c.TypeToString(ctx)
-	}
+	src, dst := l.typeTexts(node)
 	name := ""
 	if e := skipParens(node); tsast.IsIdentifier(e) || e.Kind == tsast.KindPropertyAccessExpression {
 		name = scanner.GetTextOfNode(e)

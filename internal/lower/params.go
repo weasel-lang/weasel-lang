@@ -245,9 +245,14 @@ func (l *lowerer) callFuncValue(n, callee *tsast.Node, args []*tsast.Node, lower
 
 // spreadElems lowers the spread element e (...xs) to a Go []T, a copy of the
 // elements of xs converted to the representation elem: xs.Spread(), or
-// rt.SpreadMap(xs, func(v S) T { return … }).
+// rt.SpreadMap(xs, func(v S) T { return … }), and for any other iterable
+// rt.Collect of an iterator (see iterate.go).
 func (l *lowerer) spreadElems(e *tsast.Node, elem typemap.Rep) value {
-	return l.spreadValue(l.expr(e.Expression()), elem, e)
+	it, ok := l.iterate(e.Expression())
+	if !ok {
+		return bad(elem)
+	}
+	return l.collected(it, elem, e)
 }
 
 // spreadValue is spreadElems for the lowered array src.
@@ -259,17 +264,7 @@ func (l *lowerer) spreadValue(src value, elem typemap.Rep, e *tsast.Node) value 
 	if src.rep.Elem().Equal(elem) {
 		return value{x: methodCall(src.x, "Spread"), rep: elem}
 	}
-	defer l.enter()()
-	v := l.scope.Fresh("v")
-	conv := l.convert(value{x: ident(v), rep: src.rep.Elem(), pure: true}, elem, e)
-	f := &ast.FuncLit{
-		Type: &ast.FuncType{
-			Params:  &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(v)}, Type: l.goType(src.rep.Elem(), e)}}},
-			Results: &ast.FieldList{List: []*ast.Field{{Type: l.goType(elem, e)}}},
-		},
-		Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{conv.x}}}},
-	}
-	return value{x: rtCall("SpreadMap", src.x, f), rep: elem}
+	return value{x: rtCall("SpreadMap", src.x, l.converter(src.rep.Elem(), elem, e)), rep: elem}
 }
 
 // elements returns the Go arguments that pass the elements vals (spread[i]

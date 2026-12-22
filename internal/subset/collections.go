@@ -8,10 +8,9 @@ import (
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
 )
 
-// Maps and sets (WSL-T-0046): new Map and new Set, empty or from an array,
-// the methods of mapMethods and setMethods, size, and for…of. Their
-// iterators (keys(), values(), entries()), and spreading them or building
-// them from anything but an array, are not supported yet (WSL-T-0047).
+// Maps and sets (WSL-T-0046): new Map and new Set, empty or from an iterable,
+// the methods of mapMethods and setMethods, and size. Iterating them, and
+// their iterators (keys(), values(), entries()), are in iterate.go.
 
 // mapMethods and setMethods are the methods of maps and sets that the
 // subset supports, as callees.
@@ -19,8 +18,6 @@ var (
 	mapMethods = map[string]bool{"clear": true, "delete": true, "forEach": true, "get": true, "has": true, "set": true}
 	setMethods = map[string]bool{"add": true, "clear": true, "delete": true, "forEach": true, "has": true,
 		"difference": true, "intersection": true, "isDisjointFrom": true, "isSubsetOf": true, "isSupersetOf": true, "symmetricDifference": true, "union": true}
-	// iteratorMethods are the methods that return an iterator.
-	iteratorMethods = map[string]bool{"entries": true, "keys": true, "values": true}
 	// setArgument holds the methods of sets that take a set.
 	setArgument = map[string]bool{"difference": true, "intersection": true, "isDisjointFrom": true, "isSubsetOf": true, "isSupersetOf": true, "symmetricDifference": true, "union": true}
 )
@@ -75,8 +72,8 @@ func (v *validator) collectionType(n *ast.Node) bool {
 // arguments, its argument, and that the new map or set has a representation,
 // from its own type or, where that has none, from its context: new Map()
 // without type arguments has the type Map<any, any>. The argument is an
-// array: of tuples of two elements for a map, which an array literal of
-// array literals is too.
+// iterable (see isIterable): of tuples of two elements for a map, which an
+// array literal of array literals is too.
 func (v *validator) newCollection(n *ast.Node, name string) bool {
 	m := v.mark()
 	v.walkAll(n.TypeArguments())
@@ -114,28 +111,32 @@ func (v *validator) newCollection(n *ast.Node, name string) bool {
 		v.reject(arg, "'new %s' of a value of type '%s' is not supported yet: it may be null or undefined. Narrow it first.", name, v.str(at))
 	case v.isTuple(at) || v.c.IsTupleType(at):
 		v.reject(arg, "'new %s' of a tuple of type '%s' is not supported yet: %s.", name, v.str(at), tupleAdvice)
-	case !v.isArray(at):
-		v.reject(arg, "'new %s' of a value of type '%s' is not supported yet: only an array can be its argument.", name, v.str(v.c.BaseTypeOfLiteralType(at)))
-	case name == "Map" && !v.isPair(v.c.ElementTypeOfArrayType(at)):
-		v.reject(arg, "'new Map' of an array of type '%s' is not supported yet: its elements must be tuples [K, V].", v.str(at))
+	case isIteratorType(at) && !v.isIterable(args[0]):
+		v.deferred++
+	case !v.isIterable(args[0]):
+		v.reject(arg, "'new %s' of a value of type '%s' is not supported yet: its argument must be an array, a string, a map, a set or one of their iterators.", name, v.str(v.c.BaseTypeOfLiteralType(at)))
+	case name == "Map" && !v.yieldsPairs(args[0]):
+		v.reject(arg, "'new Map' of a value of type '%s' is not supported yet: its elements must be tuples [K, V].", v.str(at))
 	}
 	return false
 }
 
 // mapEntries checks the elements of lit, the array literal that is the
 // argument of new Map: array literals of two elements, tuples and spreads
-// of arrays of tuples.
+// of iterables of tuples.
 func (v *validator) mapEntries(lit *ast.Node) {
 	for _, e := range lit.Elements() {
 		x := skipConst(e)
 		if x.Kind == ast.KindArrayLiteralExpression && len(x.Elements()) == 2 && isPlainArrayLiteral(x) {
 			continue
 		}
-		t := v.typeOf(x)
+		pair := false
 		if x.Kind == ast.KindSpreadElement {
-			t = v.c.ElementTypeOfArrayType(v.typeOf(x.Expression()))
+			pair = v.yieldsPairs(x.Expression())
+		} else {
+			pair = v.isPair(v.typeOf(x))
 		}
-		if !v.isPair(t) {
+		if !pair {
 			v.reject(x, "An entry of 'new Map' that is not a tuple [K, V] is not supported yet.")
 		}
 	}
@@ -159,17 +160,6 @@ func skipConst(e *ast.Node) *ast.Node {
 	return e
 }
 
-// isIteratorCall reports whether e calls keys(), values() or entries() of a
-// map or a set, which collectionMember reports.
-func (v *validator) isIteratorCall(e *ast.Node) bool {
-	e = ast.SkipParentheses(e)
-	if e.Kind != ast.KindCallExpression {
-		return false
-	}
-	callee := ast.SkipParentheses(e.Expression())
-	return callee.Kind == ast.KindPropertyAccessExpression && iteratorMethods[callee.Name().Text()] && v.isCollection(v.receiverType(callee))
-}
-
 // collectionMember checks the member access n (m.member) on t, a map or a
 // set: size, read, and the supported methods as callees. It reports whether
 // the receiver is to be walked.
@@ -186,9 +176,10 @@ func (v *validator) collectionMember(n *ast.Node, t tsc.Type, member string) boo
 	case collectionMethod(t, member):
 		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only when called directly, as in 'm.%s(…)'.", member, member)
 	case iteratorMethods[member]:
-		v.report(diag.UnsupportedLibrary, n, "The %s method '%s' is not supported yet: iterate the %s itself, with 'for…of' or 'forEach'.", kind, member, kind)
+		// Not a call, which iteratorCall checks.
+		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only when called directly, as in 'm.%s(…)'.", member, member)
 	default:
-		v.report(diag.UnsupportedLibrary, n, "The %s property '%s' is not supported yet: the supported ones are size and the methods %s.", kind, member, list)
+		v.report(diag.UnsupportedLibrary, n, "The %s property '%s' is not supported yet: the supported ones are size and the methods %s, and entries, keys and values where their values are consumed at once.", kind, member, list)
 	}
 	return false
 }

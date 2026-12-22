@@ -434,17 +434,25 @@ func (l *lowerer) function(n *tsast.Node) (*ast.FuncType, *ast.BlockStmt) {
 // with more parameters, which the function ignores, or without a result,
 // where the function's result is dropped.
 func (l *lowerer) functionAs(n *tsast.Node, sig typemap.Rep) (*ast.FuncType, *ast.BlockStmt) {
+	return l.functionWith(n, sig, func() (*ast.FieldList, []ast.Stmt) {
+		if params := n.Parameters(); len(params) > len(sig.Params()) {
+			l.internal(n, "the signature has %d parameters, the declaration %d", len(sig.Params()), len(params))
+			return &ast.FieldList{}, nil
+		}
+		return l.parameters(n, sig)
+	})
+}
+
+// functionWith is functionAs with the parameters declared by params, which
+// returns the Go parameters and the statements that begin the body.
+func (l *lowerer) functionWith(n *tsast.Node, sig typemap.Rep, params func() (*ast.FieldList, []ast.Stmt)) (*ast.FuncType, *ast.BlockStmt) {
 	outerFn, outerTry := l.fn, l.try
 	l.fn = &function{result: sig.Result(), labels: names.NewScope(nil)}
 	l.try = nil
 	defer func() { l.fn, l.try = outerFn, outerTry }()
 	defer l.enter()()
 
-	if params := n.Parameters(); len(params) > len(sig.Params()) {
-		l.internal(n, "the signature has %d parameters, the declaration %d", len(sig.Params()), len(params))
-		return &ast.FuncType{Params: &ast.FieldList{}}, &ast.BlockStmt{}
-	}
-	fields, prologue := l.parameters(n, sig)
+	fields, prologue := params()
 	typ := &ast.FuncType{Params: fields}
 	if r := sig.Result(); r.HasGoType() {
 		typ.Results = &ast.FieldList{List: []*ast.Field{{Type: l.goType(r, n)}}}

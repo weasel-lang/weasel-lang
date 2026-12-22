@@ -231,7 +231,8 @@
 // undefined (b := b_.ValueOr(2), or b, ok := b_.Get(); if !ok { b = … }),
 // so the parameter has the checker's type T inside. A rest parameter is a
 // trailing *rt.Array[T] that the caller builds from the remaining
-// arguments. A spread element copies its array's elements when it is
+// arguments. A spread element copies its array's elements (or the values of
+// another iterable, see Iterables) when it is
 // evaluated (xs.Spread()), and rt.Concat joins the parts of an array literal
 // or argument list in order. A function value whose Go type differs from the
 // function type it flows into (fewer or optional parameters, a result where
@@ -389,6 +390,7 @@
 //
 //	new Map([["a", 1]])          rt.MapOf[string, float64](rt.Entry[string, float64]{Key: "a", Value: 1})
 //	new Set(xs)                  rt.NewSet[float64](xs.Spread()...)
+//	new Map(m)                   rt.MapFrom(m.Entries())
 //	m.get(k) ?? 0                m.Get(k).ValueOr(0)
 //	for (const [k, v] of m)      for k, v := range m.Entries()
 //
@@ -403,6 +405,30 @@
 // body changes the map. The receiver and the arguments of a method are
 // evaluated in order (operands); size is a call, which that ordering
 // already covers.
+//
+// # Iterables
+//
+// The operands of for…of, spread, Array.from, new Map and new Set
+// (iterate.go, WSL-T-0047) are consumed at once, so that keys(), values()
+// and entries() need no iterator object: iterate lowers an array, a string, a
+// map, a set or such a call to a Go iterator, an iter.Seq of values or an
+// iter.Seq2 of the two elements of each entry:
+//
+//	for (const [i, x] of xs.entries())      for i, x := range xs.Entries()
+//	[...m.keys()]                           rt.NewArray[string](rt.Collect(m.Keys())...)
+//	Array.from(s, (x) => …)                 rt.ArrayFrom(s.Values(), func(x, _ float64) … { … })
+//	Array.from(m, ([k, v]) => …)            rt.ArrayFromPairs(m.Entries(), func(k string, v, _ float64) … { … })
+//	Array.from({ length: n }, (_, i) => …)  rt.ArrayFromLength(n, func(i float64) … { … })
+//
+// An entry becomes a tuple only where a value needs it (joined): a loop or a
+// callback with a pattern binds the two elements themselves (pairPattern),
+// and new Map takes them as they are (paired). The iterators are live, and
+// Array.from reads each value after the callback has returned for the one
+// before. A spread reads all its values where it stands, in a call, which
+// keeps the order among the operands around it (rt.Collect). Values go to a
+// slot of another representation converted one by one, since the source is
+// only read. The array that Array.from makes is of the type its context
+// expects, as a new map or set is (arrayFromRep).
 //
 // # Classes
 //

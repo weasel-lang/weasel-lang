@@ -87,7 +87,30 @@ func (l *lowerer) arrayLiteralRep(n *tsast.Node) typemap.Rep {
 			}
 		}
 	}
+	if _, err := l.m.ValueOf(l.typeAt(n)); err != nil {
+		if r, ok := l.returnedRep(n); ok {
+			return r
+		}
+	}
 	return l.repOf(l.typeAt(n), n)
+}
+
+// returnedRep returns the representation that the array literal n, of the
+// type never[], has as (a part of) the result of its function: () => [] in
+// the callback of an Array.from that makes a number[][] (see fromCallback).
+func (l *lowerer) returnedRep(n *tsast.Node) (typemap.Rep, bool) {
+	r := typemap.Rep{}
+	switch p := n.Parent; {
+	case p.Kind == tsast.KindReturnStatement, p.Kind == tsast.KindArrowFunction && p.Body() == n:
+		r = l.fn.result
+	case p.Kind == tsast.KindParenthesizedExpression, p.Kind == tsast.KindConditionalExpression && p.AsConditionalExpression().Condition != n:
+		return l.returnedRep(p)
+	case p.Kind == tsast.KindArrayLiteralExpression:
+		if outer, ok := l.returnedRep(p); ok {
+			r = outer.Elem()
+		}
+	}
+	return present(r), present(r).Kind() == typemap.KindArray
 }
 
 // tupleContextFits reports whether the value of n can be built in the
@@ -104,10 +127,11 @@ func (l *lowerer) tupleContextFits(n *tsast.Node, r typemap.Rep, ctx tsc.Type) b
 // (const [[a, b] = [0, 0]] = xss), if its elements fit, and the array
 // literals inside it likewise: its contextual type, that of the pattern, is
 // a tuple type even where the slot holds an array, and says nothing about
-// elements without defaults of their own. The returned function ends that.
+// elements without defaults of their own. A call of Array.from makes a new
+// array too, and is treated the same. The returned function ends that.
 func (l *lowerer) expectLiteral(def *tsast.Node, rep typemap.Rep) func() {
 	reps := map[*tsast.Node]typemap.Rep{}
-	if lit := skipParens(def); lit.Kind != tsast.KindArrayLiteralExpression || !l.fitsLiteral(lit, rep, reps) {
+	if lit := skipParens(def); lit.Kind != tsast.KindArrayLiteralExpression && !l.isArrayFromCall(lit) || !l.fitsLiteral(lit, rep, reps) {
 		return func() {}
 	}
 	if l.expected == nil {
@@ -123,9 +147,27 @@ func (l *lowerer) expectLiteral(def *tsast.Node, rep typemap.Rep) func() {
 
 // fitsLiteral reports whether the value of the expression e can be built in,
 // or converted to, the representation rep, and adds to reps the
-// representation of each array literal that is built for it.
+// representation of each array literal and Array.from that is built for it.
 func (l *lowerer) fitsLiteral(e *tsast.Node, rep typemap.Rep, reps map[*tsast.Node]typemap.Rep) bool {
 	lit := skipParens(e)
+	if l.isArrayFromCall(lit) && present(rep).Kind() == typemap.KindArray {
+		elem := present(rep).Elem()
+		fits := false
+		if args := lit.Arguments(); len(args) == 2 {
+			// The callback's result, if it is an expression, is built for
+			// the element (see expectResult).
+			if f := skipParens(args[1]); f.Kind == tsast.KindArrowFunction && f.Body().Kind != tsast.KindBlock {
+				fits = l.fitsLiteral(f.Body(), elem, map[*tsast.Node]typemap.Rep{})
+			}
+		}
+		if own, err := l.m.ValueOf(l.typeAt(lit)); !fits && err == nil {
+			_, fits = typemap.Convert(own.Elem(), elem)
+		}
+		if fits {
+			reps[lit] = present(rep).Present()
+		}
+		return fits
+	}
 	if lit.Kind != tsast.KindArrayLiteralExpression || hasSpread(lit) {
 		r, err := l.m.ValueOf(l.typeAt(e))
 		if err != nil {

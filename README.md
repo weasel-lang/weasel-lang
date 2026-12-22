@@ -58,7 +58,11 @@ identity and printing as in Node.js; and `Map` and `Set`, with their
 readonly types: created empty or from an array, with `get`, `set`, `add`,
 `has`, `delete`, `clear`, `size`, `forEach` and the ES2025 methods of sets
 such as `union`, any key but a function, `null` or `undefined`, live
-iteration with `for…of`, and printing as in Node.js), to
+iteration with `for…of`, and printing as in Node.js; and `keys()`,
+`values()` and `entries()` of arrays, maps and sets, which like maps, sets
+and strings can be iterated, spread, copied with `new Map` and `new Set`,
+and passed to `Array.from`, with a callback too, but not stored as iterator
+objects; and `Array.from({ length: n }, (_, i) => …)`), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

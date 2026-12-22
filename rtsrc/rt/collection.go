@@ -240,7 +240,7 @@ func (c *cursor[K, V]) follow() {
 
 // v8Table follows the capacity that V8's table for a Map or a Set would
 // have after the same operations, because V8's limit is on the capacity: a
-// table of 2^24 entries throws a RangeError when it must grow. Deleted
+// table of 2^24 entries or more throws a RangeError when it must grow. Deleted
 // entries take up room in it until the table is rebuilt: when it is full
 // and at least half of them are deleted, or when a deletion leaves less
 // than a quarter of it in use.
@@ -253,13 +253,22 @@ const (
 	v8MaxCapacity = 1 << 24
 )
 
+// reserve gives an empty table the room for n entries that V8 allocates at
+// once, which can be more than v8MaxCapacity.
+func (v *v8Table) reserve(n int) {
+	v.capacity = v8MinCapacity
+	for int(v.capacity) < n {
+		v.capacity *= 2
+	}
+}
+
 // add accounts for a new entry in a table of live entries. It reports false
 // if the table would have to grow beyond v8MaxCapacity.
 func (v *v8Table) add(live int) bool {
 	v.capacity = max(v.capacity, v8MinCapacity)
 	if v.used == v.capacity {
 		if deleted := int(v.used) - live; deleted < int(v.capacity/2) {
-			if v.capacity == v8MaxCapacity {
+			if v.capacity >= v8MaxCapacity {
 				return false
 			}
 			v.capacity *= 2

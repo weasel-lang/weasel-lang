@@ -124,6 +124,31 @@ func (a *Array[T]) Values() iter.Seq[T] {
 	}
 }
 
+// Keys returns an iterator over the indices, the JavaScript method keys. It
+// reads the length before each step, as Values does.
+func (a *Array[T]) Keys() iter.Seq[float64] {
+	return func(yield func(float64) bool) {
+		for i := 0; i < len(a.elems); i++ {
+			if !yield(float64(i)) {
+				return
+			}
+		}
+	}
+}
+
+// Entries returns an iterator over the indices and elements, the JavaScript
+// method entries. It reads the length, and the element, at each step, as
+// Values does.
+func (a *Array[T]) Entries() iter.Seq2[float64, T] {
+	return func(yield func(float64, T) bool) {
+		for i := 0; i < len(a.elems); i++ {
+			if !yield(float64(i), a.elems[i]) {
+				return
+			}
+		}
+	}
+}
+
 // Rest returns a new array of the elements from index k on, the rest
 // element of an array pattern ([a, ...rest] = xs).
 func (a *Array[T]) Rest(k int) *Array[T] {

@@ -35,6 +35,13 @@
 // defaults may change the array steps through an ArrayIter, as
 // JavaScript's iterator protocol does.
 //
+// JavaScript's iterators are Go iterators (iterate.go): the methods keys,
+// values and entries of arrays, maps and sets, StrValues and what adapts
+// them give an iter.Seq of values, or an iter.Seq2 of the elements of
+// entries, which Collect (a spread), ArrayFrom, MapFrom, SetFrom or a range
+// loop consumes at once. SetCopy is new Set(set), which V8 gives a larger
+// table than adding the values one by one does.
+//
 // Map and Set (map.go, set.go) are a Map and a Set of JavaScript, used
 // through pointers. Both are a table (collection.go): the entries in
 // insertion order in a slice, deleted ones marked, and a Go map from key to

@@ -351,8 +351,8 @@ func isSimple(s ast.Stmt) bool {
 // forOfStmt lowers for (const x of xs) to for x := range xs.Values(), whose
 // iterator re-reads the length at every step, as JavaScript does, and
 // for (const ch of s) over a string to for ch := range rt.StrValues(s),
-// which yields its code points as strings. A set's values are visited as an
-// array's elements are, and a map's entries as forOfMap says.
+// which yields its code points as strings. The other operands are lowered by
+// iterate, and a loop over pairs, such as a map's entries, by forOfPairs.
 func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 	f := n.AsForInOrOfStatement()
 	defer l.enter()()
@@ -362,22 +362,14 @@ func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 		return &ast.EmptyStmt{}
 	}
 	d := decls[0]
-	arr := l.expr(f.Expression)
-	var seq ast.Expr
-	elem := typemap.String
-	switch arr.rep.Kind() {
-	case typemap.KindArray:
-		seq, elem = methodCall(arr.x, "Values"), arr.rep.Elem()
-	case typemap.KindSet:
-		seq, elem = methodCall(arr.x, "Values"), arr.rep.Elem()
-	case typemap.KindMap:
-		return l.forOfMap(n, d, arr)
-	case typemap.KindString:
-		seq = rtCall("StrValues", arr.x)
-	default:
-		l.internal(f.Expression, "for…of over a value of representation %s", arr.rep)
+	it, ok := l.iterate(f.Expression)
+	if !ok {
 		return &ast.EmptyStmt{}
 	}
+	if it.pairs {
+		return l.forOfPairs(n, d, it)
+	}
+	seq, elem := it.seq, it.elem
 	loop := &ast.RangeStmt{X: seq}
 	var prefix []ast.Stmt
 	if tsast.IsBindingPattern(d.Name()) {

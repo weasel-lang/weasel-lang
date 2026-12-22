@@ -21,6 +21,35 @@ func NewSet[T comparable](values ...T) *Set[T] {
 	return s
 }
 
+// SetFrom returns a new set of the values of seq, added in order, the
+// lowering of new Set(iterable).
+func SetFrom[T comparable](seq iter.Seq[T]) *Set[T] {
+	s := NewSet[T]()
+	for v := range seq {
+		s.Add(v)
+	}
+	return s
+}
+
+// SetCopy returns a new set of the values of s, the lowering of
+// new Set(set). V8 copies a set into a table with room for half as many
+// values again, unlike the table that adding the values one by one makes
+// (see v8Table), so the copy may hold more values before it is full.
+func SetCopy[T comparable](s *Set[T]) *Set[T] {
+	return SetCopyFunc(s, func(v T) T { return v })
+}
+
+// SetCopyFunc is SetCopy with each value converted by f.
+func SetCopyFunc[T, U comparable](s *Set[T], f func(T) U) *Set[U] {
+	n := s.t.size()
+	out := &Set[U]{t: newTable[U, struct{}](n)}
+	out.t.v8.reserve(n + n/2)
+	for v := range s.Values() {
+		out.Add(f(v))
+	}
+	return out
+}
+
 // Size returns the number of values, the JavaScript property size.
 func (s *Set[T]) Size() float64 { return float64(s.t.size()) }
 
@@ -58,12 +87,25 @@ func (s *Set[T]) ForEach(f func(T, T, *Set[T])) {
 }
 
 // Values returns an iterator over the values in insertion order, the
-// lowering of for…of. It is live, as Map.Entries is.
+// lowering of for…of and the JavaScript methods values and keys. It is live,
+// as Map.Entries is.
 func (s *Set[T]) Values() iter.Seq[T] {
 	return func(yield func(T) bool) {
 		c := s.t.cursor()
 		for e := c.next(); e != nil; e = c.next() {
 			if !yield(e.key) {
+				return
+			}
+		}
+	}
+}
+
+// Entries returns an iterator over the values, each twice, as the
+// JavaScript method entries gives [v, v]. It is live, as Values is.
+func (s *Set[T]) Entries() iter.Seq2[T, T] {
+	return func(yield func(T, T) bool) {
+		for v := range s.Values() {
+			if !yield(v, v) {
 				return
 			}
 		}

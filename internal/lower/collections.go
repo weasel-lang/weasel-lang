@@ -2,7 +2,6 @@ package lower
 
 import (
 	"go/ast"
-	"go/token"
 
 	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
 
@@ -20,12 +19,10 @@ import (
 //	m.set(k, v).set(…)             m.Set(k, v).Set(…)
 //	m.size                         m.Size()
 //	m.forEach((v, k) => …)         m.ForEach(func(v V, k K, _ *rt.Map[K, V]) { … })
-//	for (const [k, v] of m)        for k, v := range m.Entries()
-//	for (const e of m)             for k, v := range m.Entries() { e := &T{V0: k, V1: v}; … }
-//	for (const x of s)             for x := range s.Values()
 //	a.union(b)                     a.Union(b)
 //
-// The keys and the values convert as any value that flows into a slot does.
+// Loops over them, spreads of them and new maps and sets from anything but an
+// array are in iterate.go. The keys and the values convert as any value that flows into a slot does.
 
 // isCollection reports whether r is a Map or a Set.
 func isCollection(r typemap.Rep) bool {
@@ -117,7 +114,18 @@ func (l *lowerer) newSet(n *tsast.Node, args []*tsast.Node, rep typemap.Rep) val
 	if lit := skipParens(args[0]); lit.Kind == tsast.KindArrayLiteralExpression {
 		vals, spread = l.literalElems(lit, elem, l.collectionElem)
 	} else {
-		vals, spread = []value{l.spreadValue(l.expr(args[0]), elem, args[0])}, []bool{true}
+		it, ok := l.iterate(args[0])
+		switch {
+		case !ok:
+			return bad(rep)
+		case it.set != nil && it.elem.Equal(elem):
+			return value{x: rtCall("SetCopy", it.set.x), rep: rep}
+		case it.set != nil:
+			return value{x: rtCall("SetCopyFunc", it.set.x, l.converter(it.elem, elem, args[0])), rep: rep}
+		case it.array == nil:
+			return value{x: rtGenericCall("SetFrom", typ, l.single(it, elem, args[0])), rep: rep}
+		}
+		vals, spread = []value{l.collected(it, elem, args[0])}, []bool{true}
 	}
 	elems, ellipsis := l.elements(vals, spread, l.goType(elem, n), nil)
 	call := rtGenericCall("NewSet", typ, elems...)
@@ -155,34 +163,57 @@ func (l *lowerer) newMap(n *tsast.Node, args []*tsast.Node, rep typemap.Rep) val
 		}
 		return value{x: call, rep: rep}
 	}
-	var src value
+	mapOf := func(elems []ast.Expr, ellipsis bool) value {
+		call := &ast.CallExpr{Fun: generic("MapOf"), Args: elems}
+		if ellipsis {
+			call.Ellipsis = 1
+		}
+		return value{x: call, rep: rep}
+	}
+	makeEntry := func(node *tsast.Node) func(k, v value) []ast.Expr {
+		return func(k, v value) []ast.Expr {
+			return []ast.Expr{entry(l.convert(k, rep.Key(), node).x, l.convert(v, rep.Elem(), node).x)}
+		}
+	}
+	if lit := skipParens(arg); lit.Kind == tsast.KindArrayLiteralExpression && l.freshPairs(lit) {
+		// [...m, [k, v], …]: a slice of entries, without tuples.
+		elems := lit.Elements()
+		spread := make([]bool, len(elems))
+		vals := l.operands(elems, func(i int, e *tsast.Node) value {
+			if kv, ok := pairNode(e); ok {
+				vs := l.operands(kv, func(i int, e *tsast.Node) value {
+					return l.collectionElem(e, []typemap.Rep{rep.Key(), rep.Elem()}[i])
+				})
+				return value{x: entry(vs[0].x, vs[1].x), rep: rep}
+			}
+			spread[i] = true
+			it, ok := l.iterate(e.Expression())
+			if !ok {
+				return bad(rep)
+			}
+			return value{x: rtCall("Collect", rtCall("Joined", it.seq, l.pairFunc(it, []ast.Expr{generic("Entry")}, e, makeEntry(e)))), rep: rep}
+		})
+		return mapOf(l.elements(vals, spread, generic("Entry"), nil))
+	}
+	fromTuples := func(tuples ast.Expr, elem typemap.Rep) value {
+		return mapOf([]ast.Expr{rtCall("SpreadMap", tuples, l.tupleFunc(elem, []ast.Expr{generic("Entry")}, arg, makeEntry(arg)))}, true)
+	}
 	if lit := skipParens(arg); lit.Kind == tsast.KindArrayLiteralExpression {
+		// An element that is a tuple already is read only once the whole
+		// literal has been evaluated, which may change the tuple.
 		elem := l.m.EntryOf(rep)
 		vals, spread := l.literalElems(lit, elem, l.collectionElem)
 		elems, ellipsis := l.elements(vals, spread, l.goType(elem, lit), nil)
-		src = value{x: newArray(l.goType(elem, lit), elems, ellipsis), rep: typemap.ArrayOf(elem)}
-	} else {
-		src = l.expr(arg)
+		return fromTuples(newArray(l.goType(elem, lit), elems, ellipsis), elem)
 	}
-	t := src.rep.Elem().Tuple()
-	if src.rep.Kind() != typemap.KindArray || t == nil || len(t.Fields()) != 2 {
-		l.internal(arg, "a new Map of a value of representation %s", src.rep.Describe())
+	it, ok := l.iterate(arg)
+	switch {
+	case !ok:
 		return bad(rep)
+	case it.array != nil:
+		return fromTuples(it.array.x, it.elem)
 	}
-	defer l.enter()()
-	e := l.scope.Fresh("e")
-	field := func(i int, to typemap.Rep) ast.Expr {
-		f := t.Fields()[i]
-		return l.convert(value{x: &ast.SelectorExpr{X: ident(e), Sel: ident(f.GoName)}, rep: f.Rep, pure: true}, to, arg).x
-	}
-	f := &ast.FuncLit{
-		Type: &ast.FuncType{
-			Params:  &ast.FieldList{List: []*ast.Field{{Names: []*ast.Ident{ident(e)}, Type: l.goType(src.rep.Elem(), arg)}}},
-			Results: &ast.FieldList{List: []*ast.Field{{Type: generic("Entry")}}},
-		},
-		Body: &ast.BlockStmt{List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{entry(field(0, rep.Key()), field(1, rep.Elem()))}}}},
-	}
-	return value{x: &ast.CallExpr{Fun: generic("MapOf"), Args: []ast.Expr{rtCall("SpreadMap", src.x, f)}, Ellipsis: 1}, rep: rep}
+	return value{x: rtCall("MapFrom", l.paired(it, rep.Key(), rep.Elem(), arg)), rep: rep}
 }
 
 // pairNodes returns k1, v1, k2, v2, … if arg is an array literal of only
@@ -194,13 +225,44 @@ func pairNodes(arg *tsast.Node) ([]*tsast.Node, bool) {
 	}
 	var out []*tsast.Node
 	for _, e := range lit.Elements() {
-		p := skipParens(e)
-		if p.Kind != tsast.KindArrayLiteralExpression || len(p.Elements()) != 2 || hasSpread(p) {
+		kv, ok := pairNode(e)
+		if !ok {
 			return nil, false
 		}
-		out = append(out, p.Elements()...)
+		out = append(out, kv...)
 	}
 	return out, true
+}
+
+// freshPairs reports whether every element of the array literal lit is a
+// new pair that nothing else refers to: an array literal [k, v], or a spread
+// of the entries of a map or of entries().
+func (l *lowerer) freshPairs(lit *tsast.Node) bool {
+	for _, e := range lit.Elements() {
+		if _, ok := pairNode(e); ok {
+			continue
+		}
+		if e.Kind != tsast.KindSpreadElement {
+			return false
+		}
+		if _, name, ok := l.iteratorCall(e.Expression()); ok {
+			if name != "entries" {
+				return false
+			}
+		} else if r, err := l.m.ValueOf(l.typeAt(e.Expression())); err != nil || r.Kind() != typemap.KindMap {
+			return false
+		}
+	}
+	return true
+}
+
+// pairNode returns k and v if e is the array literal [k, v].
+func pairNode(e *tsast.Node) ([]*tsast.Node, bool) {
+	p := skipParens(e)
+	if p.Kind != tsast.KindArrayLiteralExpression || len(p.Elements()) != 2 || hasSpread(p) {
+		return nil, false
+	}
+	return p.Elements(), true
 }
 
 // literalElems lowers the elements of the array literal lit, converted to
@@ -282,83 +344,6 @@ func (l *lowerer) collectionSize(n *tsast.Node) (value, bool) {
 		return value{}, false
 	}
 	return value{x: methodCall(l.expr(n.Expression()).x, "Size"), rep: typemap.Float64}, true
-}
-
-// forOfMap lowers a for…of loop over the map m, whose variable d is a name
-// or a pattern: a pattern [k, v] takes the key and the value without
-// building the entry, and any other variable gets the entry as a tuple.
-func (l *lowerer) forOfMap(n, d *tsast.Node, m value) ast.Stmt {
-	body := n.AsForInOrOfStatement().Statement
-	reps := m.rep.Elems() // of the key and the value
-	var names [2]string   // the loop's variables for them, "" if not used
-	read := func(i int) value {
-		if names[i] == "" {
-			names[i] = l.scope.Fresh([]string{"k", "v"}[i])
-		}
-		return value{x: ident(names[i]), rep: reps[i], pure: true}
-	}
-	var prefix []ast.Stmt
-	loop := &ast.RangeStmt{X: methodCall(m.x, "Entries")}
-	if tsast.IsBindingPattern(d.Name()) {
-		p := bindingPattern(d.Name())
-		if !p.array {
-			l.internal(d, "destructuring an entry of a map with an object pattern")
-			return &ast.EmptyStmt{}
-		}
-		// A plain name is the loop's own variable.
-		elems := make([]value, 2)
-		for i, e := range p.elems {
-			if e.rest {
-				for j := i; j < 2; j++ {
-					elems[j] = read(j)
-				}
-				break
-			}
-			if i > 1 || e.hole {
-				continue
-			}
-			if e.decl != nil && e.def == nil {
-				sym := l.a.symbolOf(e.decl)
-				if l.declaredRep(sym, e.decl).Equal(reps[i]) && !l.a.ahead[sym] && !l.a.crossClause[sym] {
-					p.elems[i].hole = true
-					if len(l.a.refs[sym]) == 0 {
-						continue
-					}
-					name := l.declare(e.decl, false)
-					names[i] = name
-					if l.a.reads[sym] == 0 {
-						prefix = append(prefix, at(l, blank(ident(name)), e.decl))
-					}
-					continue
-				}
-			}
-			elems[i] = read(i)
-		}
-		defer l.enter()()
-		prefix = append(prefix, l.destructureFields(p, elems)...)
-	} else if sym := l.a.symbolOf(d); len(l.a.refs[sym]) > 0 {
-		rep := l.m.EntryOf(m.rep)
-		if declared := l.declaredRep(sym, d); !declared.Equal(rep) {
-			l.internal(d, "the loop variable is %s, the entries %s", declared, rep)
-		}
-		name := l.declare(d, false)
-		entry := newTuple(rep, []ast.Expr{read(0).x, read(1).x})
-		prefix = append(prefix, at(l, assignStmt(ident(name), token.DEFINE, entry), d))
-		if l.a.reads[sym] == 0 {
-			prefix = append(prefix, at(l, blank(ident(name)), d))
-		}
-	}
-	if names[1] != "" {
-		loop.Value = ident(names[1])
-		if names[0] == "" {
-			names[0] = "_"
-		}
-	}
-	if names[0] != "" {
-		loop.Key, loop.Tok = ident(names[0]), token.DEFINE
-	}
-	loop.Body = l.body(body, prefix)
-	return at(l, loop, n)
 }
 
 // involvesCollection reports whether r is a Map or a Set, or an array, an

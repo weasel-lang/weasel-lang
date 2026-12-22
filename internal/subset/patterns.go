@@ -105,7 +105,17 @@ func (v *validator) rejectArraySource(n *ast.Node) bool {
 		v.checkType(n, nil, "the destructured tuple", tt, false, false)
 		return false
 	}
+	if v.isCollection(tt) {
+		v.collectionPattern(n, v.str(tt))
+		return false
+	}
 	return v.reject(n, "Destructuring a value of type '%s' with an array pattern is not supported yet: only arrays and tuples can be destructured.", v.str(tt))
+}
+
+// collectionPattern rejects the array pattern n of a map or a set of the type
+// name.
+func (v *validator) collectionPattern(n *ast.Node, name string) {
+	v.report(diag.UnsupportedType, n, "Destructuring a value of type '%s' with an array pattern is not supported: it would take the values from an iterator. Destructure an array of them instead, as in 'const [first] = Array.from(…)'.", name)
 }
 
 // bindingElement checks an element of a binding pattern: a key that is an
@@ -210,6 +220,10 @@ func (v *validator) assignmentPattern(n *ast.Node, src typemap.Rep, top bool) {
 				}
 				v.assignmentElement(e, fr)
 			}
+			return
+		}
+		if src.Kind() == typemap.KindMap || src.Kind() == typemap.KindSet {
+			v.collectionPattern(n, map[bool]string{true: "Map", false: "Set"}[src.Kind() == typemap.KindMap])
 			return
 		}
 		if src.Kind() != typemap.KindArray || !src.Absent().IsZero() {

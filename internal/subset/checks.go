@@ -149,6 +149,11 @@ func (v *validator) function(n *ast.Node) bool {
 		what = "the result of " + describe(kind, name)
 	}
 	ret := v.c.ReturnTypeOfSignature(v.c.SignatureFromDeclaration(n))
+	if v.contextResult == n && v.isNeverArray(ret) {
+		// () => [], a never[], where the context says what the array holds
+		// (see arrayFrom).
+		return false
+	}
 	v.checkType(at, n.Type(), what, ret, n.Type() == nil && bodyFailed, true)
 	return false
 }
@@ -166,6 +171,14 @@ func (v *validator) parameter(n *ast.Node) bool {
 		return v.patternParameter(n)
 	case name.Text() == "this":
 		return v.reject(n, "'this' parameters are not supported yet.")
+	}
+	if v.unusedParam == n {
+		// Not used, and always undefined (see arrayFromLength): its type
+		// may be unknown.
+		if p.Type != nil && p.Type.Kind != ast.KindUnknownKeyword && p.Type.Kind != ast.KindUndefinedKeyword {
+			v.walk(p.Type)
+		}
+		return false
 	}
 	if mods := n.Modifiers(); mods != nil {
 		v.walkAll(mods.Nodes)
@@ -449,7 +462,8 @@ func (v *validator) leftFits(left *ast.Node, t tsc.Type, or bool) bool {
 }
 
 // forOfStatement allows for (const x of xs) and for (let x of xs) over an
-// array, a string (whose code points it yields, as strings), a map or a set.
+// array, a string (whose code points it yields, as strings), a map, a set or
+// one of their iterators (see iterate.go).
 func (v *validator) forOfStatement(n *ast.Node) bool {
 	s := n.AsForInOrOfStatement()
 	if s.AwaitModifier != nil {
@@ -458,15 +472,28 @@ func (v *validator) forOfStatement(n *ast.Node) bool {
 	if s.Initializer.Kind != ast.KindVariableDeclarationList {
 		return v.reject(s.Initializer, "A 'for…of' loop that assigns an existing variable is not supported yet: declare the loop variable with 'const' or 'let'.")
 	}
-	if t := v.typeOf(s.Expression); typemap.IsCollectionType(t) && !v.mappable(t) {
+	t := v.typeOf(s.Expression)
+	if typemap.IsCollectionType(t) && !v.mappable(t) {
 		v.checkType(s.Expression, nil, "the value", t, false, false)
+		return false
+	}
+	m := v.mark()
+	v.walk(s.Expression)
+	if v.since(m) {
+		// The loop variable's type comes from the operand: the body is
+		// checked, but not the variable.
+		v.walk(s.Statement)
 		return false
 	} else if v.isTuple(t) {
 		return v.reject(s.Expression, "A 'for…of' loop over a tuple of type '%s' is not supported yet: %s.", v.str(t), tupleAdvice)
-	} else if !v.isArray(t) && !v.isString(t) && !v.isCollection(t) && !v.anyIn(t) && !v.isIteratorCall(s.Expression) {
-		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays, strings, maps and sets can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
+	} else if isIteratorType(t) && !v.isIterable(s.Expression) {
+		v.deferred++
+	} else if !v.isIterable(s.Expression) && !v.anyIn(t) {
+		return v.reject(s.Expression, "A 'for…of' loop over a value of type '%s' is not supported yet: only arrays, strings, maps, sets and their iterators can be iterated.", v.str(v.c.BaseTypeOfLiteralType(t)))
 	}
-	return true
+	v.walk(s.Initializer)
+	v.walk(s.Statement)
+	return false
 }
 
 func (v *validator) doStatement(n *ast.Node) bool {
@@ -878,15 +905,21 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 
 // call allows calls of the program's own functions, of console.log and
 // console.error (with primitive arguments, not errors: msgPrintError), of the array methods (see
-// arrayCall), of the methods of maps and sets (see collectionCall), of the string methods (see stringCall) and of the library
+// arrayCall), of Array.from (see arrayFrom), of the methods of maps and sets (see collectionCall), of the string methods (see stringCall) and of the library
 // functions for numbers (see numberLibraryCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
 // of a library function and a library member are reported there, and a call
 // of a function value is allowed because every way to obtain one outside the
 // subset is reported where it is obtained.
 func (v *validator) call(n *ast.Node) bool {
+	if v.isArrayFrom(n) {
+		return v.arrayFrom(n)
+	}
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
+	}
+	if v.isIteratorCall(n) {
+		return v.iteratorCall(n)
 	}
 	v.optionalChainValue(n)
 	if callee := ast.SkipParentheses(n.Expression()); callee.Kind == ast.KindPropertyAccessExpression && ast.IsIdentifier(callee.Name()) &&
@@ -922,7 +955,13 @@ func (v *validator) call(n *ast.Node) bool {
 			// is as printable as they are.
 			e = a.Expression()
 		}
-		if t := v.typeOf(e); v.holdsError(t) {
+		t := v.typeOf(e)
+		if args := v.c.TypeArguments(t); a.Kind == ast.KindSpreadElement && v.isIteratorCall(e) && len(args) > 0 {
+			t = args[0] // the iterator's values
+		}
+		if isIteratorType(t) {
+			v.deferred++ // reported where it comes from
+		} else if v.holdsError(t) {
 			v.report(diag.UnsupportedLibrary, e, msgPrintError, v.str(t))
 		} else if v.reportUnprintableIface(e, t) {
 		} else if r, err := v.m.ValueOf(t); err == nil && !maskable(r) {
@@ -986,6 +1025,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 			v.mathMember(n, member)
 		case g == "Number":
 			v.numberStaticMember(n, member)
+		case g == "Array" && member == "from":
+			v.report(diag.UnsupportedLibrary, n, "'Array.from' is supported only when called directly, as in 'Array.from(…)'.")
 		default:
 			v.report(diag.UnsupportedLibrary, n, "'%s.%s' is not supported yet.", g, member)
 		}
@@ -1018,8 +1059,12 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 			v.report(diag.UnsupportedLibrary, n, "'%s' is supported only when called directly, as in 'xs.%s(…)'.", member, member)
 			return false
 		}
+	case v.isArray(t) && iteratorMethods[member]:
+		// Not a call, which iteratorCall checks.
+		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only when called directly, as in 'xs.%s(…)'.", member, member)
+		return false
 	case v.isArray(t):
-		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet: the supported ones are length and the methods %s.", member, arrayMethodList)
+		v.report(diag.UnsupportedLibrary, n, "The array property '%s' is not supported yet: the supported ones are length and the methods %s, and entries, keys and values where their values are consumed at once.", member, arrayMethodList)
 		return false
 	case v.isTuple(t):
 		if !v.tupleMember(n, t, member) {
@@ -1051,6 +1096,10 @@ func (v *validator) elementAccess(n *ast.Node) bool {
 	v.optionalChainValue(n)
 	e := n.AsElementAccessExpression()
 	t := v.receiverType(n)
+	if v.isSymbolIterator(n) {
+		v.report(diag.UnsupportedType, n, "An iterator as a value is not supported: 'Symbol.iterator' has no representation in weasel-ts. Iterate the value itself with 'for…of', or make an array of its values with 'Array.from(%s)'.", iteratorText(n.Expression()))
+		return false
+	}
 	if v.isString(t) {
 		v.report(diag.UnsupportedLibrary, n, msgStringIndex)
 		return false
@@ -1071,7 +1120,7 @@ func (v *validator) elementAccess(n *ast.Node) bool {
 	return true
 }
 
-// spread allows a spread element ...xs of an array: in an array literal, as
+// spread allows a spread element ...xs of an iterable (see isIterable): in an array literal, as
 // an argument of console.log or console.error, and as an argument that the
 // checker matches to a rest parameter (tsc rejects most other spread
 // arguments, but not all: f(...xs) for a function whose parameters are all
@@ -1085,8 +1134,11 @@ func (v *validator) spread(n *ast.Node) bool {
 	}
 	if t := v.typeOf(e); v.isTuple(t) {
 		return v.reject(n, "Spreading a tuple of type '%s' is not supported yet: write its elements one by one, as in 't[0], t[1]'.", v.str(t))
-	} else if !v.isArray(t) && !v.anyIn(t) {
-		return v.reject(n, "Spreading a value of type '%s' is not supported yet: only arrays can be spread.", v.str(v.c.BaseTypeOfLiteralType(t)))
+	} else if isIteratorType(t) && !v.isIterable(e) {
+		v.deferred++
+		return false
+	} else if !v.isIterable(e) && !v.anyIn(t) {
+		return v.reject(n, "Spreading a value of type '%s' is not supported yet: only arrays, strings, maps, sets and their iterators can be spread.", v.str(v.c.BaseTypeOfLiteralType(t)))
 	}
 	p, _ := parentSkippingParens(n)
 	switch {
@@ -1169,6 +1221,10 @@ func (v *validator) typeReference(n *ast.Node) bool {
 		}
 		if _, ok := typemap.CollectionName(s); ok {
 			return v.collectionType(n)
+		}
+		if iteratorTypes[r.TypeName.Text()] && s.IsStandardLibrary() {
+			v.report(diag.UnsupportedType, n, "Type '%s' is not supported: an iterator is not a value in weasel-ts. Use an array instead, made with 'Array.from(…)', or the type Map or Set of the collection itself.", scanner.GetTextOfNode(n))
+			return false
 		}
 	}
 	v.report(diag.UnsupportedType, n, "Type '%s' is not supported yet.", scanner.GetTextOfNode(n))
