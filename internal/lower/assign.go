@@ -329,7 +329,7 @@ func (l *lowerer) assignVariable(n *tsast.Node, op tsast.Kind, t *target, rhs *t
 	}
 	cur := l.load(t)
 	if pinned {
-		cur = pin(cur)
+		cur = l.pin(cur)
 	}
 	v := l.convert(l.combine(op, cur, rhs), t.rep, n)
 	return []ast.Stmt{at(l, t.store(v.x), n)}, value{x: ident(t.name), rep: t.rep}
@@ -445,7 +445,7 @@ func (l *lowerer) assignProperty(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 	default:
 		cur := l.load(t)
 		if heapWritten {
-			cur = pin(cur)
+			cur = l.pin(cur)
 		}
 		v = l.convert(l.combine(op, cur, rhs), t.rep, n)
 	}

@@ -26,3 +26,12 @@ totals.sum += xs.push(6);
 console.log(n + xs.map(add).length, totals.sum + xs.filter((v) => add(v) > 3).length);
 console.log([n, xs.sort((a, b) => add(0) + a - b).length], totals.label + Array.from(m, ([, v]) => add(v)).join());
 totals.sum += xs.reduce((a, v) => a + add(v), 0);
+
+// Conversions (WSL-T-0054): a variable converted to a mixed union (any(n)) or
+// a union of object types (Shape(c)) is kept; the result of a call is not.
+type Shape = { kind: "circle"; r: number } | { kind: "square"; side: number };
+let c: { kind: "circle"; r: number } = { kind: "circle", r: 1 };
+const grow = (): Shape => { c = { kind: "circle", r: c.r + 1 }; return c; };
+const mixed: (number | string)[] = [n, n * 2, add(1), n | 0, String(n), 1, add(2), n];
+const shapes: Shape[] = [c, grow(), c];
+console.log(mixed, shapes.length);

@@ -420,7 +420,7 @@ func (a *analysis) mayBeFunction(t tsc.Type) bool {
 //
 // A property of a data shape is read outside a call (o.P), so the result
 // includes heap and the variables of the object's expression; so does an
-// element of a tuple.
+// element of a tuple. The message and name of an error are read so too.
 func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	out := map[tsc.Symbol]bool{}
 	var visit func(e *tsast.Node) bool
@@ -435,6 +435,8 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 				if isShapeType(a.c, a.c.TypeAtLocation(e.Expression())) {
 					out[heap] = true
 					walkExpr(e.Expression(), visit)
+				} else if a.isErrorField(e) {
+					walkExpr(e.Expression(), visit) // e.Message, which nothing assigns, but e may be
 				}
 			case accessStatic:
 				out[heap] = true // a static field: a package-level variable
@@ -483,6 +485,15 @@ func (a *analysis) readsUnordered(n *tsast.Node) map[tsc.Symbol]bool {
 	}
 	walkExpr(n, visit)
 	return out
+}
+
+// isErrorField reports whether the property access n reads the message or
+// name of an error, a field of the rt.Error (see lowerer.errorMember). (Those
+// of an object of a subclass of Error are fields of a class: see
+// classAccess.)
+func (a *analysis) isErrorField(n *tsast.Node) bool {
+	name := n.Name().Text()
+	return (name == "message" || name == "name") && a.c.SymbolAtLocation(n.Name()).IsStandardLibrary()
 }
 
 // writeKind reports whether the identifier (or property access) n is

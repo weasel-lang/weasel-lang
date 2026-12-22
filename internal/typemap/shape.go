@@ -427,3 +427,14 @@ func (m *Mapper) NameShapes(namer func(hint string) string) {
 
 // Shapes returns the shapes mapped so far, in the order they were mapped.
 func (m *Mapper) Shapes() []*Shape { return slices.Clone(m.order) }
+
+// IsTypeName reports whether name is the Go name of a type that the types
+// mapped so far are represented by: a class, a behavioural interface, a union
+// of object types or a data shape. It is meaningful once they have their
+// names (see NameShapes), which nothing else in the generated package has.
+func (m *Mapper) IsTypeName(name string) bool {
+	return slices.ContainsFunc(m.classes, func(c *Class) bool { return c.GoName() == name }) ||
+		slices.ContainsFunc(m.ifaces, func(i *Iface) bool { return i.GoName() == name }) ||
+		slices.ContainsFunc(m.unionOrder, func(u *Union) bool { return u.GoName() == name }) ||
+		slices.ContainsFunc(m.order, func(s *Shape) bool { return s.GoName() == name })
+}

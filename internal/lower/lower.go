@@ -32,16 +32,7 @@ func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
 	if len(files) != 1 {
 		return nil, []diag.Diagnostic{diag.Internal.Global("Lowering expects exactly one source file, got %d.", len(files))}
 	}
-	l := &lowerer{
-		c:      p.Checker(),
-		m:      typemap.New(p.Checker()),
-		file:   files[0],
-		names:  map[tsc.Symbol]string{},
-		labels: map[*tsast.Node]label{},
-		tdz:    map[tsc.Symbol]string{},
-
-		noReturn: map[ast.Stmt]bool{},
-	}
+	l := newLowerer(p, files[0])
 	defer func() {
 		// A panic here is a bug in weasel-ts or tsc; report it as one
 		// rather than crash.
@@ -55,6 +46,20 @@ func Lower(p *tsc.Program) (unit *emit.Unit, ds []diag.Diagnostic) {
 		return nil, l.diags
 	}
 	return unit, l.diags
+}
+
+// newLowerer returns a lowerer for file, the source file of p.
+func newLowerer(p *tsc.Program, file *tsast.SourceFile) *lowerer {
+	return &lowerer{
+		c:      p.Checker(),
+		m:      typemap.New(p.Checker()),
+		file:   file,
+		names:  map[tsc.Symbol]string{},
+		labels: map[*tsast.Node]label{},
+		tdz:    map[tsc.Symbol]string{},
+
+		noReturn: map[ast.Stmt]bool{},
+	}
 }
 
 // lowerer holds the state of lowering one source file.

@@ -12,6 +12,27 @@ type Totals struct {
 	sum   float64
 	label string
 }
+type Obj_kind_r struct {
+	kind string
+	r    float64
+}
+type Obj_kind_side struct {
+	kind string
+	side float64
+}
+
+//line ../../operand_order.wsl.ts:32:6
+type Shape interface {
+	isShape()
+}
+
+//line ../../operand_order.wsl.ts:32:6
+func (*Obj_kind_r) isShape() {
+}
+
+//line ../../operand_order.wsl.ts:32:6
+func (*Obj_kind_side) isShape() {
+}
 
 //line ../../operand_order.wsl.ts:1:1
 func main() {
@@ -47,5 +68,13 @@ func main() {
 		/*line ../../operand_order.wsl.ts:28:1*/ totals.sum = rt.Num(totals.sum) + rt.ArrayReduce(xs, func(a, v, _ float64, _ *rt.Array[float64]) float64 {
 			/*line ../../operand_order.wsl.ts:28:34*/ return a + add(v)
 		}, 0)
+		/*line ../../operand_order.wsl.ts:33:4*/ c := &Obj_kind_r{kind: "circle", r: 1.0}
+		/*line ../../operand_order.wsl.ts:34:6*/ grow := func() Shape {
+			/*line ../../operand_order.wsl.ts:34:28*/ c = &Obj_kind_r{kind: "circle", r: c.r + 1}
+			/*line ../../operand_order.wsl.ts:34:64*/ return Shape(c)
+		}
+		/*line ../../operand_order.wsl.ts:35:6*/ mixed := rt.NewArray[any](rt.Val(any(n)), rt.Val(any(float64(n*2))), any(add(1)), any(float64(rt.ToInt32(n)|0)), any(rt.NumberToString(n)), any(1.0), any(add(2)), any(n))
+		/*line ../../operand_order.wsl.ts:36:6*/ shapes := rt.NewArray[Shape](rt.Val(Shape(c)), grow(), Shape(c))
+		/*line ../../operand_order.wsl.ts:37:1*/ rt.ConsoleLog(mixed, shapes.Len())
 	})
 }

@@ -3,6 +3,7 @@ package lower
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 	"strconv"
 
 	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -284,7 +285,7 @@ func (l *lowerer) operands(nodes []*tsast.Node, lower func(i int, n *tsast.Node)
 	for i, n := range nodes {
 		v := lower(i, n)
 		if len(later[i]) > 0 && intersects(l.a.readsUnordered(n), later[i]) {
-			v = pin(v)
+			v = l.pin(v)
 		}
 		vals[i] = v
 	}
@@ -293,15 +294,21 @@ func (l *lowerer) operands(nodes []*tsast.Node, lower func(i int, n *tsast.Node)
 
 // readsOutsideCall reports whether the Go expression x reads a variable
 // other than as part of a call (an argument, a receiver), whose evaluation
-// Go orders with the other calls. A conversion such as float64(x * y) is not
-// a call.
-func readsOutsideCall(x ast.Expr) bool {
+// Go orders with the other calls. A conversion such as float64(x * y), any(x)
+// or Shape(x) looks like a call but is not one: Go may read its operand
+// after a later call (see isConversion).
+func (l *lowerer) readsOutsideCall(x ast.Expr) bool {
 	found := false
-	ast.Inspect(x, func(n ast.Node) bool {
+	var visit func(n ast.Node) bool
+	visit = func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CallExpr:
-			id, ok := n.Fun.(*ast.Ident)
-			return ok && id.Name == "float64"
+			if l.isConversion(n) {
+				for _, arg := range n.Args {
+					ast.Inspect(arg, visit)
+				}
+			}
+			return false
 		case *ast.FuncLit:
 			return false
 		case *ast.Ident:
@@ -312,8 +319,27 @@ func readsOutsideCall(x ast.Expr) bool {
 			}
 		}
 		return !found
-	})
+	}
+	ast.Inspect(x, visit)
 	return found
+}
+
+// isConversion reports whether the Go expression call is not a function
+// call but a conversion T(x), or a call of a Go builtin such as len(x), which
+// Go need not order with the calls around it either. The callee says so
+// itself, whatever code built it: it is type syntax, a predeclared name, or
+// the name of a type that the program's types map to. No function has such a
+// name: package names gives a program's own function any or Shape another one
+// (any_, Shape_2). TestConversions checks the answer against the types that
+// the generated code declares.
+func (l *lowerer) isConversion(call *ast.CallExpr) bool {
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		return types.Universe.Lookup(fun.Name) != nil || l.m.IsTypeName(fun.Name)
+	case *ast.StarExpr, *ast.ArrayType, *ast.MapType, *ast.FuncType, *ast.InterfaceType:
+		return true
+	}
+	return false
 }
 
 func union(a, b map[tsc.Symbol]bool) map[tsc.Symbol]bool {
@@ -342,8 +368,8 @@ func intersects(a, b map[tsc.Symbol]bool) bool {
 // pin wraps v in an identity call so that Go evaluates it in order with
 // the calls around it (see operands), unless its Go expression reads no
 // variable outside a call.
-func pin(v value) value {
-	if v.k != nil || v.x == nil || !readsOutsideCall(v.x) {
+func (l *lowerer) pin(v value) value {
+	if v.k != nil || v.x == nil || !l.readsOutsideCall(v.x) {
 		return v
 	}
 	if v.rep.Kind() == typemap.KindFloat64 {
