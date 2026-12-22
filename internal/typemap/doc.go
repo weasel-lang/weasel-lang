@@ -125,8 +125,8 @@
 // recursive one is shared by structure as usual.
 //
 // A struct's Go field names never collide with the methods and the order
-// field that printing adds (ObjectMethod, PropMethod, OrderMethod,
-// OrderField), which the field names avoid. A shape whose objects carry
+// field that printing and Object.keys add (ObjectMethod, PropMethod,
+// OrderMethod, HasMethod, OrderField), which the field names avoid. A shape whose objects carry
 // their own property order (Shape.SetOrdered, decided by the lowering) has
 // the field jsOrder rt.Order.
 //

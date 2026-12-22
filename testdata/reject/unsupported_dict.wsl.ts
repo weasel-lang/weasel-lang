@@ -1,44 +1,42 @@
 // Dictionaries (WSL-T-0048) and what of them is not supported: other key
 // types, properties beside the index signature, Record with literal keys,
 // constant keys that name a member of Object.prototype, delete, for…in
-// on anything else, and the Object functions.
+// on anything else, and Object functions (see unsupported_object_funcs).
+// @expect WSL2001 @line 40
+// @expect WSL2001 @line 41
 // @expect WSL2001 @line 42
 // @expect WSL2001 @line 43
 // @expect WSL2001 @line 44
 // @expect WSL2001 @line 45
 // @expect WSL2001 @line 46
 // @expect WSL2001 @line 47
-// @expect WSL2001 @line 48
+// @expect WSL2004 @line 48
 // @expect WSL2001 @line 49
-// @expect WSL2004 @line 50
+// @expect WSL2001 @line 50
 // @expect WSL2001 @line 51
 // @expect WSL2001 @line 52
-// @expect WSL2001 @line 53
-// @expect WSL2001 @line 54
+// @expect WSL2002 @line 61
+// @expect WSL2002 @line 61
+// @expect WSL2002 @line 62
 // @expect WSL2002 @line 63
-// @expect WSL2002 @line 63
-// @expect WSL2002 @line 64
-// @expect WSL2002 @line 65
+// @expect WSL2002 @line 66
+// @expect WSL2002 @line 67
 // @expect WSL2002 @line 68
-// @expect WSL2002 @line 69
-// @expect WSL2002 @line 70
+// @expect WSL2002 @line 71
+// @expect WSL2002 @line 72
 // @expect WSL2002 @line 73
 // @expect WSL2002 @line 74
-// @expect WSL2002 @line 75
-// @expect WSL2002 @line 76
+// @expect WSL2002 @line 77
+// @expect WSL2002 @line 78
 // @expect WSL2002 @line 79
 // @expect WSL2002 @line 80
-// @expect WSL2002 @line 81
 // @expect WSL2002 @line 82
-// @expect WSL2002 @line 84
+// @expect WSL2002 @line 85
+// @expect WSL2002 @line 86
 // @expect WSL2002 @line 87
 // @expect WSL2002 @line 88
-// @expect WSL2002 @line 89
-// @expect WSL2002 @line 90
-// @expect WSL2003 @line 91
-// @expect WSL2003 @line 92
-// @expect WSL2003 @line 93
-// @expect WSL2003 @line 94
+// @expect WSL2003 @line 89
+// @expect WSL2003 @line 90
 interface ByNumber { [i: number]: string }
 type RecordByNumber = Record<number, string>;
 type RecordBySymbol = Record<symbol, string>;
@@ -88,7 +86,5 @@ if (d) { console.log(1); }
 console.log(d === shape);
 console.log(`${d}`);
 console.log(d.hasOwnProperty("a"));
-console.log(Object.keys(d));
-console.log(Object.values(d));
-console.log(Object.entries(d));
-console.log(Object.fromEntries([["a", 1]]));
+console.log(Object.hasOwn(d, "a"));
+console.log(Object.assign(d, d));

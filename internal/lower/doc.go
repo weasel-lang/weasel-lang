@@ -323,7 +323,7 @@
 //	{ n: 3, m: 4 }            &Mixed{n: 3, m: 4, jsOrder: "\x01\x00"}
 //	o.opt = v                 o.opt = v; o.jsOrder.Add(1)
 //
-// A shape that is never printed gets neither.
+// A shape that is never printed, nor passed to Object.keys, gets neither.
 //
 // A spread literal or object rest element (spread.go) builds its object
 // from other objects, so its order follows theirs: the analysis also
@@ -421,8 +421,8 @@
 //
 // # Iterables
 //
-// The operands of for…of, spread, Array.from, new Map and new Set
-// (iterate.go, WSL-T-0047) are consumed at once, so that keys(), values()
+// The operands of for…of, spread, Array.from, new Map, new Set and
+// Object.fromEntries (iterate.go, WSL-T-0047) are consumed at once, so that keys(), values()
 // and entries() need no iterator object: iterate lowers an array, a string, a
 // map, a set or such a call to a Go iterator, an iter.Seq of values or an
 // iter.Seq2 of the two elements of each entry:
@@ -442,6 +442,27 @@
 // slot of another representation converted one by one, since the source is
 // only read. The array that Array.from makes is of the type its context
 // expects, as a new map or set is (arrayFromRep).
+//
+// # The functions of Object
+//
+// Object.keys, values and entries of a dictionary (objectfuncs.go,
+// WSL-T-0049) are new arrays of what it holds at the call, of the element
+// type their context expects. As an operand (above), Object.entries is a Go
+// iterator over the same snapshot (Dict.Pairs), without array or tuples:
+//
+//	Object.keys(d)                            rt.NewArray[string](d.Keys()...)
+//	for (const [k, v] of Object.entries(d))   for k, v := range d.Pairs()
+//	Object.fromEntries(m)                     rt.DictFrom(m.Entries())
+//	Object.keys(o)                            rt.ObjectKeys(o)
+//
+// Object.fromEntries takes any operand whose values are pairs, converts the
+// keys to strings as JavaScript does (propertyKey) and builds the dictionary
+// that its context expects (fromEntriesRep). Object.keys of a data shape, or
+// of a union of them, reads the table and the property order that printing
+// uses, which the analysis therefore also decides for these shapes (keyed,
+// see print.go), and asks the object which optional properties it has
+// through a generated method (JSHas), as the properties' values need not be
+// printable.
 //
 // # Classes
 //

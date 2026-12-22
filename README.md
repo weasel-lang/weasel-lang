@@ -50,8 +50,8 @@ narrowed with `instanceof`, created from literals, stored, passed,
 compared and printed as in Node.js; and mixed unions of primitives such as
 `string | number`, with `null` and `undefined` too, narrowed by `typeof` in
 `if` and `switch`, compared with `===`, converted to strings and printed as
-in Node.js, and `typeof` as an expression for every value), and the first tasks
-of [`WSL-I-0006`](.vloom/WSL-I-0006.md) (tuples of a fixed number of
+in Node.js, and `typeof` as an expression for every value), and the
+collections of [`WSL-I-0006`](.vloom/WSL-I-0006.md) (tuples of a fixed number of
 elements, `readonly` and labelled ones included: literals, element reads and
 writes with a literal index, `length`, destructuring, arrays of tuples,
 identity and printing as in Node.js; and `Map` and `Set`, with their
@@ -66,7 +66,10 @@ objects; and `Array.from({ length: n }, (_, i) => …)`; and dictionaries,
 `Record<string, V>` and types with only a string index signature: literals
 with computed keys and spread of dictionaries, reads that give
 `V | undefined`, writes, compound assignment and `??=`, `in`, `delete`,
-`for…in`, and printing, with the keys in JavaScript's order), to
+`for…in`, and printing, with the keys in JavaScript's order; and
+`Object.keys`, `Object.values` and `Object.entries` of dictionaries,
+`Object.keys` of data shapes, in each object's own property order, and
+`Object.fromEntries` of any of those iterables of pairs), to
 native executables, and `weasel check` reports everything outside it. Every
 conformance program in `testdata/conformance` gives byte-identical output
 natively and on Node.js (see [Test corpus](#test-corpus)). The plan and design

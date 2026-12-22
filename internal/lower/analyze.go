@@ -306,8 +306,8 @@ func (a *analysis) mayWrite(n *tsast.Node) map[tsc.Symbol]bool {
 				classAccess(a.c, callee) != accessNone {
 				calls = true // push and console.log call no program code; a function property and a method do
 			}
-			if a.isArrayFrom(callee) {
-				calls = true // it may call a function
+			if _, ok := a.objectFunction(e); ok || a.isArrayFrom(callee) {
+				calls = true // it, or its argument, may call a function
 			}
 			if !a.isConsoleCallee(callee) {
 				out[heap] = true

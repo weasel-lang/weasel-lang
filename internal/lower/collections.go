@@ -91,21 +91,31 @@ func (l *lowerer) collectionRep(n *tsast.Node) typemap.Rep {
 // tsc infers from it, which may be narrower than slot (see newCollection). So
 // is the object literal of a dictionary.
 func (l *lowerer) collectionElem(e *tsast.Node, slot typemap.Rep) value {
+	return l.convert(l.collectionValue(e, slot), slot, e)
+}
+
+// collectionValue is collectionElem without the conversion of the value.
+func (l *lowerer) collectionValue(e *tsast.Node, slot typemap.Rep) value {
 	defer l.expectLiteral(e, slot)()
 	x, want := skipParens(e), present(slot).Present()
 	if x.Kind == tsast.KindObjectLiteralExpression && want.Kind() == typemap.KindDict && !hasSpreadAssignment(x) {
-		return l.convert(l.dictLiteral(x, want), slot, e)
+		return l.dictLiteral(x, want)
 	}
+	expects := false // x is a new object that can be built as a want
 	if x.Kind == tsast.KindNewExpression {
-		if name, ok := l.collectionName(x); ok && (name == "Map" && want.Kind() == typemap.KindMap || name == "Set" && want.Kind() == typemap.KindSet) {
-			if l.expected == nil {
-				l.expected = map[*tsast.Node]typemap.Rep{}
-			}
-			l.expected[x] = want
-			defer delete(l.expected, x)
-		}
+		name, ok := l.collectionName(x)
+		expects = ok && (name == "Map" && want.Kind() == typemap.KindMap || name == "Set" && want.Kind() == typemap.KindSet)
+	} else if name, ok := l.a.objectFunction(x); ok {
+		expects = name == "fromEntries" && want.Kind() == typemap.KindDict
 	}
-	return l.convert(l.expr(e), slot, e)
+	if expects {
+		if l.expected == nil {
+			l.expected = map[*tsast.Node]typemap.Rep{}
+		}
+		l.expected[x] = want
+		defer delete(l.expected, x)
+	}
+	return l.expr(e)
 }
 
 func (l *lowerer) newSet(n *tsast.Node, args []*tsast.Node, rep typemap.Rep) value {

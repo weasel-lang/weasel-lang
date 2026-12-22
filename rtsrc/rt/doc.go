@@ -38,7 +38,7 @@
 // JavaScript's iterators are Go iterators (iterate.go): the methods keys,
 // values and entries of arrays, maps and sets, StrValues and what adapts
 // them give an iter.Seq of values, or an iter.Seq2 of the elements of
-// entries, which Collect (a spread), ArrayFrom, MapFrom, SetFrom or a range
+// entries, which Collect (a spread), ArrayFrom, MapFrom, SetFrom, DictFrom or a range
 // loop consumes at once. SetCopy is new Set(set), which V8 gives a larger
 // table than adding the values one by one does.
 //
@@ -61,7 +61,11 @@
 // Keys, Entries and ForIn give them in JavaScript's order. ForIn takes the
 // keys when the loop starts and skips those deleted before their turn. Of
 // what a JavaScript object inherits from Object.prototype, Has knows the
-// names, and Get and Set differ (see there).
+// names, and Get and Set differ (see there). Object.keys, values and entries
+// are Keys, Values and Pairs, which read the dictionary when they are called,
+// and Object.fromEntries is DictFrom, or DictOf for pairs written in place.
+// ObjectKeys (object.go) is Object.keys of a data shape's object, which
+// generated code describes to it as a KeyedObject.
 //
 // The methods of Array.prototype follow the specification for arrays
 // without holes (arraymethods.go): the iterating ones read the length once

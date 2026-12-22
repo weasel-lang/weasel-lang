@@ -183,3 +183,38 @@ func TestDictPrint(t *testing.T) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+// TestDictSnapshots checks the functions of Object on a dictionary: the
+// order, and that what they return does not follow later changes.
+func TestDictSnapshots(t *testing.T) {
+	d := DictOf(Entry[string, float64]{"b", 1}, Entry[string, float64]{"10", 2}, Entry[string, float64]{"a", 3}, Entry[string, float64]{"9", 4})
+	d.Delete("b")
+	d.Define("b", 5)
+	keys, vals, pairs := d.Keys(), d.Values(), d.Pairs()
+	d.Delete("a")
+	d.Define("c", 6)
+	if want := []string{"9", "10", "a", "b"}; !slices.Equal(keys, want) {
+		t.Errorf("Keys: got %q, want %q", keys, want)
+	}
+	if want := []float64{4, 2, 3, 5}; !slices.Equal(vals, want) {
+		t.Errorf("Values: got %v, want %v", vals, want)
+	}
+	i := 0
+	for k, v := range pairs {
+		if k != keys[i] || v != vals[i] {
+			t.Errorf("pair %d: got %q: %v, want %q: %v", i, k, v, keys[i], vals[i])
+		}
+		if i++; i == 3 {
+			break // the iterator stops when the loop does
+		}
+	}
+	back := DictFrom(d.Pairs())
+	back.Define("9", 0)
+	if got, want := back.Keys(), []string{"9", "10", "b", "c"}; !slices.Equal(got, want) || d.Get("9").Value() != 4 {
+		t.Errorf("DictFrom: got %q, want %q, and a dictionary of its own", got, want)
+	}
+	m := MapOf(Entry[string, float64]{"__proto__", 1}, Entry[string, float64]{"k", 2})
+	if got := DictFrom(m.Entries()).Keys(); !slices.Equal(got, []string{"__proto__", "k"}) {
+		t.Errorf("DictFrom with the key __proto__: got %q", got)
+	}
+}

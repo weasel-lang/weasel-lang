@@ -77,12 +77,13 @@ type Field struct {
 }
 
 // Names that generated code gives the methods and the order field of a
-// struct (see package rt's Object and OrderedObject). No property's Go
+// struct (see package rt's Object, OrderedObject and KeyedObject). No property's Go
 // field name is one of them.
 const (
 	ObjectMethod = "JSObject"
 	PropMethod   = "JSProp"
 	OrderMethod  = "JSOrder"
+	HasMethod    = "JSHas"
 	OrderField   = "jsOrder"
 )
 
@@ -273,7 +274,7 @@ func (m *Mapper) shape(t tsc.Type) result {
 	defer delete(m.building, t)
 	fields := make([]Field, 0, len(props))
 	scope := names.NewScope(nil)
-	for _, n := range []string{ObjectMethod, PropMethod, OrderMethod, OrderField} {
+	for _, n := range []string{ObjectMethod, PropMethod, OrderMethod, HasMethod, OrderField} {
 		scope.Reserve(n)
 	}
 	for _, p := range props {

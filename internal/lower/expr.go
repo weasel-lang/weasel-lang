@@ -866,7 +866,7 @@ func (l *lowerer) toString(e *tsast.Node) value {
 // --- Calls and members ---
 
 // call lowers a call: console.log and console.error, a library function
-// for numbers (see numberLibraryCall), Array.from (see arrayFrom), an array method (see arrayMethod), a
+// for numbers (see numberLibraryCall), Array.from (see arrayFrom), the functions of Object (see objectCall), an array method (see arrayMethod), a
 // string method (see stringMethod), a method of a map or a set (see
 // collectionCall), or a call of a function value (a
 // function's name, a variable, any expression).
@@ -878,6 +878,9 @@ func (l *lowerer) call(n *tsast.Node) value {
 	}
 	if l.a.isArrayFrom(callee) {
 		return l.arrayFrom(n, args)
+	}
+	if name, ok := l.a.objectFunction(n); ok {
+		return l.objectCall(n, name)
 	}
 	if callee.Kind == tsast.KindPropertyAccessExpression {
 		recv, member := callee.Expression(), callee.Name().Text()

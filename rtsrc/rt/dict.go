@@ -51,6 +51,16 @@ func DictOf[V any](props ...Entry[string, V]) *Dict[V] {
 	return d
 }
 
+// DictFrom returns a new dictionary with the pairs that seq yields defined
+// in order, as DictOf does: the JavaScript function Object.fromEntries.
+func DictFrom[V any](seq iter.Seq2[string, V]) *Dict[V] {
+	d := &Dict[V]{}
+	for k, v := range seq {
+		d.Define(k, v)
+	}
+	return d
+}
+
 // arrayIndex returns the array index that the key k is, if it is one: the
 // canonical decimal form of an integer from 0 to 2^32-2.
 func arrayIndex(k string) (uint32, bool) {
@@ -233,6 +243,35 @@ func (d *Dict[V]) Keys() []string {
 		}
 	}
 	return keys
+}
+
+// Values returns the values in property order, in a new slice.
+func (d *Dict[V]) Values() []V {
+	vals := make([]V, 0, d.Len())
+	for _, n := range d.indices() {
+		vals = append(vals, d.ints[n])
+	}
+	for i := range d.entries {
+		if e := &d.entries[i]; !e.deleted {
+			vals = append(vals, e.val)
+		}
+	}
+	return vals
+}
+
+// Pairs returns an iterator over the keys and values that the dictionary has
+// when Pairs is called, in property order: the pairs of the array that the
+// JavaScript function Object.entries(d) returns, which later changes to d do
+// not affect.
+func (d *Dict[V]) Pairs() iter.Seq2[string, V] {
+	props := d.Entries()
+	return func(yield func(string, V) bool) {
+		for _, p := range props {
+			if !yield(p.Key, p.Value) {
+				return
+			}
+		}
+	}
 }
 
 // Entries returns the properties in property order, in a new slice: the

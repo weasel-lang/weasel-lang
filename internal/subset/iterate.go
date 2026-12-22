@@ -13,7 +13,7 @@ import (
 // sets, and the iterators that keys(), values() and entries() of arrays,
 // maps and sets return, are operands of what consumes their values at once:
 // for…of, a spread element, the first argument of Array.from, and the
-// argument of new Map and new Set. An iterator anywhere else is a value,
+// argument of new Map, new Set and Object.fromEntries. An iterator anywhere else is a value,
 // which the subset does not have (WSL2001).
 
 // iteratorMethods are the methods of arrays, maps and sets that return an
@@ -61,7 +61,8 @@ func (v *validator) isOperand(n *ast.Node) bool {
 	case ast.KindSpreadElement:
 		return true
 	case ast.KindCallExpression:
-		return len(p.Arguments()) > 0 && p.Arguments()[0] == c && v.isArrayFrom(p)
+		name, _ := v.objectFunction(p)
+		return len(p.Arguments()) > 0 && p.Arguments()[0] == c && (v.isArrayFrom(p) || name == "fromEntries")
 	case ast.KindNewExpression:
 		callee := ast.SkipParentheses(p.Expression())
 		return len(p.Arguments()) > 0 && p.Arguments()[0] == c && ast.IsIdentifier(callee) && isCollectionConstructor(v.c.SymbolAtLocation(callee))
@@ -79,7 +80,7 @@ func (v *validator) iteratorCall(n *ast.Node) bool {
 		v.report(diag.UnsupportedType, n, "An iterator from an optional chain is not supported: test the receiver of '%s' first, and use 'Array.from(…)' where the iterator's values are needed later.", callee.Name().Text())
 		return false
 	case !v.isOperand(n):
-		v.report(diag.UnsupportedType, n, "An iterator as a value is not supported: it can only be consumed at once, by 'for…of', a spread, 'Array.from', 'new Map' or 'new Set'. Make an array of its values instead, with 'Array.from(%s)'.", iteratorText(n))
+		v.report(diag.UnsupportedType, n, "An iterator as a value is not supported: it can only be consumed at once, by 'for…of', a spread, 'Array.from', 'new Map', 'new Set' or 'Object.fromEntries'. Make an array of its values instead, with 'Array.from(%s)'.", iteratorText(n))
 		return false
 	}
 	m := v.mark()
@@ -198,6 +199,9 @@ func (v *validator) arrayFrom(n *ast.Node) bool {
 			default:
 				v.report(diag.UnsupportedLibrary, args[0], "'Array.from' of a value of type '%s' is not supported yet: it takes an array, a string, a map, a set or one of their iterators, or an object literal with only a length, as in 'Array.from({ length: n }, (_, i) => …)'.", v.str(t))
 			}
+			return false
+		}
+		if arg := skipConst(args[0]); arg.Kind != ast.KindArrayLiteralExpression && !v.iterableBranches(arg) {
 			return false
 		}
 	}

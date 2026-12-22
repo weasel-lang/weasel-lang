@@ -25,7 +25,8 @@ import (
 //
 // Only the shapes that a program may print get them: those of the console
 // arguments, and the shapes of their properties, found by printedShapes
-// before any code is lowered. For each such shape, the order analysis
+// before any code is lowered. So do the shapes whose keys Object.keys lists,
+// which need the order too (see objectfuncs.go). For each such shape, the order analysis
 // (decideOrders) looks at every place that gives its objects properties,
 // which are every object literal of the shape (one struct is shared by every
 // structurally equal type, so this is every literal of the structure) and
@@ -79,6 +80,9 @@ type objectFacts struct {
 	// collectImplementers).
 	printedIfaces map[*typemap.Iface]bool
 	printedLits   map[*litInfo]bool
+	// keyed holds the shapes whose objects the program may pass to
+	// Object.keys (see objectfuncs.go).
+	keyed map[*typemap.Shape]bool
 	// orders holds, per shape, the property order of each of its object
 	// literals (field indices).
 	orders map[*typemap.Shape][][]int
@@ -88,7 +92,7 @@ type objectFacts struct {
 	// adds holds the shapes whose optional properties are assigned.
 	adds map[*typemap.Shape]bool
 	// order holds the property order of each shape whose order matters
-	// (a printed shape, or one spread into such a shape) and that is not
+	// (a printed or keyed shape, or one spread into such a shape) and that is not
 	// Ordered: the field indices as runes, "" for the fields' order.
 	order map[*typemap.Shape]string
 }
@@ -119,6 +123,7 @@ func (l *lowerer) analyzeObjects() {
 		printedClasses: map[*typemap.Class]bool{},
 		printedIfaces:  map[*typemap.Iface]bool{},
 		printedLits:    map[*litInfo]bool{},
+		keyed:          map[*typemap.Shape]bool{},
 		orders:         map[*typemap.Shape][][]int{},
 		sites:          map[*typemap.Shape][]spreadSite{},
 		adds:           map[*typemap.Shape]bool{},
@@ -142,6 +147,12 @@ func (l *lowerer) analyzeObjects() {
 			callee := skipParens(n.Expression())
 			if elem, ok := l.stringifiedElem(n, callee); ok {
 				f.collectPrinted(elem)
+				return
+			}
+			if name, ok := l.a.objectFunction(n); ok {
+				if r, err := l.m.ValueOf(l.typeAt(n.Arguments()[0])); err == nil && name == "keys" {
+					f.collectKeyed(r)
+				}
 				return
 			}
 			if callee.Kind != tsast.KindPropertyAccessExpression || !l.isConsole(callee.Expression()) {
@@ -353,8 +364,8 @@ func (l *lowerer) assignmentRestSite(n *tsast.Node) (*typemap.Shape, spreadSite,
 	return r.Shape(), spreadSite{parts: []sitePart{part}}, true
 }
 
-// decideOrders decides, for every shape whose order matters (a printed
-// shape, or one spread into such a shape), whether its objects carry their
+// decideOrders decides, for every shape whose order matters (a printed or
+// keyed shape, or one spread into such a shape), whether its objects carry their
 // own order (Ordered), and otherwise their fixed order (see the top of this
 // file). A shape is decided after the shapes spread into it.
 func (l *lowerer) decideOrders() {
@@ -376,7 +387,7 @@ func (l *lowerer) decideOrders() {
 	}
 	shapes := l.m.Shapes()
 	for _, s := range shapes {
-		if f.printed[s] {
+		if f.printed[s] || f.keyed[s] {
 			mark(s)
 		}
 	}
@@ -707,11 +718,13 @@ func (l *lowerer) checkPrinted(r typemap.Rep, n *tsast.Node) {
 //	}
 //
 // and, for an Ordered shape, func (o *Point) JSOrder() rt.Order. The table
-// of a tuple says so (Tuple: true) and gives its elements no names.
+// of a tuple says so (Tuple: true) and gives its elements no names. A shape
+// passed to Object.keys gets the same declarations, printed or not, and
+// JSHas (hasDecl).
 func (l *lowerer) printDecls(shapes []*typemap.Shape) []ast.Decl {
 	var out []ast.Decl
 	for _, s := range shapes {
-		if !l.objs.printed[s] {
+		if !l.objs.printed[s] && !l.objs.keyed[s] {
 			continue
 		}
 		var extra []ast.Expr
@@ -729,6 +742,9 @@ func (l *lowerer) printDecls(shapes []*typemap.Shape) []ast.Decl {
 			}
 		}
 		out = append(out, l.objectDecls(s.GoName(), "", fields, extra, s.Ordered())...)
+		if l.objs.keyed[s] {
+			out = append(out, hasDecl(s))
+		}
 	}
 	return out
 }

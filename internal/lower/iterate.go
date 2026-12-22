@@ -11,9 +11,10 @@ import (
 )
 
 // Iterables (WSL-T-0047): the operands of for…of, spread, Array.from,
-// new Map and new Set, which consume their values at once (WSL-I-0006
+// new Map, new Set and Object.fromEntries (objectfuncs.go), which consume their values at once (WSL-I-0006
 // decision C). iterate lowers such an operand, an array, a map, a set, a
-// string or a call of keys(), values() or entries(), to a Go iterator
+// string or a call of keys(), values(), entries() or Object.entries, to a Go
+// iterator
 // (rtsrc/rt/iterate.go), so that there is no iterator object, and an entry
 // stays two values until something needs the tuple:
 //
@@ -24,6 +25,7 @@ import (
 //	Array.from(m, ([k, v]) => …)         rt.ArrayFromPairs(m.Entries(), func(k K, v V, _ float64) U { … })
 //	Array.from({ length: n }, (_, i) => …)  rt.ArrayFromLength(n, func(i float64) U { … })
 //	new Map(m), new Map(xs.entries())    rt.MapFrom(m.Entries()), rt.MapFrom(xs.Entries())
+//	for (… of Object.entries(d))         for k, v := range d.Pairs()
 //	new Set("abc")                       rt.SetFrom(rt.StrValues("abc"))
 //	new Set(s)                           rt.SetCopy(s)
 //
@@ -74,6 +76,9 @@ func (l *lowerer) iterate(e *tsast.Node) (iterable, bool) {
 	src := e
 	if recv, name, ok := l.iteratorCall(e); ok {
 		src, member = recv, name
+	}
+	if name, ok := l.a.objectFunction(skipParens(e)); ok && name == "entries" {
+		return l.dictPairs(skipParens(e))
 	}
 	v := l.expr(src)
 	r := v.rep
@@ -151,20 +156,25 @@ func (l *lowerer) joined(it iterable, k, v value, to typemap.Rep, node *tsast.No
 
 // paired returns a Go iter.Seq2 of the pairs that it yields, converted to
 // the representations key and elem: of the elements of its values where they
-// are tuples of two. It is the operand of new Map, and of whatever else
-// takes entries.
+// are tuples of two. It is the operand of new Map.
 func (l *lowerer) paired(it iterable, key, elem typemap.Rep, node *tsast.Node) ast.Expr {
+	return l.pairedWith(it, key, elem, node, func(k value) value { return l.convert(k, key, node) })
+}
+
+// pairedWith is paired with the conversion toKey of the keys, which it does
+// not call for keys of the representation key.
+func (l *lowerer) pairedWith(it iterable, key, elem typemap.Rep, node *tsast.Node, toKey func(value) value) ast.Expr {
 	results := func() []ast.Expr { return []ast.Expr{l.goType(key, node), l.goType(elem, node)} }
 	if it.pairs {
 		if it.key.Equal(key) && it.elem.Equal(elem) {
 			return it.seq
 		}
 		return rtCall("MappedPairs", it.seq, l.pairFunc(it, results(), node, func(k, v value) []ast.Expr {
-			return []ast.Expr{l.convert(k, key, node).x, l.convert(v, elem, node).x}
+			return []ast.Expr{toKey(k).x, l.convert(v, elem, node).x}
 		}))
 	}
 	return rtCall("Parted", it.seq, l.tupleFunc(it.elem, results(), node, func(k, v value) []ast.Expr {
-		return []ast.Expr{l.convert(k, key, node).x, l.convert(v, elem, node).x}
+		return []ast.Expr{toKey(k).x, l.convert(v, elem, node).x}
 	}))
 }
 

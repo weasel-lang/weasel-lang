@@ -117,6 +117,8 @@ func (v *validator) newCollection(n *ast.Node, name string) bool {
 		v.reject(arg, "'new %s' of a value of type '%s' is not supported yet: its argument must be an array, a string, a map, a set or one of their iterators.", name, v.str(v.c.BaseTypeOfLiteralType(at)))
 	case name == "Map" && !v.yieldsPairs(args[0]):
 		v.reject(arg, "'new Map' of a value of type '%s' is not supported yet: its elements must be tuples [K, V].", v.str(at))
+	default:
+		v.iterableBranches(arg)
 	}
 	return false
 }

@@ -134,7 +134,7 @@ func (l *lowerer) unionMethodName(u *typemap.Union, hint string) string {
 // class, has a field or method of the Go name name.
 func (l *lowerer) takenInMembers(u *typemap.Union, name string) bool {
 	switch name {
-	case typemap.ObjectMethod, typemap.PropMethod, typemap.OrderMethod, typemap.OrderField, typemap.SelfField, typemap.SelfMethod, typemap.ErrorField:
+	case typemap.ObjectMethod, typemap.PropMethod, typemap.OrderMethod, typemap.HasMethod, typemap.OrderField, typemap.SelfField, typemap.SelfMethod, typemap.ErrorField:
 		return true
 	}
 	for _, m := range u.Members() {
@@ -273,21 +273,10 @@ func (l *lowerer) inExpr(n *tsast.Node) value {
 	name := skipParens(b.Left).Text()
 	v := l.expr(b.Right)
 	has := func(o ast.Expr, s *typemap.Shape) (ast.Expr, bool) {
-		f, ok := s.Field(name)
-		switch {
-		case !ok:
-			return ident("false"), true
-		case !f.Optional:
-			return ident("true"), true
+		if f, ok := s.Field(name); ok {
+			return hasField(o, f)
 		}
-		x := &ast.SelectorExpr{X: operand(o, precPrimary), Sel: ident(f.GoName)}
-		switch {
-		case f.Rep.Kind() == typemap.KindOpt:
-			return methodCall(x, "IsSome"), false
-		case f.Rep.Kind() == typemap.KindNullish:
-			return unary(token.NOT, methodCall(x, "IsUndefined")), false
-		}
-		return binary(x, token.NEQ, ident("nil")), false
+		return ident("false"), true
 	}
 	switch {
 	case v.rep.Kind() == typemap.KindStruct:

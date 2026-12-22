@@ -1,6 +1,9 @@
 package rt
 
-import "strings"
+import (
+	"iter"
+	"strings"
+)
 
 // Objects: the structs that generated code declares for data shapes and
 // classes describe themselves to the console functions through
@@ -124,6 +127,54 @@ func (o *Order) AddMapped(src Order, to string) {
 	}
 }
 
+// KeyedObject is implemented by the struct pointer of every data shape whose
+// objects a program may pass to Object.keys. The values of its properties
+// need not be printable: only JSObject, JSHas and the order are used.
+type KeyedObject interface {
+	Object
+	// JSHas reports whether the object has the property i of the
+	// ObjectType's Props: false for a missing optional one.
+	JSHas(i int) bool
+}
+
+// ObjectKeys returns the names of the properties that o has, in o's own
+// property order, in a new array: the JavaScript function Object.keys.
+func ObjectKeys(o KeyedObject) *Array[string] {
+	t := o.JSObject()
+	keys := make([]string, 0, len(t.Props))
+	for i := range t.order(o) {
+		if o.JSHas(i) {
+			keys = append(keys, t.Props[i].Name)
+		}
+	}
+	return &Array[string]{elems: keys}
+}
+
+// order returns an iterator over the indices of the properties of o, an
+// object of t, in its property order. An optional property among them may be
+// missing.
+func (t *ObjectType) order(o Object) iter.Seq[int] {
+	order := t.Order
+	if t.Ordered {
+		order = string(o.(OrderedObject).JSOrder())
+	}
+	return func(yield func(int) bool) {
+		if order == "" && !t.Ordered {
+			for i := range t.Props {
+				if !yield(i) {
+					return
+				}
+			}
+			return
+		}
+		for _, r := range order {
+			if !yield(int(r)) {
+				return
+			}
+		}
+	}
+}
+
 // jsObject is an object as a JavaScript value (see toJS): its properties
 // are converted by toJS when they are read.
 //
@@ -154,30 +205,17 @@ func (o jsObject) props() []property {
 		}
 		return props
 	}
-	order := o.t.Order
-	if o.t.Ordered {
-		order = string(o.o.(OrderedObject).JSOrder())
-	}
 	out := make([]property, 0, len(o.t.Props))
-	add := func(i int) {
+	for i := range o.t.order(o.o) {
 		p := &o.t.Props[i]
 		if p.Hidden {
-			return
+			continue
 		}
 		v := toJS(o.o.JSProp(i), p.Nulls, 0)
 		if _, missing := v.(UndefinedType); missing && p.Optional {
-			return
+			continue
 		}
 		out = append(out, property{name: p.Name, value: v})
-	}
-	if order == "" && !o.t.Ordered {
-		for i := range o.t.Props {
-			add(i)
-		}
-		return out
-	}
-	for _, r := range order {
-		add(int(r))
 	}
 	return out
 }

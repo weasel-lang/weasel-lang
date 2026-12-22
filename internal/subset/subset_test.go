@@ -550,7 +550,7 @@ var rejectCases = []struct {
 	{"new Set without a type, as an argument", "console.log(new Set());\n", []string{"1:13 WSL2001"}, "Type 'Set<unknown>' is not supported yet because of 'unknown'"},
 	{"map with function keys", "let m: Map<() => void, number>;\n", []string{"1:8 WSL2001"}, "the keys of a Map may not be '() => void': weasel-ts cannot compare functions"},
 	{"unsupported type in a map", "let m: Map<string, WeakMap<object, number>>;\n", []string{"1:20 WSL2001"}, "Type 'WeakMap<object, number>'"},
-	{"map iterators", "const m = new Map([[1, 2]]);\nm.keys();\nfor (const k of m.values()) {}\n", []string{"2:1 WSL2001"}, "it can only be consumed at once, by 'for…of', a spread, 'Array.from', 'new Map' or 'new Set'. Make an array of its values instead, with 'Array.from(m.keys())'"},
+	{"map iterators", "const m = new Map([[1, 2]]);\nm.keys();\nfor (const k of m.values()) {}\n", []string{"2:1 WSL2001"}, "it can only be consumed at once, by 'for…of', a spread, 'Array.from', 'new Map', 'new Set' or 'Object.fromEntries'. Make an array of its values instead, with 'Array.from(m.keys())'"},
 	{"iterating a set without a type", "for (const x of new Set([1]).union(new Set())) {}\n", []string{"1:17 WSL2001"}, "Set<unknown>"},
 	{"condition on a set", "const s = new Set([1]);\nif (s) {}\n", []string{"2:5 WSL2002"}, "a Map or a Set is always truthy, even when it is empty"},
 	{"map method as a value", "const m = new Map([[1, 2]]);\nconst g = m.get;\n", []string{"2:11 WSL2003"}, "'get' is supported only when called directly"},

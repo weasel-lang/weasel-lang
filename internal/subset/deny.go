@@ -29,6 +29,8 @@ const (
 
 	msgAssertion = "The type assertion '%s' is not allowed: it is not checked at run time, so the value might not have the asserted type. Declare the variable with the type, or narrow the value with a check such as 'x !== undefined', instead; only 'as const' is allowed."
 
+	msgKeysAssertion = "The type assertion '%s' is not allowed: it is not checked at run time, and 'Object.keys' gives strings because an object may have more properties than its type says. Write the keys in an array of the type you need, as in 'const keys: (\"a\" | \"b\")[] = [\"a\", \"b\"]', or compare each key with the names you expect."
+
 	msgNonNull = "The non-null assertion '!' is not allowed: it is not checked at run time. Check the value explicitly instead, as in 'if (x !== undefined) { … }'."
 
 	msgLooseEquality = "'%s' is not allowed between operands of type '%s' and '%s': it converts its operands before comparing them. Use '%s' instead, or compare with null ('x == null' is true for both null and undefined)."
@@ -69,7 +71,11 @@ func (v *validator) deny(n *ast.Node) bool {
 
 	case ast.KindAsExpression:
 		if !ast.IsConstAssertion(n) {
-			v.denied(diag.TypeAssertion, n, msgAssertion, "as "+scanner.GetTextOfNode(n.Type()))
+			msg := msgAssertion
+			if name, ok := v.objectFunction(ast.SkipParentheses(n.Expression())); ok && name == "keys" {
+				msg = msgKeysAssertion
+			}
+			v.denied(diag.TypeAssertion, n, msg, "as "+scanner.GetTextOfNode(n.Type()))
 			v.walk(n.Expression())
 			return true
 		}

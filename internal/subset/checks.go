@@ -921,7 +921,7 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 
 // call allows calls of the program's own functions, of console.log and
 // console.error (with primitive arguments, not errors: msgPrintError), of the array methods (see
-// arrayCall), of Array.from (see arrayFrom), of the methods of maps and sets (see collectionCall), of the string methods (see stringCall) and of the library
+// arrayCall), of Array.from (see arrayFrom), of the functions of Object (see objectCall), of the methods of maps and sets (see collectionCall), of the string methods (see stringCall) and of the library
 // functions for numbers (see numberLibraryCall). Which
 // callees are allowed is decided where the callee is checked: an identifier
 // of a library function and a library member are reported there, and a call
@@ -930,6 +930,9 @@ func (v *validator) unary(n *ast.Node, op ast.Kind, operand *ast.Node) bool {
 func (v *validator) call(n *ast.Node) bool {
 	if v.isArrayFrom(n) {
 		return v.arrayFrom(n)
+	}
+	if name, ok := v.objectFunction(n); ok {
+		return v.objectCall(n, name)
 	}
 	if len(n.TypeArguments()) > 0 {
 		return v.reject(n, "Explicit type arguments are not supported yet.")
@@ -1043,6 +1046,8 @@ func (v *validator) propertyAccess(n *ast.Node) bool {
 			v.numberStaticMember(n, member)
 		case g == "Array" && member == "from":
 			v.report(diag.UnsupportedLibrary, n, "'Array.from' is supported only when called directly, as in 'Array.from(…)'.")
+		case g == "Object":
+			v.objectMember(n, member)
 		default:
 			v.report(diag.UnsupportedLibrary, n, "'%s.%s' is not supported yet.", g, member)
 		}

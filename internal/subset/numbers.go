@@ -90,6 +90,8 @@ func (v *validator) globalIdentifier(n *ast.Node, name string) bool {
 		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only in 'new %s(…)' and as a type.", name, name)
 	case isCollectionConstructor(v.c.SymbolAtLocation(n)):
 		v.report(diag.UnsupportedLibrary, n, "'%s' is supported only in 'new %s(…)' and as a type.", name, name)
+	case name == "Object":
+		v.report(diag.UnsupportedLibrary, n, "'Object' is supported only in calls such as 'Object.keys(o)'.")
 	default:
 		v.report(diag.UnsupportedLibrary, n, "The global '%s' is not supported yet.", name)
 	}

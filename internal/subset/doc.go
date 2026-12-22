@@ -158,8 +158,8 @@
 //     values, is reported by the lowering (WSL2002);
 //   - iterables (iterate.go, WSL-T-0047): arrays, strings, maps, sets and
 //     the calls keys(), values() and entries() of arrays, maps and sets are
-//     operands of for…of, spread, Array.from, new Map and new Set. An
-//     iterator is not a value (WSL-I-0006 decision C): such a call anywhere
+//     operands of for…of, spread, Array.from, new Map, new Set and
+//     Object.fromEntries. An iterator is not a value (WSL-I-0006 decision C): such a call anywhere
 //     else, also inside a conditional or an optional chain that is an
 //     operand, the type of an iterator or iterable written out,
 //     x[Symbol.iterator] and an array pattern over a map or a set are
@@ -168,6 +168,15 @@
 //     property is length and a callback that does not use its first
 //     parameter, which is undefined whatever its type says; thisArg, tuples,
 //     other array-likes and a length without a callback are WSL2003;
+//   - the functions of Object (objectfuncs.go, WSL-T-0049, WSL-I-0006
+//     decision F), only called: keys, values and entries of dictionaries,
+//     keys of data shapes and of unions of them, and fromEntries of an
+//     operand whose values are pairs with string or number keys. Values and
+//     entries of data shapes, any of the three on another value (a class
+//     instance, a behavioural interface, an array, a map, a primitive, …)
+//     and the other functions of Object are WSL2003, with a suggestion; a
+//     fromEntries that tsc gives the type any is WSL2004, and an assertion
+//     on the result of Object.keys WSL2007;
 //   - classes (classes.go, WSL-T-0034): class declarations at the top
 //     level of the file (not in a function or block, WSL2002), named, not
 //     generic, extending at most a class the program declares or Error,
