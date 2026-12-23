@@ -39,8 +39,9 @@ func declarations(list *tsast.Node) []*tsast.Node {
 // statement, or with topLevel the source file, whose names are declared
 // already) into a Go statement list:
 //
-//  1. the variables declared ahead (analysis.ahead) and the hoisted
-//     functions, as var declarations, in source order;
+//  1. the variables declared ahead (analysis.ahead), with their
+//     initialization flags (see tdz.go), and the hoisted functions, as var
+//     declarations, in source order;
 //  2. the hoisted functions' definitions, assigned in source order, so that
 //     they can call each other and themselves;
 //  3. the statements, in order, with nested functions that are not hoisted
@@ -57,6 +58,26 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 		l.declareBlock(stmts, false)
 	}
 	var decls, defs, list []ast.Stmt
+	var flags []string
+	if !topLevel {
+		// The flags first: the hoisted functions check them.
+		for _, s := range stmts {
+			if s.Kind != tsast.KindVariableStatement {
+				continue
+			}
+			for _, vd := range declarations(s.AsVariableStatement().DeclarationList) {
+				for _, d := range boundNames(vd) {
+					sym := l.a.symbolOf(d)
+					if l.a.crossClause[sym] {
+						continue // see hoistClauseVariables
+					}
+					if flag := l.initFlag(sym, l.names[sym]); flag != "" {
+						flags = append(flags, flag)
+					}
+				}
+			}
+		}
+	}
 	for _, s := range stmts {
 		switch {
 		case topLevel:
@@ -71,6 +92,9 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 					decls = append(decls, at(l, varDecl(name, l.goType(l.declaredRep(sym, d), d), nil), d))
 					if l.a.reads[sym] == 0 {
 						decls = append(decls, at(l, blank(ident(name)), d))
+					}
+					if flag, ok := l.tdz[sym]; ok {
+						decls = append(decls, at(l, varDecl(flag, ident("bool"), nil), d))
 					}
 				}
 			}
@@ -102,6 +126,12 @@ func (l *lowerer) block(stmts []*tsast.Node, topLevel bool) []ast.Stmt {
 			continue
 		}
 		list = append(list, l.stmt(s)...)
+	}
+	for _, f := range flags {
+		// Go requires a use, also where the accesses are left out.
+		if !readsFlag(defs, f) && !readsFlag(list, f) {
+			decls = append(decls, blank(ident(f)))
+		}
 	}
 	out := append(decls, defs...)
 	return append(out, attachLabels(list)...)
@@ -173,8 +203,8 @@ func (l *lowerer) body(n *tsast.Node, prefix []ast.Stmt) *ast.BlockStmt {
 // other is declared here: name := x, or var name float64 = c for a numeric
 // constant c (which := would make an int), or var name T without a value. A
 // conditional initializer (or a '&&' or '||' that returns an operand) is
-// assigned branch by branch (see deliver). A variable declared before a
-// switch has its initialization flag set here.
+// assigned branch by branch (see deliver). The initialization flag of a
+// variable that has one is set here, once it has its value.
 func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 	var out []ast.Stmt
 	for _, d := range declarations(n.AsVariableStatement().DeclarationList) {

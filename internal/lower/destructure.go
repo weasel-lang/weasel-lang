@@ -167,11 +167,11 @@ func boundNames(d *tsast.Node) []*tsast.Node {
 		return []*tsast.Node{d}
 	}
 	var out []*tsast.Node
-	walk(name, func(n *tsast.Node) {
-		if n.Kind == tsast.KindBindingElement && n.Name() != nil && tsast.IsIdentifier(n.Name()) {
-			out = append(out, n)
+	for _, e := range name.AsBindingPattern().Elements.Nodes {
+		if e.Kind == tsast.KindBindingElement && e.Name() != nil {
+			out = append(out, boundNames(e)...) // not those of a function in a default
 		}
-	})
+	}
 	return out
 }
 
@@ -512,7 +512,7 @@ func presentRep(r typemap.Rep) typemap.Rep {
 // bindDecl stores raw, or the element's default where raw is undefined, in
 // the variable that the binding element e.decl declares: a new Go variable
 // (name := v), or one declared ahead (name = v). It also sets the
-// variable's initialization flag, if it has one (see switchStmt).
+// variable's initialization flag, if it has one (see tdz.go).
 func (l *lowerer) bindDecl(e patElem, raw value) []ast.Stmt {
 	d := e.decl
 	sym := l.a.symbolOf(d)

@@ -36,7 +36,7 @@ type target struct {
 	sym  tsc.Symbol
 	name string
 	// tdz is the initialization flag that an access to the variable
-	// checks, or "" (see switchStmt).
+	// checks, or "" (see tdz.go).
 	tdz string
 	// For an element: the array and the index, as expressions that may be
 	// evaluated more than once (variables or constants); for a property of
@@ -334,7 +334,7 @@ func (l *lowerer) assignVariable(n *tsast.Node, op tsast.Kind, t *target, rhs *t
 		return []ast.Stmt{at(l, t.store(x), n)}, value{x: ident(t.name), rep: t.rep}
 	}
 	// A compound assignment reads the variable first: through load,
-	// which checks it if it must (see switchStmt).
+	// which checks it if it must (see tdz.go).
 	pinned := l.a.mayWrite(rhs)[t.sym]
 	inPlace := !pinned && t.tdz == ""
 	if t.rep.Kind() == typemap.KindFloat64 && inPlace && op != tsast.KindAsteriskEqualsToken {

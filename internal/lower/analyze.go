@@ -1,6 +1,8 @@
 package lower
 
 import (
+	"slices"
+
 	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
@@ -19,7 +21,9 @@ import (
 //   - which variables are assigned by a function other than the one
 //     declaring them (closureWritten), which any call may change;
 //   - which variables declared in a case clause of a switch are used
-//     outside that clause (crossClause).
+//     outside that clause (crossClause);
+//   - which accesses may come before the variable's declaration has run or
+//     before its first assignment (tdz).
 type analysis struct {
 	c *tsc.Checker
 	// decls maps the symbol of each variable, parameter and function the
@@ -45,6 +49,9 @@ type analysis struct {
 	// gives the whole switch one scope, Go each clause its own, so they are
 	// declared before the Go switch (see switchStmt).
 	crossClause map[tsc.Symbol]bool
+	// tdz holds the accesses that may come before the declaration or the
+	// first assignment (see tdz.go).
+	tdz tdzFacts
 }
 
 // heap stands for the properties of every object in the sets of variables
@@ -155,6 +162,8 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 		}
 	}
 
+	a.findEarly(root)
+
 	// Variables declared ahead.
 	for _, v := range variables {
 		stmt := declStatement(v)
@@ -171,7 +180,7 @@ func analyze(c *tsc.Checker, file *tsast.SourceFile) *analysis {
 			}
 		}
 		if isTopLevel(stmt) && tsast.HasSyntacticModifier(stmt, tsast.ModifierFlagsExport) ||
-			a.usedBefore(s, stmt.Parent, v.End()) {
+			a.tdz.flagged[s] || a.usedBefore(s, stmt.Parent, v.End()) || v.Kind == tsast.KindBindingElement && a.usedIn(s, variableOf(v).Initializer()) {
 			a.ahead[s] = true
 		}
 	}
@@ -247,6 +256,12 @@ func (a *analysis) usedBefore(s tsc.Symbol, block *tsast.Node, end int) bool {
 		}
 	}
 	return false
+}
+
+// usedIn reports whether the expression e has a reference to the symbol s: a
+// function in the initializer of the pattern that declares s.
+func (a *analysis) usedIn(s tsc.Symbol, e *tsast.Node) bool {
+	return e != nil && slices.ContainsFunc(a.refs[s], func(r *tsast.Node) bool { return within(r, e) })
 }
 
 // effectivePos returns where the Go code for the reference r runs, as a

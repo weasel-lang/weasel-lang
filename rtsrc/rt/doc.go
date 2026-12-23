@@ -178,7 +178,10 @@
 // The panics stay on the goroutine that throws, so Try works on any
 // goroutine. The runtime throws itself where JavaScript's library does and
 // the subset can reproduce the exception exactly: the RangeErrors of
-// StrRepeat and ToFixed, with V8's messages.
+// StrRepeat and ToFixed, with V8's messages. TDZ and CheckTDZ throw the
+// ReferenceError of an access to a variable or a class before its
+// declaration has run; the program can catch it, but the subset has no name
+// for its type.
 //
 // # Traps
 //
@@ -186,15 +189,10 @@
 // past the end of an array, traps: it panics with a *Trap, and Main reports
 // the trap, with the file and line of the generated code that trapped (which
 // line directives map to the TypeScript source), and exits with
-// TrapExitCode. So does, for now, an access to a variable before its
-// declaration has run, or to a class before its declaration has run (TDZ,
-// CheckTDZ), where JavaScript throws a ReferenceError:
-// ReferenceError is not among the error types of the subset. Narrow (the
-// conversion of a union of object types to the member the checker has
-// narrowed it to) and Unbox (that of a mixed union of primitives) trap if
-// the value is not of that member, and
-// Unreachable where a value of type never is reached: both can happen only
-// where a call has invalidated a narrowing that the checker still trusts.
+// TrapExitCode. Narrow (the conversion of a union of object types to the
+// member the checker has narrowed it to) and Unbox (that of a mixed union of
+// primitives) trap if the value is not of that member, and Unreachable where
+// a value of type never is reached: both can happen only where a call has invalidated a narrowing that the checker still trusts.
 //
 // A trap is not an exception. It is a program error, where Node.js may well
 // behave differently, so no catch clause sees it: Try lets it pass, after

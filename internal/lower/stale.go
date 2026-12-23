@@ -529,10 +529,23 @@ func (s *staleness) declared(n *tsast.Node) ([]tsc.Type, bool) {
 		return nil, false
 	}
 	ts := split(t)
-	if chain {
+	if chain || n.Kind == tsast.KindIdentifier && s.l.mayBeUnset(refSymbol(c, n)) {
 		ts = undefined(ts)
 	}
 	return ts, true
+}
+
+// start returns the state at the start of a function: nothing is stale, but
+// a variable without an initializer may not have been assigned yet (see
+// tdz.go). A read that is known to come after an assignment ignores that.
+func (s *staleness) start() *flowState {
+	st := &flowState{sets: make([]members, len(s.keys))}
+	for i, k := range s.keys {
+		if len(k.comps) == 0 && s.l.mayBeUnset(k.root) {
+			st.sets[i] = memberUndefined
+		}
+	}
+	return st
 }
 
 // propertyType returns the declared type of the property name of the type t,
@@ -975,6 +988,9 @@ func (s *staleness) read(n *tsast.Node, st *flowState) {
 		st.sets[sn.key] = s.everything(k)
 	}
 	set := st.sets[sn.key] & sn.all
+	if len(k.comps) == 0 && s.l.mayBeUnset(k.root) && !s.l.a.tdz.unset[n] {
+		set &^= memberUndefined // it is assigned, and never to undefined
+	}
 	if m := set & sn.open; m != 0 {
 		s.carried[n] |= m
 	} else if !k.volatile {
@@ -1508,10 +1524,10 @@ func (s *staleness) function(f *tsast.Node, outer *flowState) {
 	jumps, catches := s.jumps, s.catches
 	s.jumps, s.catches = nil, nil
 	defer func() { s.jumps, s.catches = jumps, catches }()
-	st := &flowState{sets: make([]members, len(s.keys))}
+	st := s.start()
 	for i, k := range s.keys {
 		if outer != nil && len(k.comps) == 0 && !outer.dead {
-			st.sets[i] = outer.sets[i]
+			st.sets[i] |= outer.sets[i]
 		} else if outer != nil && len(k.comps) > 0 {
 			st.sets[i] = s.everything(k)
 		}
@@ -1734,9 +1750,10 @@ func (s *staleness) class(n *tsast.Node, st *flowState) {
 		case tsast.KindPropertyDeclaration:
 			if init := m.Initializer(); init != nil {
 				if tsast.HasStaticModifier(m) {
+					st.join(s.start())
 					s.expr(init, st)
 				} else {
-					s.expr(init, &flowState{sets: make([]members, len(s.keys))})
+					s.expr(init, s.start())
 				}
 			}
 		case tsast.KindMethodDeclaration, tsast.KindConstructor, tsast.KindGetAccessor, tsast.KindSetAccessor:

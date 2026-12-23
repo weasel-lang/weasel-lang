@@ -159,7 +159,7 @@ func fitsAs(own, want typemap.Rep) bool {
 // narrowed to number. A reference narrowed to undefined, null or
 // null | undefined keeps the declared representation (an empty rt.Opt, nil,
 // or an absent rt.Nullish). A reference that may run before
-// the variable's declaration in a switch is checked (see switchStmt).
+// the variable's declaration is checked (see tdz.go).
 func (l *lowerer) reference(id *tsast.Node) value {
 	return l.referenceTo(l.c.SymbolAtLocation(id), id)
 }
@@ -178,6 +178,10 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 		l.internal(id, "a reference to '%s', which the program does not declare", id.Text())
 		return bad(typemap.Float64)
 	}
+	if l.a.tdz.early[id] && isNeverVar(l.c, s) {
+		// It never gets a value: every access comes early.
+		return value{x: rtCall("CheckTDZ", ident("false"), strLit(id.Text())), rep: typemap.Void, never: true}
+	}
 	if l.typeAt(id).Kind() == tsc.KindNever {
 		return l.neverValue()
 	}
@@ -187,6 +191,9 @@ func (l *lowerer) referenceTo(s tsc.Symbol, id *tsast.Node) value {
 		x, pure = tdzCheck(x, flag, id), false
 	}
 	declared := l.declaredRep(s, id)
+	if l.unnarrowed[id] && l.mayBeUnset(s) {
+		return value{x: x, rep: declared, pure: pure}
+	}
 	narrowed := l.valueRepOf(l.typeAt(id), id)
 	if isAbsentRep(narrowed) {
 		return value{x: x, rep: declared, pure: pure}

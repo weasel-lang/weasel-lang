@@ -113,9 +113,6 @@ type Dog struct {
 	name string
 }
 
-//line ../../unions.wsl.ts:34:7
-var Dog_init bool
-
 //line ../../unions.wsl.ts:35:5
 func NewDog(name string) (this *Dog) {
 	/*line ../../unions.wsl.ts:34:6*/ this = &Dog{}
@@ -177,7 +174,7 @@ func width(s Shape) float64 {
 
 //line ../../unions.wsl.ts:48:10
 func greet(p Pet) string {
-	/*line ../../unions.wsl.ts:49:4*/ if rt.InstanceOf[*Dog](rt.TDZ(p, Dog_init, "Dog")) {
+	/*line ../../unions.wsl.ts:49:4*/ if rt.InstanceOf[*Dog](p) {
 		/*line ../../unions.wsl.ts:50:8*/ return "good dog, " + rt.Narrow[*Dog](p).name
 	}
 	/*line ../../unions.wsl.ts:52:4*/ return rt.Narrow[*Cat](p).speak()
@@ -186,7 +183,6 @@ func greet(p Pet) string {
 //line ../../unions.wsl.ts:1:1
 func main() {
 	/*line ../../unions.wsl.ts:6:1*/ rt.Main(func() {
-		/*line ../../unions.wsl.ts:34:6*/ Dog_init = true
 		/*line ../../unions.wsl.ts:55:6*/ shapes := rt.NewArray[Shape](Shape(&Circle{kind: "circle", r: 1.0}), Shape(&Rect{kind: "rect", w: 2.0, h: 3.0}))
 		/*line ../../unions.wsl.ts:56:1*/ for s := range shapes.Values() {
 			/*line ../../unions.wsl.ts:57:4*/ rt.ConsoleLog(s.Shape_kind(), area(s), width(s))

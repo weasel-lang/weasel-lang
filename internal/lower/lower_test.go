@@ -805,8 +805,8 @@ console.log(f(1), f(3), f(4), f(9), g("x"), g("y"), h(0), h(2));
 
 // TestSwitchScope checks a variable declared in one clause and used in
 // another: it is declared before the switch with an initialization flag,
-// and an access from another clause before the declaration has run traps
-// with JavaScript's ReferenceError message.
+// and an access from another clause before the declaration has run throws
+// JavaScript's ReferenceError.
 func TestSwitchScope(t *testing.T) {
 	source := `function f(n: number): void {
     switch (n) {
@@ -826,9 +826,146 @@ f(2);
 	contains(t, src, "var y float64\n", "var yInit bool\n", "y = 1\n\t\t\tyInit = true\n",
 		"rt.ConsoleLog(\"one\", y)", "y = rt.TDZ(2.0, yInit, \"y\")", "rt.ConsoleLog(rt.TDZ(y, yInit, \"y\"))")
 	stdout, stderr, code := run(t, source)
-	if code != 70 || stdout != "one 1\ntwo\n2\ntwo\n" ||
-		!strings.HasPrefix(stderr, "weasel: runtime error: ReferenceError: Cannot access 'y' before initialization\n    at ") ||
+	if code != 1 || stdout != "one 1\ntwo\n2\ntwo\n" ||
+		!strings.HasPrefix(stderr, "Uncaught ReferenceError: Cannot access 'y' before initialization\n    at ") ||
 		!strings.HasSuffix(stderr, "main.wsl.ts:8\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// TestEarlyAccess checks the accesses that may come before a declaration has
+// run (WSL-T-0027): they check an initialization flag, which is set after the
+// initializer's value is stored, and throw JavaScript's ReferenceError.
+func TestEarlyAccess(t *testing.T) {
+	source := `function show(): void { console.log(x); }
+show();
+let x = 1;
+`
+	src := generate(t, source)
+	contains(t, src, "var x float64\n", "var xInit bool\n", "rt.ConsoleLog(rt.TDZ(x, xInit, \"x\"))", "x = 1\n\t\txInit = true\n")
+	stdout, stderr, code := run(t, source)
+	if code != 1 || stdout != "" ||
+		!strings.HasPrefix(stderr, "Uncaught ReferenceError: Cannot access 'x' before initialization\n    at ") ||
+		!strings.HasSuffix(stderr, "main.wsl.ts:1\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	source = `function f(run: (g: () => number) => number): number {
+    let sum = 0;
+    for (let i = 0; i < 2; i++) {
+        const read = (): number => v;
+        sum += i === 5 ? run(read) : 0;
+        const v = run((): number => i) + 1;
+        sum += read();
+    }
+    return sum;
+}
+class A { static n = make(); }
+function make(): number { return peek(); }
+function peek(): number { try { return A.n; } catch (e) { return -1; } }
+function later(): number { return A.n; }
+console.log(f((g) => g()), later());
+`
+	src = generate(t, source)
+	contains(t, src,
+		"{\n\t\tvar v float64\n\t\tvar vInit bool\n\t\tread := func() float64 {\n\t\t\treturn rt.TDZ(v, vInit, \"v\")",
+		"+ 1\n\t\tvInit = true\n",
+		"A_n = make_()\n\t\tA_init = true", "rt.TDZ(A_n, A_init, \"A\")", "func later() float64 {\n\treturn A_n\n}")
+	wantOutput(t, source, "3 -1\n")
+}
+
+// TestEarlyParameterProperty checks that the default value of a parameter
+// property counts as reachable where its class is named, as this.cb needs no
+// name of the parameter, and that one that calls itself by name is still
+// supported.
+func TestEarlyParameterProperty(t *testing.T) {
+	source := `class A {
+    constructor(public cb: () => number = () => x, readonly f: (n: number) => number = (n) => (n > 0 ? f(n - 1) + 1 : 0)) {}
+}
+try { console.log(new A().f(3)); console.log(new A().cb()); } catch (e) { console.log(e instanceof Error ? e.message : "?"); }
+let x = 1;
+console.log(new A().cb());
+`
+	contains(t, generate(t, source), "rt.TDZ(x, xInit, \"x\")")
+	wantOutput(t, source, "3\nCannot access 'x' before initialization\n1\n")
+}
+
+// TestUnsetPatternDefault checks that an assignment in the default value of a
+// pattern, which may not run, does not count as one that has assigned the
+// variable, while each target of the pattern does.
+func TestUnsetPatternDefault(t *testing.T) {
+	src := generate(t, `let y: number;
+let a: number;
+let b: number;
+function show(): void { console.log(y); }
+function targets(): void { console.log(a, b); }
+[a = (y = 5), [b]] = [1, [2]];
+show();
+targets();
+`)
+	contains(t, src, "var y rt.Opt[float64]\n", "var a float64\n", "var b float64\n")
+}
+
+// TestNoEarlyAccess checks that what no early function can reach has no flag
+// and no check: a function created after the declaration, one that is only
+// named after it, recursion through a variable or an object, a class used in
+// functions, and a variable without an initializer that is assigned before
+// the functions that read it can run.
+func TestNoEarlyAccess(t *testing.T) {
+	source := `function area(r: number): number { return PI * r * r; }
+function twice(f: () => number): number { return f() * 2; }
+console.log(twice(() => 4));
+const PI = 3;
+let total = 0;
+const add = (n: number): void => { total += n; };
+const fact = (n: number): number => (n <= 1 ? 1 : n * fact(n - 1));
+const api = { even: (n: number): boolean => n === 0 || api.odd(n - 1), odd(n: number): boolean { return n !== 0 && api.even(n - 1); } };
+function build(): Item { return new Item(limit); }
+class Item { constructor(readonly n: number) {} }
+const limit = 9;
+let late: number;
+function readLate(): number { return late; }
+if (limit > 3) { late = 5; } else { late = 6; }
+function counter(): () => number {
+    let c: number;
+    c = 0;
+    return () => { c++; return c; };
+}
+add(2);
+add(area(1));
+console.log(total, fact(5), api.even(4), build().n, readLate(), counter()());
+`
+	src := generate(t, source)
+	lacks(t, src, "TDZ", "Init", "_init", "rt.Opt")
+	contains(t, src, "return float64(float64(PI*r) * r)", "var late float64\n", "return late\n")
+	wantOutput(t, source, "8\n5 120 true 9 5 1\n")
+}
+
+// TestUnsetVariable checks a let without an initializer that a function may
+// read before it is assigned (WSL-T-0027): it holds undefined, whatever its
+// type says, which prints and converts as in JavaScript, and traps where it
+// flows on as a value of its type.
+func TestUnsetVariable(t *testing.T) {
+	source := `let y: number;
+let x: number | null;
+function show(): void { console.log(y, x, y + 1); }
+show();
+y = 1;
+x = null;
+show();
+`
+	src := generate(t, source)
+	contains(t, src, "var y rt.Opt[float64]\n", "var x rt.Nullish[float64]\n", "y = rt.Some[float64](1)")
+	lacks(t, src, "TDZ")
+	wantOutput(t, source, "undefined undefined NaN\n1 null 2\n")
+
+	stdout, stderr, code := run(t, `let y: number;
+function get(): number { return y; }
+console.log("first");
+console.log(get());
+y = 1;
+`)
+	if code != 70 || stdout != "first\n" || !strings.HasPrefix(stderr, "weasel: runtime error: read of an absent value") || !strings.HasSuffix(stderr, "main.wsl.ts:2\n") {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
@@ -1506,15 +1643,14 @@ console.log(t, use(), t.value);
 	src := generate(t, source)
 	contains(t, src,
 		"type Temp struct {\n\tbase    float64\n\tscale   float64\n\treads   float64\n\tdegrees float64\n}",
-		"var Temp_init bool",
 		"var Temp_made float64",
 		"func NewTemp(base float64, scale_ rt.Opt[float64]) (this *Temp) {\n\tthis = &Temp{}\n\tthis.reads = 0.0\n\tthis.degrees = seq(\"field\", 0)\n\tscale, ok := scale_.Get()",
 		"\tthis.base = base\n\tthis.scale = scale\n\tTemp_made++\n",
 		"func (this *Temp) get_value() float64 {",
 		"func (this *Temp) set_value(v float64) {",
 		"return float64(this.get_value() * 2)",
-		"return rt.TDZ(NewTemp, Temp_init, \"Temp\")(1, rt.None[float64]()).doubled() + rt.TDZ(Temp_made, Temp_init, \"Temp\")",
-		"Temp_made = seq(\"static\", 0)\n\t\tTemp_init = true",
+		"return NewTemp(1, rt.None[float64]()).doubled() + Temp_made",
+		"Temp_made = seq(\"static\", 0)\n",
 		"cur := t.get_value()",
 		"t.set_value(v)",
 		"var Temp_js = rt.ObjectType{Name: \"Temp\", Props: []rt.Prop{{Name: \"base\"}, {Name: \"scale\"}, {Name: \"#reads\", Hidden: true}, {Name: \"degrees\"}}, Accessors: []rt.Accessor{{Name: \"value\", Get: true, Set: true}}}",

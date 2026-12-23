@@ -43,27 +43,28 @@ func Trapf(format string, args ...any) {
 	panic(&Trap{Msg: fmt.Sprintf(format, args...), Pos: callerPos()})
 }
 
-// TDZ returns v, the value read from or stored to the variable name, if the
-// variable is initialized (init), and traps otherwise. JavaScript throws a
-// ReferenceError for an access to a let or const variable before its
-// declaration has run (in its temporal dead zone). Generated code checks
-// only the accesses that the TypeScript checker does not rule out: those
-// to a variable declared in one clause of a switch from another clause,
-// which the switch can start at, and those to a class from a function, which
-// may run before the class declaration has run. The call is inlined.
+// TDZ returns v, the value read from or stored to the variable (or class)
+// name, if it is initialized (init), and throws JavaScript's ReferenceError
+// otherwise: the access is in the variable's temporal dead zone, before its
+// declaration has run. Generated code checks only the accesses that may come
+// so early. The call is inlined.
 func TDZ[T any](v T, init bool, name string) T {
 	if !init {
-		Trapf("ReferenceError: Cannot access '%s' before initialization", name)
+		throwTDZ(name)
 	}
 	return v
 }
 
-// CheckTDZ is TDZ without a value: it traps unless init is true. It checks
-// an assignment to a class's static field before the value is evaluated.
+// CheckTDZ is TDZ without a value. It checks an assignment to a class's
+// static field before the value is evaluated.
 func CheckTDZ(init bool, name string) {
 	if !init {
-		Trapf("ReferenceError: Cannot access '%s' before initialization", name)
+		throwTDZ(name)
 	}
+}
+
+func throwTDZ(name string) {
+	Throw(newError(kindReferenceError, "ReferenceError", []string{"Cannot access '" + name + "' before initialization"}))
 }
 
 // rtPrefix is the prefix of the qualified names of package rt's functions,

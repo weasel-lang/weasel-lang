@@ -36,6 +36,18 @@
 // earlier, or in its own initializer, as a recursive arrow function) is
 // declared at the top of its block and assigned at its declaration.
 //
+// # Early accesses
+//
+// JavaScript throws a ReferenceError for an access to a let, const or class
+// before its declaration has run. An access in a function that may run so
+// early checks an initialization flag, xInit or C_init, which the declaration
+// sets once the variable has its value (rt.TDZ). tdz.go decides which
+// functions may: those that are named, directly or through one another, by
+// the code before the end of the declaration. The others are lowered without
+// a check. In the same way it finds the reads that may come before the first
+// assignment of a let without an initializer, whose Go variable then holds
+// undefined too (rt.Opt, rt.Nullish or nil).
+//
 // # Numbers
 //
 // JavaScript evaluates every operation on doubles; Go evaluates constant
@@ -488,7 +500,7 @@
 // right-hand side, then the setter. Printing reads a table per class with
 // its name, its fields (private ones hidden) and its accessors (for %o).
 // A use of a class in a function that may run before the declaration
-// checks the class's initialization flag (rt.TDZ, a trap). Methods,
+// checks the class's initialization flag (rt.TDZ, see tdz.go). Methods,
 // constructors, accessors and instance field initializers are functions of
 // their own for the analysis, which may run at any time.
 //

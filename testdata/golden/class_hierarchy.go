@@ -13,9 +13,6 @@ type Point struct {
 	y float64
 }
 
-//line ../../class_hierarchy.wsl.ts:13:7
-var Point_init bool
-
 //line ../../class_hierarchy.wsl.ts:14:5
 func NewPoint(x, y float64) (this *Point) {
 	/*line ../../class_hierarchy.wsl.ts:13:6*/ this = &Point{}
@@ -64,7 +61,7 @@ type Circle struct {
 func NewCircle(r float64) (this *Circle) {
 	/*line ../../class_hierarchy.wsl.ts:28:6*/ this = &Circle{}
 	/*line ../../class_hierarchy.wsl.ts:28:6*/ this.self = this
-	/*line ../../class_hierarchy.wsl.ts:30:8*/ initShape(&this.Shape, "circle", rt.TDZ(NewPoint, Point_init, "Point")(0, 0))
+	/*line ../../class_hierarchy.wsl.ts:30:8*/ initShape(&this.Shape, "circle", NewPoint(0, 0))
 	/*line ../../class_hierarchy.wsl.ts:29:16*/ this.r = r
 	return
 }
@@ -193,7 +190,6 @@ func (o *Square) JSSelf() rt.Object {
 //line ../../class_hierarchy.wsl.ts:1:1
 func main() {
 	/*line ../../class_hierarchy.wsl.ts:13:1*/ rt.Main(func() {
-		/*line ../../class_hierarchy.wsl.ts:13:6*/ Point_init = true
 		/*line ../../class_hierarchy.wsl.ts:47:6*/ shapes := rt.NewArray[*Shape](&NewCircle(1).Shape, &NewSquare("sq", NewPoint(1, -2)).Shape)
 		/*line ../../class_hierarchy.wsl.ts:48:1*/ for s := range shapes.Values() {
 			/*line ../../class_hierarchy.wsl.ts:49:4*/ rt.ConsoleLog(s.self.describe())

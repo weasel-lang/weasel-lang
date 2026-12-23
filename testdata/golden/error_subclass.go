@@ -38,9 +38,6 @@ type Gone struct {
 }
 
 //line ../../error_subclass.wsl.ts:17:7
-var Gone_init bool
-
-//line ../../error_subclass.wsl.ts:17:7
 func NewGone(resource string) (this *Gone) {
 	/*line ../../error_subclass.wsl.ts:17:6*/ this = &Gone{}
 	/*line ../../error_subclass.wsl.ts:17:6*/ this.self = this
@@ -58,9 +55,6 @@ type Invalid struct {
 //line ../../error_subclass.wsl.ts:19:7
 type IInvalid interface {
 }
-
-//line ../../error_subclass.wsl.ts:19:7
-var Invalid_init bool
 
 //line ../../error_subclass.wsl.ts:19:7
 func NewInvalid(message ...string) (this *Invalid) {
@@ -151,10 +145,10 @@ func (o *Gone) JSSelf() rt.Object {
 //line ../../error_subclass.wsl.ts:21:10
 func find(path string) string {
 	/*line ../../error_subclass.wsl.ts:22:4*/ if path == "/old" {
-		/*line ../../error_subclass.wsl.ts:23:8*/ rt.Throw(&rt.TDZ(NewGone, Gone_init, "Gone")(path).Error)
+		/*line ../../error_subclass.wsl.ts:23:8*/ rt.Throw(&NewGone(path).Error)
 	}
 	/*line ../../error_subclass.wsl.ts:25:4*/ if path == "" {
-		/*line ../../error_subclass.wsl.ts:26:8*/ rt.Throw(&rt.TDZ(NewInvalid, Invalid_init, "Invalid")("empty path").Error)
+		/*line ../../error_subclass.wsl.ts:26:8*/ rt.Throw(&NewInvalid("empty path").Error)
 	}
 	/*line ../../error_subclass.wsl.ts:28:4*/ return path
 }
@@ -162,8 +156,6 @@ func find(path string) string {
 //line ../../error_subclass.wsl.ts:1:1
 func main() {
 	/*line ../../error_subclass.wsl.ts:10:1*/ rt.Main(func() {
-		/*line ../../error_subclass.wsl.ts:17:6*/ Gone_init = true
-		/*line ../../error_subclass.wsl.ts:19:6*/ Invalid_init = true
 		/*line ../../error_subclass.wsl.ts:31:1*/ for path := range rt.NewArray[string]("/", "", "/old").Values() {
 			/*line ../../error_subclass.wsl.ts:32:4*/ rt.Try(func() {
 				/*line ../../error_subclass.wsl.ts:33:8*/ rt.ConsoleLog(find(path))

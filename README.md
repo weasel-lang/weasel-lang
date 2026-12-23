@@ -277,6 +277,18 @@ listed here, each with a test that pins weasel's output.
   and the end of a function whose `switch` handles every case the type has.
   Pinned by `TestStaleNarrowing` in `internal/lower` and `TestHeld` in
   `rtsrc/rt`.
+- **A `let` that is read before it is assigned.** After `let n: number;`, `n`
+  is `undefined` until it is assigned. TypeScript reports a read before
+  that, but not one in a function. weasel finds the functions that may read
+  it so early and treats the value there as it treats a narrowed property
+  that has changed: prints, operators, conditions and member accesses do as
+  in Node.js, and the program stops with a runtime error (exit code 70)
+  where `undefined` would go on as a `number` (`return n`, an argument, an
+  assignment) and in the other cases listed there, such as `n && 1` or `+`
+  on a `string`. Declare it as `number | undefined`, or give it an initial
+  value, if that can happen. (Reading a `let`, `const` or class before its
+  declaration has run throws the same `ReferenceError` as in Node.js.)
+  Pinned by `TestUnsetVariable` in `internal/lower`.
 
 ## Usage
 

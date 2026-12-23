@@ -12,10 +12,14 @@ const (
 	kindError errorKind = iota
 	kindTypeError
 	kindRangeError
+	// kindReferenceError is that of the errors that TDZ throws: the program
+	// cannot name ReferenceError, only catch one.
+	kindReferenceError
 )
 
 // Error is a JavaScript Error, TypeError or RangeError: a TypeScript value of
-// one of these types is an *Error. Generated code reads Name and Message;
+// one of these types is an *Error; so is the ReferenceError that TDZ throws.
+// Generated code reads Name and Message;
 // the subset lets the program write only the name, in the constructor of a
 // subclass (this.name = "NotFound").
 //
@@ -120,6 +124,8 @@ func (e *Error) constructorName() string {
 		return "TypeError"
 	case kindRangeError:
 		return "RangeError"
+	case kindReferenceError:
+		return "ReferenceError"
 	}
 	return "Error"
 }

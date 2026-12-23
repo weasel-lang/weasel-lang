@@ -226,13 +226,26 @@ func TestTDZ(t *testing.T) {
 		t.Errorf("TDZ(1.5, true, \"x\") = %v", got)
 	}
 	defer func() {
-		trap, ok := recover().(*Trap)
+		thrown, ok := recover().(*Thrown)
 		if !ok {
-			t.Fatal("TDZ did not panic with a *Trap")
+			t.Fatal("TDZ did not panic with a *Thrown")
 		}
-		if want := "ReferenceError: Cannot access 'y' before initialization"; trap.Msg != want {
-			t.Errorf("trap message %q, want %q", trap.Msg, want)
+		e := thrown.Value
+		if !InstanceOfError(e) || InstanceOfTypeError(e) || InstanceOfRangeError(e) {
+			t.Error("the error is not an Error, or is a TypeError or a RangeError")
+		}
+		if want := "Uncaught ReferenceError: Cannot access 'y' before initialization"; thrown.Error() != want {
+			t.Errorf("the report is %q, want %q", thrown.Error(), want)
+		}
+		if got := AsError(e).constructorName(); got != "ReferenceError" {
+			t.Errorf("the constructor's name is %q", got)
 		}
 	}()
+	Try(func() { CheckTDZ(false, "x") }, func(e any) {
+		if got := AsError(e).Message; got != "Cannot access 'x' before initialization" {
+			t.Errorf("caught %q", got)
+		}
+	}, nil)
+	CheckTDZ(true, "x")
 	TDZ("s", false, "y")
 }

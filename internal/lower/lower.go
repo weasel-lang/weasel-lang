@@ -82,8 +82,9 @@ type lowerer struct {
 	// labels maps each labelled statement that a break or continue names
 	// to its Go label.
 	labels map[*tsast.Node]label
-	// tdz maps each variable declared before a switch (see switchStmt) to
-	// the Go name of its initialization flag.
+	// tdz maps each variable that is accessed early (see tdz.go) or
+	// declared before a switch (see switchStmt) to the Go name of its
+	// initialization flag.
 	tdz map[tsc.Symbol]string
 	// pkg is the package scope; scope is the current scope.
 	pkg, scope *names.Scope
@@ -119,12 +120,10 @@ type lowerer struct {
 	// expected holds the representation that an array literal is built in,
 	// where its contextual type does not say (see expectLiteral).
 	expected map[*tsast.Node]typemap.Rep
-	// classes holds the program's classes, by symbol; tdzRefs the uses of
-	// a class that check its initialization flag (see classes.go).
+	// classes holds the program's classes, by symbol (see classes.go).
 	classes    map[tsc.Symbol]*classInfo
 	classInfos map[*typemap.Class]*classInfo
 	classOrder []*classInfo
-	tdzRefs    map[*tsast.Node]bool
 	// ctor is the class whose constructor is being lowered, if any (for
 	// super(…), see superStmt).
 	ctor *classInfo
@@ -248,7 +247,8 @@ func (l *lowerer) valueRepOf(t tsc.Type, node *tsast.Node) typemap.Rep {
 
 // declaredRep returns the representation of the variable, parameter or
 // function that s names: that of its declared type. A catch binding, of type
-// unknown, is Go any (see catchClause).
+// unknown, is Go any (see catchClause). A variable that may be read before it
+// is assigned holds undefined too (see tdz.go).
 func (l *lowerer) declaredRep(s tsc.Symbol, node *tsast.Node) typemap.Rep {
 	if d := l.a.decls[s]; d != nil && d.Parent != nil && d.Parent.Kind == tsast.KindCatchClause {
 		return typemap.Unknown
@@ -256,7 +256,11 @@ func (l *lowerer) declaredRep(s tsc.Symbol, node *tsast.Node) typemap.Rep {
 	if d := l.a.decls[s]; d != nil && d.Kind == tsast.KindParameter && isNeverVar(l.c, s) {
 		return typemap.Never // x: never (see neverValue)
 	}
-	return l.repOf(l.c.TypeOfSymbol(s), node)
+	r := l.repOf(l.c.TypeOfSymbol(s), node)
+	if l.mayBeUnset(s) && !acceptsAbsent(r, false) {
+		r = r.WithUndefined()
+	}
+	return r
 }
 
 // signature returns the Func representation of a function declaration or
@@ -337,6 +341,9 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	l.registerShapes()
 	l.registerHierarchies()
 	l.decideClassTDZ()
+	if l.rejectEarly() {
+		return l.unit
+	}
 
 	stmts := l.file.Statements.Nodes
 	// Every top-level name goes into the package scope, also those of
@@ -344,6 +351,17 @@ func (l *lowerer) lowerFile() *emit.Unit {
 	l.declareBlock(stmts, true)
 
 	var vars, funcs []ast.Decl
+	for _, s := range stmts {
+		if s.Kind != tsast.KindVariableStatement {
+			continue
+		}
+		for _, vd := range declarations(s.AsVariableStatement().DeclarationList) {
+			for _, d := range boundNames(vd) {
+				sym := l.a.symbolOf(d)
+				l.initFlag(sym, l.names[sym]) // before a function checks it
+			}
+		}
+	}
 	for _, s := range stmts {
 		switch s.Kind {
 		case tsast.KindVariableStatement:
@@ -353,6 +371,10 @@ func (l *lowerer) lowerFile() *emit.Unit {
 						rep := l.declaredRep(sym, d)
 						spec := &ast.ValueSpec{Names: []*ast.Ident{ident(l.names[sym])}, Type: l.goType(rep, d)}
 						vars = append(vars, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, d))
+						if flag, ok := l.tdz[sym]; ok {
+							spec := &ast.ValueSpec{Names: []*ast.Ident{ident(flag)}, Type: ident("bool")}
+							vars = append(vars, at(l, &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{spec}}, d))
+						}
 					}
 				}
 			}

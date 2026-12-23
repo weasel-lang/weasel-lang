@@ -29,7 +29,8 @@ import (
 //   - Anything else is a slot of a type (slot, fit). If the slot holds every
 //     value that the reference may have, the value converts to it from its
 //     declared representation. Otherwise a variable is rejected (WSL2010),
-//     and a property or an element is checked where the program runs:
+//     and a property or an element, or a variable that may not have been
+//     assigned yet (see tdz.go), is checked where the program runs:
 //     x.Value(), rt.Held(x), rt.HeldAs(x, …) and the like trap unless the
 //     value has the slot's type.
 //
@@ -205,7 +206,7 @@ func (l *lowerer) staleExpr(n *tsast.Node) value {
 		return l.convert(v, to, n)
 	}
 	if never {
-		if l.isVariable(n) {
+		if l.rejects(l.staleValues(n)) {
 			l.rejectStale(n)
 			return bad(typemap.Float64)
 		}
@@ -235,6 +236,14 @@ func (l *lowerer) fitPresent(v value, to typemap.Rep, n *tsast.Node) value {
 // isVariable reports whether the reference n is a variable, not a path.
 func (l *lowerer) isVariable(n *tsast.Node) bool { return n.Kind == tsast.KindIdentifier }
 
+// rejects reports whether a program that uses a stale read where the values s
+// cannot go is rejected: one of a variable, unless the value can only be the
+// undefined of a variable that has not been assigned yet (see tdz.go), which is
+// checked where the program runs.
+func (l *lowerer) rejects(s *staleValue) bool {
+	return l.isVariable(s.node) && !(s.undef && !s.null && len(s.reps) == 0 && l.mayBeUnset(refSymbol(l.c, s.node)))
+}
+
 // rejectStale reports the stale read of the variable n where its narrowed
 // type is needed.
 func (l *lowerer) rejectStale(n *tsast.Node) {
@@ -259,7 +268,7 @@ func (l *lowerer) fit(v value, to typemap.Rep, node *tsast.Node) value {
 	s := v.stale
 	v.stale = nil
 	if to.Kind() == typemap.KindNever || to.Kind() == typemap.KindVoid {
-		if l.isVariable(s.node) {
+		if l.rejects(s) {
 			l.rejectStale(s.node)
 			return bad(to)
 		}
@@ -274,7 +283,7 @@ func (l *lowerer) fit(v value, to typemap.Rep, node *tsast.Node) value {
 	if !lost.absent() && len(lost.reps) == 0 {
 		return l.convert(v, to, node)
 	}
-	if l.isVariable(s.node) {
+	if l.rejects(&lost) {
 		l.rejectStale(s.node)
 		return bad(to)
 	}
@@ -547,7 +556,7 @@ func (l *lowerer) harmless(e *tsast.Node) bool {
 		case tsast.KindPropertyAccessExpression:
 			ok = ok && !l.st.runsAccessor(n)
 		}
-		if write, _ := writeKind(n); write || l.staleRef(n) != nil {
+		if write, _ := writeKind(n); write || l.staleRef(n) != nil || l.isChecked(n) {
 			ok = false
 		}
 		return ok
@@ -998,7 +1007,7 @@ func (l *lowerer) staleAbsent(left value, to typemap.Rep, e *tsast.Node) value {
 		return value{rep: typemap.Undefined, pure: true}
 	}
 	undef, null := s.undef && !acceptsAbsent(to, false), s.null && !acceptsAbsent(to, true)
-	if (undef || null) && l.isVariable(s.node) {
+	if (undef || null) && l.rejects(&staleValue{node: s.node, undef: undef, null: null}) {
 		l.rejectStale(s.node)
 		return bad(to)
 	}

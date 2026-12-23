@@ -50,11 +50,9 @@ import (
 //
 // A class declaration has a temporal dead zone: JavaScript throws a
 // ReferenceError where code that runs before the declaration has been
-// evaluated uses the class. tsc reports such a use in top-level code, but
-// not in a function that is called before the declaration. So a class that
-// is used inside a function outside its own body gets a flag, set where
-// the declaration is evaluated (after its static fields), and those uses
-// check it (rt.TDZ, a trap, as for a switch's variables).
+// evaluated uses the class. A class that a function may use so gets a flag,
+// set where the declaration is evaluated (after its static fields), and
+// those uses check it (rt.TDZ, see tdz.go).
 
 // classInfo is what lowering needs to know about a class declaration.
 type classInfo struct {
@@ -113,26 +111,14 @@ func (l *lowerer) registerClasses() {
 	l.linkClasses()
 }
 
-// decideClassTDZ gives each class that is used inside a function outside
-// its own declaration an initialization flag, and records those uses
-// (tdzRefs). Uses in top-level code, and in the class's static field
-// initializers, which run as the declaration is evaluated, need none: tsc
-// reports those that come before the declaration.
+// decideClassTDZ gives each class that may be used before its declaration
+// has been evaluated an initialization flag (see tdz.go).
 func (l *lowerer) decideClassTDZ() {
-	l.tdzRefs = map[*tsast.Node]bool{}
-	walk(l.file.AsNode(), func(n *tsast.Node) {
-		if !tsast.IsIdentifier(n) || tsast.IsDeclarationName(n) {
-			return
-		}
-		info := l.classes[l.c.SymbolAtLocation(n)]
-		if info == nil || !isClassValueUse(n) || !inDeferredCode(n, info.decl) {
-			return
-		}
-		if info.tdz == "" {
+	for _, info := range l.classOrder {
+		if l.a.tdz.flagged[l.c.SymbolAtLocation(info.decl.Name())] {
 			info.tdz = l.pkg.Fresh(info.cls.GoName() + "_init")
 		}
-		l.tdzRefs[n] = true
-	})
+	}
 }
 
 // isClassValueUse reports whether the identifier n of a class is used as a
@@ -156,28 +142,6 @@ func isClassValueUse(n *tsast.Node) bool {
 	return false
 }
 
-// inDeferredCode reports whether n is inside a function, method,
-// constructor, accessor or instance field initializer that is not part of
-// the class declaration decl: code that may run at any time.
-func inDeferredCode(n, decl *tsast.Node) bool {
-	deferred := false
-	for p := n.Parent; p != nil; p = p.Parent {
-		if p == decl {
-			return false
-		}
-		switch p.Kind {
-		case tsast.KindFunctionDeclaration, tsast.KindArrowFunction, tsast.KindMethodDeclaration,
-			tsast.KindConstructor, tsast.KindGetAccessor, tsast.KindSetAccessor:
-			deferred = true
-		case tsast.KindPropertyDeclaration:
-			if !tsast.HasStaticModifier(p) {
-				deferred = true
-			}
-		}
-	}
-	return deferred
-}
-
 // classOfIdent returns the class that the identifier n refers to, if it is
 // one of the program's classes.
 func (l *lowerer) classOfIdent(n *tsast.Node) (*classInfo, bool) {
@@ -192,7 +156,7 @@ func (l *lowerer) classOfIdent(n *tsast.Node) (*classInfo, bool) {
 // classTDZ wraps x, a use of the class info through its identifier ref, in
 // the check of the class's initialization flag, if the use needs it.
 func (l *lowerer) classTDZ(x ast.Expr, info *classInfo, ref *tsast.Node) ast.Expr {
-	if !l.tdzRefs[skipParens(ref)] {
+	if !l.a.tdz.early[skipParens(ref)] {
 		return x
 	}
 	return rtCall("TDZ", x, ident(info.tdz), quote(info.cls.Name()))
@@ -201,7 +165,7 @@ func (l *lowerer) classTDZ(x ast.Expr, info *classInfo, ref *tsast.Node) ast.Exp
 // classTDZStmt returns the statement that checks the class's
 // initialization flag for the use ref, or nil if it needs no check.
 func (l *lowerer) classTDZStmt(info *classInfo, ref *tsast.Node) ast.Stmt {
-	if !l.tdzRefs[skipParens(ref)] {
+	if !l.a.tdz.early[skipParens(ref)] {
 		return nil
 	}
 	return at(l, &ast.ExprStmt{X: rtCall("CheckTDZ", ident(info.tdz), quote(info.cls.Name()))}, ref)

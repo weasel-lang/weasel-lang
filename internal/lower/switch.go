@@ -7,7 +7,6 @@ import (
 
 	tsast "github.com/microsoft/TypeScript/tsc/internal/ast"
 
-	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/typemap"
 )
 
@@ -52,7 +51,7 @@ import (
 // block of its own, with a flag that its declaration sets: JavaScript throws
 // a ReferenceError for an access before the declaration has run, which
 // happens when the switch starts at a later clause, and the lowering checks
-// the flag at each such access with rt.TDZ, which traps:
+// the flag at each such access with rt.TDZ (see tdz.go):
 //
 //	switch (x) {                     {
 //	  case 1: let y = 0;                 var y float64
@@ -126,7 +125,7 @@ func (l *lowerer) switchStmt(n *tsast.Node) []ast.Stmt {
 	// A flag that no access checks (they were left out as unreachable code)
 	// is used, as Go requires.
 	for _, f := range flags {
-		if !readsFlag(sw, f) {
+		if !readsFlag([]ast.Stmt{sw}, f) {
 			pre = append(pre, blank(ident(f)))
 		}
 	}
@@ -155,8 +154,7 @@ func (l *lowerer) hoistClauseVariables(stmts []*tsast.Node) (pre []ast.Stmt, fla
 			if l.a.reads[sym] == 0 {
 				pre = append(pre, at(l, blank(ident(name)), d))
 			}
-			flag := l.scope.Fresh(name + "Init")
-			l.tdz[sym] = flag
+			flag := l.initFlag(sym, name)
 			flags = append(flags, flag)
 			pre = append(pre, at(l, varDecl(flag, ident("bool"), nil), d))
 		}
@@ -222,23 +220,6 @@ func endsInBreak(body []ast.Stmt) bool {
 	return ok && b.Tok == token.BREAK && b.Label == nil
 }
 
-// tdzFlag returns the initialization flag to check at the reference ref to
-// the variable s, or "" if there is none to check: s is declared in a case
-// clause and used outside it (see switchStmt), and ref is outside it.
-func (l *lowerer) tdzFlag(s tsc.Symbol, ref *tsast.Node) string {
-	flag, ok := l.tdz[s]
-	if !ok || inClauseBody(ref, clauseOf(l.a.decls[s])) {
-		return ""
-	}
-	return flag
-}
-
-// tdzCheck returns x, an access to the variable named by ref that is checked
-// with flag, wrapped in rt.TDZ: the value read, or the value stored.
-func tdzCheck(x ast.Expr, flag string, ref *tsast.Node) ast.Expr {
-	return rtCall("TDZ", x, ident(flag), strLit(ref.Text()))
-}
-
 // mentions reports whether x uses a name that one of the declarations decls
 // declares.
 func mentions(x ast.Expr, decls []ast.Stmt) bool {
@@ -262,11 +243,11 @@ func mentions(x ast.Expr, decls []ast.Stmt) bool {
 	return found
 }
 
-// readsFlag reports whether the switch reads the variable flag anywhere but
-// as the target of an assignment.
-func readsFlag(sw *ast.SwitchStmt, flag string) bool {
+// readsFlag reports whether the statements read the variable flag anywhere
+// but as the target of an assignment.
+func readsFlag(stmts []ast.Stmt, flag string) bool {
 	found := false
-	ast.Inspect(sw, func(n ast.Node) bool {
+	ast.Inspect(&ast.BlockStmt{List: stmts}, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			for _, r := range n.Rhs {
