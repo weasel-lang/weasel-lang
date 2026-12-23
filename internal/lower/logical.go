@@ -78,6 +78,9 @@ func (l *lowerer) isValueLogical(n *tsast.Node) bool {
 // isBool reports whether the expression e has a boolean type (one that maps
 // to Go's bool).
 func (l *lowerer) isBool(e *tsast.Node) bool {
+	if l.staleRef(e) != nil {
+		return false // it may be undefined, or anything else
+	}
 	r, err := l.m.ValueOf(l.typeAt(e))
 	return err == nil && r.Kind() == typemap.KindBool
 }
@@ -198,7 +201,11 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 	// right delivers the rest of the chain, which is evaluated only if the
 	// first operand does not decide.
 	right := func() []ast.Stmt { return l.deliverChain(n, or, operands[1:], s) }
-	left := l.expr(first)
+	left := l.open(first)
+	falsy := left.stale // the values that left may have where it is falsy
+	if or {
+		left.stale = left.stale.without()
+	}
 	if left.x == nil {
 		// The literal undefined or null: falsy.
 		if or {
@@ -225,7 +232,7 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 		// truthy> { deliver v }.
 		v, ok := l.scope.Fresh("v"), l.scope.Fresh("ok")
 		stmt.Init = &ast.AssignStmt{Lhs: []ast.Expr{ident(v), ident(ok)}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(left.x, "Get")}}
-		decided = value{x: ident(v), rep: left.rep.Elem(), pure: true}
+		decided = value{x: ident(v), rep: left.rep.Elem(), pure: true, stale: left.stale}
 		stmt.Cond = binary(ident(ok), token.LAND, l.truthy(decided, first, false))
 		then := l.deliverValue(decided, s, first)
 		stmt.Body = &ast.BlockStmt{List: then}
@@ -235,10 +242,13 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 		// Evaluate the left operand once: if v := a; <v is truthy>.
 		v := l.scope.Fresh("v")
 		stmt.Init = assignStmt(ident(v), token.DEFINE, l.typed(left, left.rep, first))
-		left = value{x: ident(v), rep: left.rep, pure: true}
+		left = value{x: ident(v), rep: left.rep, pure: true, stale: left.stale}
 		decided = left
 	}
-	if !or && left.rep.IsReference() && !s.rep.IsZero() && !s.rep.IsReference() {
+	if !or && falsy != nil && s.kind != sinkDiscard && present(left.rep).IsReference() {
+		// A falsy object: null or undefined, which the result may not hold.
+		decided = l.staleAbsent(left, s.rep, first)
+	} else if !or && left.rep.IsReference() && !s.rep.IsZero() && !s.rep.IsReference() {
 		// A falsy array or function is its absent value (nil): null or
 		// undefined.
 		absent := left.rep.Absent()
@@ -246,8 +256,7 @@ func (l *lowerer) deliverChain(n *tsast.Node, or bool, operands []*tsast.Node, s
 			absent = typemap.Undefined
 		}
 		decided = value{rep: absent, pure: true}
-	}
-	if !or && left.rep.Kind() == typemap.KindNullish && left.rep.Elem().IsReference() && s.rep.Kind() == typemap.KindNullish && !s.rep.Equal(left.rep) {
+	} else if !or && left.rep.Kind() == typemap.KindNullish && left.rep.Elem().IsReference() && s.rep.Kind() == typemap.KindNullish && !s.rep.Equal(left.rep) {
 		// A falsy array or function that may be null or undefined is
 		// whichever it is: rt.AbsentAs[U](v).
 		decided = value{x: rtGenericCall("AbsentAs", l.goType(s.rep.Elem(), first), left.x), rep: s.rep, pure: true}

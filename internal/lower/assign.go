@@ -117,6 +117,7 @@ func (l *lowerer) elementTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) 
 	t := &target{node: n, rep: arr.rep.Elem()}
 	t.array = reuse(arr, e.Expression, "a")
 	t.index = reuse(idx, e.ArgumentExpression, "i")
+	pre = append(pre, l.checkTarget(t, arr, idx, n)...)
 	return t, pre, true
 }
 
@@ -180,13 +181,18 @@ func (l *lowerer) numberIndexOperands(arr, index *tsast.Node) []value {
 		if i == 0 {
 			return l.expr(x)
 		}
-		return l.convert(l.expr(x), typemap.Float64, x)
+		return l.slot(x, typemap.Float64)
 	})
 }
 
 // load reads the current value of t, as narrowed by the checker at the
-// target (Rule 0): a compound assignment or ++ reads before it writes.
+// target (Rule 0): a compound assignment or ++ reads before it writes. A
+// stale read (see stale.go) gives the declared representation, marked.
 func (l *lowerer) load(t *target) value {
+	return l.staleLoad(t.node, func() value { return l.loadTarget(t) })
+}
+
+func (l *lowerer) loadTarget(t *target) value {
 	switch {
 	case t.isElement():
 		return l.narrowElement(t.node, methodCall(t.array, "Get", t.index), t.rep)
@@ -210,8 +216,23 @@ func (l *lowerer) assignStmts(n *tsast.Node) []ast.Stmt {
 // type the checker gives the expression (Rule 0): (s ??= "x") is a string
 // even if s is a string | undefined.
 func (l *lowerer) assignExpr(n *tsast.Node) value {
+	v := l.assignValue(n)
+	if v.stale != nil {
+		return l.convert(v, l.valueRepOf(l.typeAt(n), n), n)
+	}
+	return v
+}
+
+// assignValue is assignExpr, but where the assigned value is a stale read,
+// whose type excludes values that it may have, gives it as open does.
+func (l *lowerer) assignValue(n *tsast.Node) value {
 	defer l.enter()()
+	stale := l.assignedStale(n)
 	stmts, result := l.assign(n, true)
+	if stale != nil {
+		ret := at(l, &ast.ReturnStmt{Results: []ast.Expr{result.x}}, n)
+		return value{x: iife(l.goType(result.rep, n), append(stmts, ret)...), rep: result.rep, stale: stale}
+	}
 	// The type is the right-hand side's own, which may have no
 	// representation where the target's has one (t = u = [null], a [string |
 	// null]): the value then keeps the target's.
@@ -231,6 +252,11 @@ func (l *lowerer) assign(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	b := n.AsBinaryExpression()
 	op := b.OperatorToken.Kind
 	lhs, rhs := skipParens(b.Left), b.Right
+	if op == tsast.KindEqualsToken {
+		if stmts, v, ok := l.staleAssign(n, lhs, rhs, asValue); ok {
+			return stmts, v
+		}
+	}
 	if isDictAccess(l.c, lhs) {
 		return l.assignDict(n, op, lhs, rhs, asValue)
 	}
@@ -298,7 +324,7 @@ func (l *lowerer) assignVariable(n *tsast.Node, op tsast.Kind, t *target, rhs *t
 			// x = c ? a : b: if c { x = a } else { x = b }; x = a || b likewise.
 			return l.deliver(rhs, sink{kind: sinkStore, rep: t.rep, name: t.name}), value{}
 		}
-		v := l.convert(l.expr(rhs), t.rep, rhs)
+		v := l.slot(rhs, t.rep)
 		x := v.x
 		if t.tdz != "" {
 			// JavaScript checks the variable after evaluating the
@@ -315,7 +341,7 @@ func (l *lowerer) assignVariable(n *tsast.Node, op tsast.Kind, t *target, rhs *t
 		if tok, ok := goOp[op]; ok {
 			// x += y, x -= y, x /= y. (x *= y is x = float64(x * y):
 			// see arith.)
-			y := l.convert(l.expr(rhs), typemap.Float64, rhs)
+			y := l.operandOf(op, rhs)
 			s := assignStmt(ident(t.name), tok+token.ADD_ASSIGN-token.ADD, y.x)
 			return []ast.Stmt{at(l, s, n)}, value{x: ident(t.name), rep: t.rep}
 		}
@@ -354,9 +380,9 @@ func (l *lowerer) assignElement(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.No
 				elem = v.rep.Elem()
 				return v
 			case 1:
-				return l.convert(l.expr(x), typemap.Float64, x)
+				return l.slot(x, typemap.Float64)
 			}
-			return l.convert(l.expr(x), elem, x)
+			return l.slot(x, elem)
 		})
 		s := &ast.ExprStmt{X: methodCall(vals[0].x, "Set", vals[1].x, vals[2].x)}
 		return []ast.Stmt{at(l, s, n)}, value{}
@@ -374,7 +400,7 @@ func (l *lowerer) assignElementTarget(n *tsast.Node, op tsast.Kind, lhs, rhs *ts
 	}
 	var v value
 	if op == tsast.KindEqualsToken {
-		v = l.convert(l.expr(rhs), t.rep, rhs)
+		v = l.slot(rhs, t.rep)
 	} else {
 		v = l.convert(l.combine(op, l.load(t), rhs), t.rep, n)
 	}
@@ -419,7 +445,7 @@ func (l *lowerer) assignProperty(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 				}
 				return v
 			}
-			return l.convert(l.expr(x), f.Rep, x)
+			return l.slot(x, f.Rep)
 		})
 		s := assignStmt(&ast.SelectorExpr{X: operand(vals[0].x, precPrimary), Sel: ident(f.GoName)}, token.ASSIGN, l.typed(vals[1], f.Rep, rhs))
 		return []ast.Stmt{at(l, s, n)}, value{}
@@ -432,10 +458,10 @@ func (l *lowerer) assignProperty(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 	var v value
 	switch {
 	case op == tsast.KindEqualsToken:
-		v = l.convert(l.expr(rhs), t.rep, rhs)
+		v = l.slot(rhs, t.rep)
 	case !heapWritten && t.rep.Kind() == typemap.KindFloat64 && op != tsast.KindAsteriskEqualsToken && goOp[op] != 0:
 		// o.P += y, o.P -= y, o.P /= y.
-		y := l.convert(l.expr(rhs), typemap.Float64, rhs)
+		y := l.operandOf(op, rhs)
 		s := assignStmt(t.lhs(), goOp[op]+token.ADD_ASSIGN-token.ADD, y.x)
 		return l.propertyResult(n, t, append(pre, at(l, s, n)), asValue)
 	case !heapWritten && t.rep.Kind() == typemap.KindString && op == tsast.KindPlusEqualsToken:
@@ -479,6 +505,9 @@ func (l *lowerer) propertyResult(n *tsast.Node, t *target, stmts []ast.Stmt, asV
 // concatenation for += on a string, else arithmetic (bitwise operators
 // included).
 func (l *lowerer) combine(op tsast.Kind, cur value, rhs *tsast.Node) value {
+	if cur.stale != nil {
+		return l.staleCombine(op, cur, rhs)
+	}
 	switch cur.rep.Kind() {
 	case typemap.KindString:
 		if op != tsast.KindPlusEqualsToken {
@@ -486,8 +515,7 @@ func (l *lowerer) combine(op tsast.Kind, cur value, rhs *tsast.Node) value {
 		}
 		return l.concatValues(&cur, l.concatParts(rhs, nil))
 	case typemap.KindFloat64:
-		y := l.convert(l.expr(rhs), typemap.Float64, rhs)
-		return l.arith(op, cur, y)
+		return l.arith(op, cur, l.operandOf(op, rhs))
 	}
 	l.internal(rhs, "the operator %v on a value of representation %s", op, cur.rep)
 	return bad(cur.rep)
@@ -560,7 +588,7 @@ func (l *lowerer) inc(n *tsast.Node, asValue bool) ([]ast.Stmt, value) {
 	}
 
 	// Any other target: load, add or subtract one, store.
-	cur := l.convert(l.load(t), typemap.Float64, operand)
+	cur := l.numeric(l.load(t), operand)
 	var result value
 	if asValue && postfix {
 		old := l.scope.Fresh("old")

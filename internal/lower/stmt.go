@@ -213,7 +213,7 @@ func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 		}
 		if ahead {
 			if init != nil {
-				v := l.convert(l.expr(init), rep, init)
+				v := l.slot(init, rep)
 				out = append(out, at(l, assignStmt(ident(name), token.ASSIGN, v.x), d))
 			}
 			out = append(out, initialized...)
@@ -223,7 +223,7 @@ func (l *lowerer) varStmt(n *tsast.Node) []ast.Stmt {
 		if init == nil {
 			s = varDecl(name, l.goType(rep, d), nil)
 		} else {
-			v := l.convert(l.expr(init), rep, init)
+			v := l.slot(init, rep)
 			switch {
 			case v.k != nil:
 				s = varDecl(name, l.goType(rep, d), v.x)
@@ -293,7 +293,7 @@ func (l *lowerer) forStmt(n *tsast.Node) []ast.Stmt {
 				rep := l.declaredRep(sym, d)
 				var x ast.Expr
 				if e := d.Initializer(); e != nil {
-					v := l.convert(l.expr(e), rep, e)
+					v := l.slot(e, rep)
 					x = l.typed(v, rep, d)
 				} else {
 					x = l.zero(rep, d)
@@ -633,7 +633,7 @@ func (l *lowerer) returnStmt(n *tsast.Node) []ast.Stmt {
 	if l.branches(e) {
 		return l.deliver(e, sink{kind: sinkReturn, rep: r})
 	}
-	v := l.expr(e)
+	v := l.open(e)
 	if v.never {
 		// return f(), f never returning: f() and the panic Go requires.
 		return l.neverStmts(v, e)
@@ -674,7 +674,7 @@ func (l *lowerer) exprStmt(e *tsast.Node) []ast.Stmt {
 		tsast.KindTrueKeyword, tsast.KindFalseKeyword:
 		return nil
 	}
-	return l.discard(l.expr(e), e)
+	return l.discard(l.raw(e), e)
 }
 
 // discard returns the statements that evaluate v, the lowered expression e,

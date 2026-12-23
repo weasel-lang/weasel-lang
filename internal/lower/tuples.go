@@ -206,7 +206,7 @@ func (l *lowerer) tupleLiteral(n *tsast.Node, rep typemap.Rep) value {
 		return bad(rep)
 	}
 	vals := l.operands(elems, func(i int, e *tsast.Node) value {
-		return l.convert(l.expr(e), fields[i].Rep, e)
+		return l.slot(e, fields[i].Rep)
 	})
 	args := make([]ast.Expr, len(vals))
 	for i, v := range vals {
@@ -234,6 +234,11 @@ func (l *lowerer) destructureTuple(p *pattern, src value) []ast.Stmt {
 	reads := make([]value, len(fields))
 	for i, f := range fields {
 		reads[i] = value{x: &ast.SelectorExpr{X: operand(src.x, precPrimary), Sel: ident(f.GoName)}, rep: f.Rep, pure: true}
+	}
+	for i, e := range p.elems {
+		if i < len(reads) && !e.hole && !e.rest {
+			reads[i].stale = l.staleElem(e.node)
+		}
 	}
 	return l.destructureFields(p, reads)
 }

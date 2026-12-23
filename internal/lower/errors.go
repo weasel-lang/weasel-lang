@@ -35,8 +35,8 @@ var errorConstructors = map[string]string{"Error": "NewError", "TypeError": "New
 // narrowed, of type unknown, is rethrown as the Go any it is.
 func (l *lowerer) throwStmt(n *tsast.Node) ast.Stmt {
 	e := n.Expression()
-	v := l.expr(e)
-	if v.rep.Kind() != typemap.KindUnknown {
+	v := l.open(e)
+	if v.rep.Kind() != typemap.KindUnknown || v.stale != nil {
 		v = l.convert(v, typemap.Error, e)
 	}
 	return &ast.ExprStmt{X: rtCall("Throw", v.x)}
@@ -63,7 +63,7 @@ func (l *lowerer) instanceOf(n *tsast.Node) value {
 		l.internal(n, "unexpected right operand of 'instanceof'")
 		return bad(typemap.Bool)
 	}
-	v := l.expr(b.Left)
+	v := l.raw(b.Left)
 	if v.rep.Kind() == typemap.KindNullish || isErrorClass(v.rep) {
 		v = l.errorRef(v, b.Left)
 	}
@@ -98,7 +98,7 @@ func (l *lowerer) newError(n *tsast.Node) value {
 		l.internal(n, "'new %s' with %d arguments", name, len(args))
 		return bad(typemap.Error)
 	}
-	m := l.expr(args[0])
+	m := l.errorMessage(args[0])
 	switch {
 	case m.rep.Kind() == typemap.KindString:
 		return value{x: rtCall(fn, m.x), rep: typemap.Error}
@@ -125,7 +125,7 @@ func (l *lowerer) errorMember(n *tsast.Node) (value, bool) {
 	if err != nil || r.Kind() != typemap.KindError {
 		return value{}, false
 	}
-	v := l.convert(l.expr(n.Expression()), typemap.Error, n.Expression())
+	v := l.slot(n.Expression(), typemap.Error)
 	return value{x: &ast.SelectorExpr{X: operand(v.x, precPrimary), Sel: ident(field)}, rep: typemap.String}, true
 }
 

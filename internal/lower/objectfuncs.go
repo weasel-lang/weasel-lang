@@ -133,6 +133,9 @@ func (l *lowerer) fromEntries(n *tsast.Node) value {
 		// has kept those that a later one may change.
 		vals := l.operands(nodes, func(i int, e *tsast.Node) value {
 			if i%2 == 0 {
+				if l.staleRef(e) != nil {
+					return l.stringFrom(l.open(e), e)
+				}
 				return l.expr(e)
 			}
 			return l.collectionValue(e, elem)

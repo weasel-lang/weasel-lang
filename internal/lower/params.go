@@ -121,7 +121,7 @@ func (l *lowerer) defaultParam(p *tsast.Node, rep typemap.Rep, ok *string) (stri
 	switch {
 	case isOpt && local.Equal(rep.Elem()) && isLiteral(init):
 		// b := b_.ValueOr(2)
-		v := l.convert(l.expr(init), local, init)
+		v := l.slot(init, local)
 		out = append(out, at(l, assignStmt(ident(name), token.DEFINE, methodCall(ident(goName), "ValueOr", v.x)), p))
 	case isOpt && local.Equal(rep.Elem()):
 		// b, ok := b_.Get(); if !ok { b = … }
@@ -182,6 +182,9 @@ func (l *lowerer) patternParam(p *tsast.Node, rep typemap.Rep) (string, []ast.St
 // argument gets undefined (it is optional); the arguments for a rest
 // parameter, spread elements included, become a new array.
 func (l *lowerer) callFunc(n, callee *tsast.Node, args []*tsast.Node) value {
+	if v, ok := l.staleCall(n, callee, args); ok {
+		return v
+	}
 	return l.callFuncValue(n, callee, args, l.expr)
 }
 
@@ -218,12 +221,12 @@ func (l *lowerer) callFuncValue(n, callee *tsast.Node, args []*tsast.Node, lower
 			l.internal(e, "a spread argument for a parameter that is not a rest parameter")
 			return bad(params[j])
 		case j < fixed:
-			return l.convert(l.expr(e), params[j], e)
+			return l.slot(e, params[j])
 		case e.Kind == tsast.KindSpreadElement:
 			spread[i] = true
 			return l.spreadElems(e, params[fixed].Elem())
 		}
-		return l.convert(l.expr(e), params[fixed].Elem(), e)
+		return l.slot(e, params[fixed].Elem())
 	})
 	call := &ast.CallExpr{Fun: operand(vals[0].x, precPrimary)}
 	for j, p := range params[:fixed] {

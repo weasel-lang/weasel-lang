@@ -73,7 +73,7 @@ import (
 func (l *lowerer) switchStmt(n *tsast.Node) []ast.Stmt {
 	s := n.AsSwitchStatement()
 	// The value is evaluated in the enclosing scope, before the switch's.
-	tag := l.expr(s.Expression)
+	tag := l.raw(s.Expression)
 	tagless := skipParens(s.Expression).Kind == tsast.KindTrueKeyword
 
 	defer l.enter()()
@@ -169,7 +169,7 @@ func (l *lowerer) hoistClauseVariables(stmts []*tsast.Node) (pre []ast.Stmt, fla
 // earlier case of the switch has (seen) is wrapped, since Go rejects equal
 // constant cases.
 func (l *lowerer) caseExpr(e *tsast.Node, rep typemap.Rep, seen map[string]bool) ast.Expr {
-	v := l.convert(l.expr(e), rep, e)
+	v := l.slot(e, rep)
 	var key string
 	switch {
 	case v.k != nil:

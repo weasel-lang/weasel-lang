@@ -73,6 +73,9 @@ func keyNode(k *tsast.Node) (*tsast.Node, ast.Expr) {
 
 // dictKey lowers the key k of a dictionary to a Go string.
 func (l *lowerer) dictKey(k *tsast.Node) value {
+	if l.staleRef(k) != nil {
+		return l.stringFrom(l.open(k), k)
+	}
 	v := l.expr(k)
 	if r := v.rep.Kind(); r == typemap.KindFloat64 || r == typemap.KindOpt && v.rep.Elem().Kind() == typemap.KindFloat64 {
 		v = l.convert(v, typemap.Float64, k)
@@ -130,7 +133,7 @@ func (l *lowerer) dictRead(n *tsast.Node) value {
 	if !ok {
 		return bad(typemap.Float64)
 	}
-	return l.narrowElement(n, methodCall(d.x, "Get", k.x), d.rep.Elem())
+	return l.narrowElement(n, l.getAt(d, k, n), d.rep.Elem())
 }
 
 // exprOrMissing is expr for an operand that may be undefined whatever its
@@ -139,9 +142,17 @@ func (l *lowerer) dictRead(n *tsast.Node) value {
 // that console.log(d[k]) or d[k] === undefined after it must not rely on
 // the conclusion, as dictRead does: the read keeps undefined.
 func (l *lowerer) exprOrMissing(e *tsast.Node) value {
+	if l.staleRef(e) != nil {
+		return l.raw(e)
+	}
 	n := skipParens(e)
-	if _, bound := l.bound[n]; bound || !isDictAccess(l.c, n) || isChainLink(n) {
-		return l.expr(e)
+	if _, bound := l.bound[n]; bound || !isDictAccess(l.c, n) || isChainLink(n) || l.typeAt(n).Kind() == tsc.KindNever {
+		v := l.expr(e)
+		if v.never {
+			// Code that never runs, which Go still wants a value of.
+			return l.convert(v, typemap.MixedOf(0), e)
+		}
+		return v
 	}
 	t := l.typeAt(n)
 	want := l.valueRepOf(t, n)
@@ -152,10 +163,10 @@ func (l *lowerer) exprOrMissing(e *tsast.Node) value {
 	if !ok {
 		return bad(typemap.Float64)
 	}
-	if full, x := fullRead(methodCall(d.x, "Get", k.x), d.rep.Elem()); want.WithUndefined().Equal(full) {
+	if full, x := fullRead(l.getAt(d, k, n), d.rep.Elem()); want.WithUndefined().Equal(full) {
 		return value{x: x, rep: full}
 	}
-	return l.narrowElement(n, methodCall(d.x, "Get", k.x), d.rep.Elem())
+	return l.narrowElement(n, l.getAt(d, k, n), d.rep.Elem())
 }
 
 // dictTarget is elementTarget for a property of a dictionary: it evaluates
@@ -185,6 +196,7 @@ func (l *lowerer) dictTarget(n, rhs *tsast.Node) (*target, []ast.Stmt, bool) {
 	if node, _ := dictKeyNode(n); node != nil {
 		t.index = reuse(k, node, "k")
 	}
+	pre = append(pre, l.checkTarget(t, d, k, n)...)
 	return t, pre, true
 }
 
@@ -207,7 +219,7 @@ func (l *lowerer) assignDict(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.Node,
 // dictValue lowers e, a value stored in a dictionary, converted to the
 // representation elem of its values.
 func (l *lowerer) dictValue(e *tsast.Node, elem typemap.Rep) value {
-	return l.convert(l.expr(e), elem, e)
+	return l.slot(e, elem)
 }
 
 // dictNullishAssign lowers d[k] ??= v:
@@ -266,6 +278,9 @@ func (l *lowerer) inDict(n *tsast.Node) value {
 		}
 		return l.expr(e)
 	})
+	if d := vals[1]; d.at != nil {
+		return l.staleIn(vals[0], d)
+	}
 	if isIdent(vals[0].x) && isIdent(vals[1].x) {
 		return value{x: methodCall(vals[1].x, "Has", vals[0].x), rep: typemap.Bool}
 	}
@@ -276,6 +291,9 @@ func (l *lowerer) inDict(n *tsast.Node) value {
 // deleteExpr lowers delete d[k] and delete d.name to d.Delete(k), whose
 // value is always true.
 func (l *lowerer) deleteExpr(n *tsast.Node) value {
+	if v, ok := l.staleDelete(n); ok {
+		return v
+	}
 	d, k, _, ok := l.dictOperands(skipParens(n.Expression()), nil, nil)
 	if !ok {
 		return bad(typemap.Bool)
@@ -292,7 +310,7 @@ func (l *lowerer) forInStmt(n *tsast.Node) ast.Stmt {
 		l.internal(f.Initializer, "for…in with %d declarations", len(decls))
 		return &ast.EmptyStmt{}
 	}
-	dict := l.expr(f.Expression)
+	dict := l.maybeAbsent(f.Expression)
 	if k := dict.rep.Kind(); k == typemap.KindNullish || k == typemap.KindOpt {
 		// The loop does nothing for null and undefined, nor does ForIn for nil.
 		dict = value{x: methodCall(dict.x, "ValueOr", ident("nil")), rep: dict.rep.Elem()}
@@ -397,7 +415,7 @@ func (l *lowerer) dictLiteral(n *tsast.Node, rep typemap.Rep) value {
 // the representation elem, to a Go slice of its entries: none if it is null
 // or undefined.
 func (l *lowerer) dictSpread(e *tsast.Node, elem typemap.Rep) value {
-	v := l.expr(e)
+	v := l.maybeAbsent(e)
 	if v.rep.Kind() == typemap.KindNullish {
 		v = value{x: methodCall(v.x, "ValueOr", ident("nil")), rep: v.rep.Elem()}
 	}

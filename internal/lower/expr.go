@@ -17,6 +17,9 @@ func (l *lowerer) expr(n *tsast.Node) value {
 	if v, ok := l.bound[n]; ok {
 		return v // the receiver of a '?.' (see chain.go)
 	}
+	if r := l.staleRef(n); r == n && r != nil {
+		return l.staleExpr(n)
+	}
 	if isChainLink(n) && !l.chains[chainTop(n)] {
 		return l.optionalChain(n)
 	}
@@ -55,9 +58,13 @@ func (l *lowerer) expr(n *tsast.Node) value {
 			v.never = true
 		}
 		return v
-	case tsast.KindPropertyAccessExpression:
-		return l.property(n)
-	case tsast.KindElementAccessExpression:
+	case tsast.KindPropertyAccessExpression, tsast.KindElementAccessExpression:
+		if l.typeAt(n).Kind() == tsc.KindNever {
+			return l.neverValue() // as a variable narrowed to never: see referenceTo
+		}
+		if n.Kind == tsast.KindPropertyAccessExpression {
+			return l.property(n)
+		}
 		return l.elementRead(n)
 	case tsast.KindArrayLiteralExpression:
 		return l.arrayLiteral(n)
@@ -213,6 +220,9 @@ func (l *lowerer) convertNarrowed(v value, narrowed typemap.Rep, n *tsast.Node) 
 // convert converts v to the representation of the slot it flows into: a
 // variable, parameter, result, element or operand of representation to.
 func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
+	if v.stale != nil {
+		return l.fit(v, to, node)
+	}
 	if v.rep.Equal(to) {
 		return v
 	}
@@ -420,12 +430,19 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 		}
 		fallthrough
 	case tsast.KindMinusToken, tsast.KindAsteriskToken, tsast.KindSlashToken, tsast.KindPercentToken, tsast.KindAsteriskAsteriskToken:
-		vs := l.numberOperands(b.Left, b.Right)
+		lower := l.number
+		if op == tsast.KindPlusToken {
+			lower = l.addend
+		}
+		vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value { return lower(e) })
 		return l.arith(op, vs[0], vs[1])
 	case tsast.KindLessThanToken, tsast.KindLessThanEqualsToken, tsast.KindGreaterThanToken, tsast.KindGreaterThanEqualsToken:
+		if v, ok := l.staleCompare(op, b.Left, b.Right); ok {
+			return v
+		}
 		if l.baseKind(b.Left) == tsc.KindString {
 			vs := l.operands([]*tsast.Node{b.Left, b.Right}, func(_ int, e *tsast.Node) value {
-				return l.convert(l.expr(e), typemap.String, e)
+				return l.slot(e, typemap.String)
 			})
 			return stringCompare(vs[0], goOp[op], vs[1])
 		}
@@ -453,9 +470,7 @@ func (l *lowerer) binaryExpr(n *tsast.Node) value {
 
 // numberOperands lowers the operands of an operator on numbers.
 func (l *lowerer) numberOperands(nodes ...*tsast.Node) []value {
-	return l.operands(nodes, func(_ int, e *tsast.Node) value {
-		return l.convert(l.expr(e), typemap.Float64, e)
-	})
+	return l.operands(nodes, func(_ int, e *tsast.Node) value { return l.number(e) })
 }
 
 // arith returns the arithmetic operation op (a binary operator or compound
@@ -736,11 +751,11 @@ func (l *lowerer) prefix(n *tsast.Node) value {
 		}
 		return value{x: l.truthy(l.exprOrMissing(u.Operand), u.Operand, true), rep: typemap.Bool}
 	case tsast.KindPlusToken:
-		return l.convert(l.expr(u.Operand), typemap.Float64, u.Operand)
+		return l.number(u.Operand)
 	case tsast.KindMinusToken:
-		return l.negate(l.convert(l.expr(u.Operand), typemap.Float64, u.Operand))
+		return l.negate(l.number(u.Operand))
 	case tsast.KindTildeToken:
-		v := l.convert(l.expr(u.Operand), typemap.Float64, u.Operand)
+		v := l.number(u.Operand)
 		return value{x: &ast.CallExpr{Fun: ident("float64"), Args: []ast.Expr{unary(token.XOR, rtCall("ToInt32", v.x))}}, rep: typemap.Float64}
 	case tsast.KindPlusPlusToken, tsast.KindMinusMinusToken:
 		return l.incExpr(n)
@@ -775,6 +790,10 @@ func (l *lowerer) negate(v value) value {
 type concatPart struct {
 	node *tsast.Node
 	text string
+	// strict reports that nothing but the part makes the '+' that it is an
+	// operand of a concatenation, so that a stale read there is a slot of
+	// type string: s + 1 is a sum if s is a number after all.
+	strict bool
 }
 
 // concat lowers a string concatenation ('+' with a string operand, flattened
@@ -805,7 +824,19 @@ func (l *lowerer) concatParts(n *tsast.Node, parts []concatPart) []concatPart {
 	case e.Kind == tsast.KindBinaryExpression && e.AsBinaryExpression().OperatorToken.Kind == tsast.KindPlusToken &&
 		l.baseKind(e) == tsc.KindString:
 		b := e.AsBinaryExpression()
-		return l.concatParts(b.Right, l.concatParts(b.Left, parts))
+		at := len(parts)
+		parts = l.concatParts(b.Left, parts)
+		if l.isString(b.Left) || l.isString(b.Right) {
+			return l.concatParts(b.Right, parts)
+		}
+		if l.baseKind(b.Left) == tsc.KindString {
+			parts[at].strict = true
+			return l.concatParts(b.Right, parts)
+		}
+		at = len(parts)
+		parts = l.concatParts(b.Right, parts)
+		parts[at].strict = true
+		return parts
 	case e.Kind == tsast.KindStringLiteral || e.Kind == tsast.KindNoSubstitutionTemplateLiteral:
 		return append(parts, concatPart{text: e.Text()})
 	}
@@ -816,12 +847,18 @@ func (l *lowerer) concatParts(n *tsast.Node, parts []concatPart) []concatPart {
 // lowered string evaluated before the parts, as the target of +=) and parts.
 func (l *lowerer) concatValues(first *value, parts []concatPart) value {
 	var nodes []*tsast.Node
+	var strict []bool
 	for _, p := range parts {
 		if p.node != nil {
-			nodes = append(nodes, p.node)
+			nodes, strict = append(nodes, p.node), append(strict, p.strict)
 		}
 	}
-	vals := l.operands(nodes, func(_ int, e *tsast.Node) value { return l.toString(e) })
+	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
+		if strict[i] {
+			return l.slot(e, typemap.String)
+		}
+		return l.toString(e)
+	})
 
 	var args []ast.Expr
 	if first != nil {
@@ -864,6 +901,9 @@ func (l *lowerer) concatValues(first *value, parts []concatPart) value {
 // converts it to a string as JavaScript's ToString does (an error with
 // Error.prototype.toString, which rt.Error.String is).
 func (l *lowerer) toString(e *tsast.Node) value {
+	if l.staleRef(e) != nil {
+		return l.stringFrom(l.open(e), e)
+	}
 	v := l.expr(e)
 	if v.never {
 		// A value of type never: code that never runs.
@@ -899,6 +939,9 @@ func (l *lowerer) toString(e *tsast.Node) value {
 func (l *lowerer) call(n *tsast.Node) value {
 	callee := skipParens(n.Expression())
 	args := n.Arguments()
+	if v, ok := l.staleMethod(n, callee, args); ok {
+		return v
+	}
 	if v, ok := l.numberLibraryCall(n, callee, args); ok {
 		return v
 	}
@@ -1025,6 +1068,9 @@ func (l *lowerer) isConsole(n *tsast.Node) bool {
 // Number (see libraryConstant), and the message and name of an error (see
 // errorMember).
 func (l *lowerer) property(n *tsast.Node) value {
+	if done := l.bindStaleUnion(n); done != nil {
+		defer done()
+	}
 	if isDictAccess(l.c, n) {
 		return l.dictRead(n)
 	}
@@ -1080,14 +1126,14 @@ func (l *lowerer) elementRead(n *tsast.Node) value {
 		if i == 0 {
 			return l.expr(x)
 		}
-		return l.convert(l.expr(x), typemap.Float64, x)
+		return l.index(x)
 	})
 	recv, idx := vals[0], vals[1]
 	if recv.rep.Kind() != typemap.KindArray {
 		l.internal(n, "indexing a value of representation %s", recv.rep)
 		return bad(typemap.Float64)
 	}
-	return l.narrowElement(n, methodCall(recv.x, "Get", idx.x), recv.rep.Elem())
+	return l.narrowElement(n, l.getAt(recv, idx, n), recv.rep.Elem())
 }
 
 // narrowElement converts raw, the rt.Opt[elem] that reading the element n
@@ -1099,6 +1145,10 @@ func (l *lowerer) elementRead(n *tsast.Node) value {
 // null reads as an rt.Nullish while the read may also be undefined (see
 // fullRead), converted per Rule 0 where the checker has narrowed it.
 func (l *lowerer) narrowElement(n *tsast.Node, raw ast.Expr, elem typemap.Rep) value {
+	if l.unnarrowed[n] {
+		full, x := fullRead(raw, elem)
+		return value{x: x, rep: full}
+	}
 	opt := typemap.OptOf(elem)
 	t := l.typeAt(n)
 	want := l.valueRepOf(t, n)
@@ -1195,7 +1245,7 @@ func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 	}
 	elem := rep.Elem()
 	vals, spread := l.literalElems(n, elem, func(e *tsast.Node, elem typemap.Rep) value {
-		return l.convert(l.expr(e), elem, e)
+		return l.slot(e, elem)
 	})
 	args, ellipsis := l.elements(vals, spread, l.goType(elem, n), nil)
 	return value{x: newArray(l.goType(elem, n), args, ellipsis), rep: rep}

@@ -59,6 +59,11 @@ func newLowerer(p *tsc.Program, file *tsast.SourceFile) *lowerer {
 		tdz:    map[tsc.Symbol]string{},
 
 		noReturn: map[ast.Stmt]bool{},
+
+		chains:     map[*tsast.Node]bool{},
+		present:    map[*tsast.Node]bool{},
+		bound:      map[*tsast.Node]value{},
+		unnarrowed: map[*tsast.Node]bool{},
 	}
 }
 
@@ -105,10 +110,12 @@ type lowerer struct {
 	chains  map[*tsast.Node]bool
 	bound   map[*tsast.Node]value
 	present map[*tsast.Node]bool
-	// unnarrowed holds the receivers of '?.' that are lowered with their
-	// declared types rather than the checker's narrowed ones (see
-	// narrowedPresent).
+	// unnarrowed holds the references that are lowered with their declared
+	// types rather than the checker's narrowed ones: receivers of '?.' (see
+	// narrowedPresent) and stale reads (see open).
 	unnarrowed map[*tsast.Node]bool
+	// st holds the reads whose narrowing cannot be trusted (see stale.go).
+	st *staleness
 	// expected holds the representation that an array literal is built in,
 	// where its contextual type does not say (see expectLiteral).
 	expected map[*tsast.Node]typemap.Rep
@@ -173,6 +180,14 @@ type value struct {
 	// never: it does not return, and has no Go value (rep is Void). See
 	// neverStmt and convert.
 	never bool
+	// stale is not nil if x is a stale read in its declared representation:
+	// it describes the values that the type of the read excludes. Only code
+	// that handles them may use x other than through convert (see fit).
+	stale *staleValue
+	// at is not nil if x, the object of an element access, is a stale read
+	// that may be absent, whose TypeError names the key: at is the read in
+	// its declared representation (see checkedAt).
+	at *value
 }
 
 // --- Diagnostics ---
@@ -503,6 +518,11 @@ func (l *lowerer) implicitReturn(list []ast.Stmt, fn *tsast.Node) []ast.Stmt {
 	case r.IsReference() && r.Absent().Kind() != typemap.KindNull:
 		s = &ast.ReturnStmt{Results: []ast.Expr{ident("nil")}}
 	default:
+		if l.st.doubtful() {
+			// The checker may be wrong: a value that no case of a switch
+			// has gets here.
+			list = append(list, at(l, &ast.ExprStmt{X: rtCall("Unreachable")}, end))
+		}
 		s = &ast.ExprStmt{X: &ast.CallExpr{Fun: ident("panic"), Args: []ast.Expr{strLit("unreachable")}}}
 	}
 	return append(list, at(l, s, end))

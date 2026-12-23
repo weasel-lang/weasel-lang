@@ -191,7 +191,7 @@ func (l *lowerer) returnFromTry(n *tsast.Node) []ast.Stmt {
 	case l.branches(e):
 		out = l.deliver(e, sink{kind: sinkStore, rep: r, name: l.fn.retVar})
 	default:
-		v := l.expr(e)
+		v := l.open(e)
 		if v.never {
 			// return f(), f never returning: f() and the panic Go requires.
 			return l.neverStmts(v, e)

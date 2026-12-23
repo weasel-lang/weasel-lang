@@ -57,6 +57,9 @@ type spreadPart struct {
 	expr    *tsast.Node
 	src     value
 	exclude []string
+	// required reports that the new object needs the source's properties,
+	// so that a stale source may not be absent (see requireSources).
+	required bool
 }
 
 // spreadLiteral lowers an object literal with spread assignments (see the
@@ -94,6 +97,7 @@ func hasSpreadAssignment(n *tsast.Node) bool {
 func (l *lowerer) newObject(n *tsast.Node, rep typemap.Rep, parts []objectPart) value {
 	shape := rep.Shape()
 	ordered := shape.Ordered()
+	l.requireSources(shape, parts)
 	// overwritten[i] holds the fields that a part after part i writes
 	// unconditionally.
 	overwritten := make([]map[string]bool, len(parts))
@@ -133,10 +137,10 @@ func (l *lowerer) newObject(n *tsast.Node, rep typemap.Rep, parts []objectPart) 
 			var e *tsast.Node
 			if p.Kind == tsast.KindShorthandPropertyAssignment {
 				e = p.Name()
-				v = l.referenceTo(l.c.ShorthandAssignmentValueSymbol(p), e)
+				v = l.shorthand(p)
 			} else {
 				e = p.Initializer()
-				v = l.expr(e)
+				v = l.open(e)
 			}
 			v = l.convert(v, f.Rep, e)
 			stmts = append(stmts, at(l, assignStmt(field(f), token.ASSIGN, l.typed(v, f.Rep, e)), p))
@@ -167,6 +171,9 @@ func (l *lowerer) partWrites(part objectPart) []string {
 	if sp.expr != nil {
 		var err error
 		if r, err = l.m.ValueOf(l.typeAt(sp.expr)); err != nil {
+			return nil
+		}
+		if ref := l.staleRef(sp.expr); ref != nil && l.staleValues(ref).absent() && !sp.required {
 			return nil
 		}
 	}
@@ -200,7 +207,11 @@ func (l *lowerer) copySpread(sp *spreadPart, obj value, later map[string]bool) (
 	var stmts []ast.Stmt
 	src := sp.src
 	if sp.expr != nil {
-		src = l.expr(sp.expr)
+		if sp.required {
+			src = l.slot(sp.expr, l.valueRepOf(l.typeAt(sp.expr), sp.expr))
+		} else {
+			src = l.maybeAbsent(sp.expr)
+		}
 		if !(src.pure && isSelectorChain(src.x)) {
 			tmp := l.scope.Fresh("s")
 			stmts = append(stmts, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(src, src.rep, sp.expr)), sp.expr))

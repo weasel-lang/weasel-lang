@@ -7,6 +7,7 @@ import (
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/bundled"
 	"github.com/microsoft/TypeScript/tsc/internal/checker"
+	"github.com/microsoft/TypeScript/tsc/internal/jsnum"
 )
 
 // Checker answers type queries about a Program's syntax tree. It wraps tsc's
@@ -552,4 +553,39 @@ func (c *Checker) IsReadonlySymbol(s Symbol) bool {
 // assigned where type target is expected, as tsc checks an assignment.
 func (c *Checker) IsTypeAssignableTo(source, target Type) bool {
 	return !source.IsZero() && !target.IsZero() && c.c.IsTypeAssignableTo(source.t, target.t)
+}
+
+// UndefinedType returns the type undefined.
+func (c *Checker) UndefinedType() Type { return Type{c.c.GetUndefinedType()} }
+
+// IsTruthy reports whether every value of the type t is truthy, and IsFalsy
+// whether every one is falsy, for a type that is not a union: an object, a
+// literal, null or undefined. Both are false for number, string and any type
+// that says nothing about it.
+func (t Type) IsTruthy() bool {
+	switch t.Kind() {
+	case KindObject, KindNonPrimitive:
+		return true
+	case KindNumberLiteral, KindStringLiteral, KindBooleanLiteral:
+		return !t.IsFalsy()
+	}
+	return false
+}
+
+// IsFalsy is described at IsTruthy.
+func (t Type) IsFalsy() bool {
+	switch t.Kind() {
+	case KindUndefined, KindNull, KindVoid:
+		return true
+	case KindNumberLiteral, KindStringLiteral, KindBooleanLiteral:
+		switch v := t.t.AsLiteralType().Value().(type) {
+		case string:
+			return v == ""
+		case bool:
+			return !v
+		case jsnum.Number:
+			return v == 0 || v != v
+		}
+	}
+	return false
 }

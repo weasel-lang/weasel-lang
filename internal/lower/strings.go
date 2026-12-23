@@ -35,9 +35,9 @@ func (l *lowerer) stringMethod(n, recv *tsast.Node, member string, args []*tsast
 	nodes := append([]*tsast.Node{recv}, args...)
 	vals := l.operands(nodes, func(i int, e *tsast.Node) value {
 		if member == "repeat" && i == 1 {
-			return l.convert(l.expr(e), typemap.Float64, e)
+			return l.slot(e, typemap.Float64)
 		}
-		return l.convert(l.expr(e), typemap.String, e)
+		return l.slot(e, typemap.String)
 	})
 	xs := make([]ast.Expr, len(vals))
 	for i, v := range vals {

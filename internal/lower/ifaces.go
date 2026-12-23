@@ -283,11 +283,11 @@ func (l *lowerer) propertyValue(p, e *tsast.Node, want typemap.Rep) value {
 	var v value
 	switch p.Kind {
 	case tsast.KindShorthandPropertyAssignment:
-		v = l.referenceTo(l.c.ShorthandAssignmentValueSymbol(p), e)
+		v = l.shorthand(p)
 	case tsast.KindMethodDeclaration:
 		v = l.methodValue(p, want)
 	default:
-		v = l.expr(e)
+		v = l.open(e)
 	}
 	return l.convert(v, want, e)
 }

@@ -61,6 +61,7 @@ func (l *lowerer) registerShapes() {
 		}
 	})
 	l.m.NameShapes(l.pkg.Fresh)
+	l.analyzeStale()
 	l.analyzeObjects()
 }
 

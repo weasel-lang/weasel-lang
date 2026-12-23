@@ -8,11 +8,12 @@
 // Types come from internal/typemap (WSL-A-0003): a variable or parameter has
 // the representation of its declared type, and each reference converts it to
 // the type the checker has narrowed it to (Rule 0), such as x.Value() for a
-// number | undefined known to be a number. Names come from internal/names,
-// declared scope by scope in source order. Every generated statement and
-// declaration records its TypeScript position (emit.Unit.Positions), from
-// which the emitter writes line directives, so that stack traces and runtime
-// traps name the TypeScript file and line.
+// number | undefined known to be a number, unless a call or an aliased write
+// may have undone the narrowing (see "Stale narrowings"). Names come from
+// internal/names, declared scope by scope in source order. Every generated
+// statement and declaration records its TypeScript position
+// (emit.Unit.Positions), from which the emitter writes line directives, so
+// that stack traces and runtime traps name the TypeScript file and line.
 //
 // # The program
 //
@@ -563,8 +564,7 @@
 // members, so that a narrower union converts to a wider one in Go.
 // Narrowing is Rule 0: a reference the checker has narrowed by the
 // discriminant (if, switch, '?:', '&&', '||'), by 'in' or by instanceof
-// converts with rt.Narrow[T](x) (a type assertion that traps if a
-// narrowing that a call invalidated is wrong) or asC(x); a switch on the
+// converts with rt.Narrow[T](x) (a type assertion) or asC(x); a switch on the
 // discriminant is a switch on its getter. An object literal written for a
 // union builds the struct of the member its type is assignable to
 // (literalMember). 'p' in x is a constant, the presence of an optional
@@ -584,8 +584,7 @@
 // constant first typed float64 (convert), and out of it by Rule 0 where the
 // checker has narrowed it, typeof x === "string" in an if, a switch
 // (typeof x), an early return, '&&', '||' or '?:', === against a member or
-// an absent value, or truthiness: rt.Unbox[string](x), which traps if a
-// narrowing that a call invalidated is wrong. The encoding describes the
+// an absent value, or truthiness: rt.Unbox[string](x). The encoding describes the
 // value, so === is Go's == on two any values (the other operand converted
 // to one: different types are unequal, NaN is unequal to itself, -0 equals
 // 0); === undefined and === null are x == nil and x == rt.Null, and
@@ -616,6 +615,24 @@
 // the program (methods, getters, setters and constructors included), and
 // any property assignment, may write, so o.p + f() is rt.Num(o.p) + f(), and
 // o.p + xs.push(v) stays o.p + xs.Push(v).
+//
+// # Stale narrowings
+//
+// The checker keeps a narrowing of a variable or a path (o.p, t[0], d.k)
+// across a call or an assignment through an alias that undoes it. A data-flow
+// analysis of each function (stale.go, WSL-T-0026) follows which members of
+// the declared type a reference may have beyond the narrowed type; a read
+// that may give one is stale, and is not converted by Rule 0 (staleread.go):
+//
+//	k + 1                     rt.AnyToNumber(rt.OptAny(k)) + 1
+//	k === undefined           !k.IsSome(), not the constant false
+//	cur.n                     rt.Need(cur, "Cannot read properties of undefined (reading 'n')").n
+//	const p: P = o.next       p := rt.Held(o.next), which traps (exit 70)
+//	const p: P = cur          rejected (WSL2010)
+//
+// Every other read is converted as if there were no analysis. Where a program
+// has stale reads, a function that the checker proves never to reach its end
+// traps there (implicitReturn), as a value may match no case of a switch.
 //
 // # Unused variables
 //

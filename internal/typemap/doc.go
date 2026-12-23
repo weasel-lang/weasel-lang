@@ -311,8 +311,9 @@
 // may be nil, and for unions ToUnion (U(x), x.self.(U) for a class of a
 // hierarchy, nil-safe variants) and FromUnion (rt.Narrow[T](x), asC(x)),
 // and for mixed unions of primitives the conversions in and out above.
-// Mapper.Conversion does the same for two checker
-// types, and Conversion.Apply builds the Go expression.
+// A read whose narrowing a call may have undone is not converted so (see
+// "Stale narrowings" in internal/lower). Mapper.Conversion does the same for
+// two checker types, and Conversion.Apply builds the Go expression.
 //
 // This package depends on the TypeScript compiler only through the
 // internal/tsc wrappers (see the dependency boundary in package tsc).

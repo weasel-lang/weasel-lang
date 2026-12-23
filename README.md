@@ -255,6 +255,28 @@ listed here, each with a test that pins weasel's output.
   the exit code are the same. Pinned by `TestErrorSubclassUnprintableFields`
   in `internal/lower`; the conformance harness reports such a program as
   `uncaught error differs`.
+- **A narrowed property or element that has changed.** TypeScript keeps
+  what a test or an assignment says about a variable or a property across a
+  call that changes it: after `if (o.v !== undefined) { f(); … }`, `o.v` is
+  still a `number`, although `f` may have set it to `undefined`. weasel
+  finds such reads. Operators, conditions, comparisons, `typeof`, templates
+  and prints use the value that is there, and a member access, a call or
+  destructuring of an absent value throws, all as in Node.js. But where the
+  value goes on as the narrower type (`const n: number = o.v`, an argument,
+  a result, an element or a property), a native variable cannot hold what
+  Node.js would pass on. A variable used so is rejected (WSL2010: copy it to
+  a `const` before the call, or test it again). A property, a tuple, array
+  or dictionary element, or an accessor is checked when the program runs,
+  and the program stops with a runtime error (exit code 70) if the value
+  does not have the narrower type. The same check guards what weasel can do
+  only through the narrower type: `+` with a value typed as a string that
+  may be a number, the falsy result of `&&` and `||`, assigning or
+  destructuring a property of a union's member and reading one that only
+  that member has, copying an absent object into an object that needs its
+  properties (`const p: P = { ...o.p }`), an argument of a library function,
+  and the end of a function whose `switch` handles every case the type has.
+  Pinned by `TestStaleNarrowing` in `internal/lower` and `TestHeld` in
+  `rtsrc/rt`.
 
 ## Usage
 

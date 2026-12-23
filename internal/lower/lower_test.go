@@ -1734,3 +1734,82 @@ o[proto] = null;
 		}
 	}
 }
+
+// TestStaleNarrowing covers the reads of a reference that a call or an alias
+// may have changed since the checker narrowed it (WSL-T-0026): exact where
+// the use can take any value, and a listed difference, pinned here, where a
+// property or an element flows into the narrower type and has lost it: exit 70
+// where Node.js goes on.
+func TestStaleNarrowing(t *testing.T) {
+	wantOutput(t, `let k: number | undefined = 1;
+function clearK(): void { k = undefined; }
+clearK();
+console.log(k + 1);
+`, "NaN\n")
+
+	const decls = `interface P { n: number }
+type U = { kind: "a"; x: number } | { kind: "b"; y: string; x: number };
+class A { x = 1; }
+class B extends A { z = 2; }
+class E1 extends Error { code = 7; }
+class Acc { get v(): number | undefined { return undefined; } set v(x: number | undefined) { } }
+interface HasV { v: number | undefined; m(): void }
+class Impl implements HasV { get v(): number | undefined { return undefined; } set v(x: number | undefined) { } m(): void { } }
+interface O { v: number | undefined; w: string | null; p: P | undefined; pn: P | null | undefined; u: U; mix: string | number; ab: A; e: Error; t: [number | undefined, P | null]; ps: P[]; d: Record<string, P>; k: "a" | "b" | "c" }
+const o: O = { v: 1, w: "w", p: { n: 1 }, pn: { n: 3 }, u: { kind: "a", x: 5 }, mix: "s", ab: new B(), e: new E1("e"), t: [1, { n: 1 }], ps: [{ n: 1 }], d: { a: { n: 1 } }, k: "a" };
+function wipe(): void { o.v = undefined; o.w = null; o.p = undefined; o.pn = null; o.u = { kind: "b", y: "z", x: 6 }; o.mix = 5; o.ab = new A(); o.e = new Error("x"); o.t[0] = undefined; o.t[1] = null; o.ps.pop(); delete o.d["a"]; o.k = "c"; }
+function take(p: P): void { console.log("got"); }
+function pick(): number { if (o.k === "c") { return 0; } wipe(); switch (o.k) { case "a": return 1; case "b": return 2; } }
+`
+	const (
+		absent      = "read of an absent value"
+		lost        = "a value narrowed by its type does not have that type"
+		unreachable = "reached code that the type checker proves unreachable (a value of type never)"
+	)
+	for _, tt := range []struct{ name, source, stdout, trap string }{
+		{"a primitive", `if (o.v !== undefined) { wipe(); console.log(o.v + 1); const y: number = o.v; console.log(y); }`, "NaN\n", absent + " (null or undefined)"},
+		{"null", `if (o.w !== null) { wipe(); const y: string = o.w; console.log(y); }`, "", absent + " (null or undefined)"},
+		{"a reference", `if (o.p) { wipe(); const y: P = o.p; console.log("not reached", y); }`, "", absent},
+		{"an argument", `if (o.p) { wipe(); take(o.p); }`, "", absent},
+		{"one absent value for another", `if (o.pn) { wipe(); const y: P | undefined = o.pn; console.log(y); }`, "", absent},
+		{"a tuple element", `if (o.t[1]) { wipe(); const y: P[] = [o.t[1]]; console.log(y); }`, "", absent},
+		{"an array element", `if (o.ps[0]) { wipe(); take(o.ps[0]); }`, "", absent},
+		{"a dictionary entry", `if (o.d["a"]) { wipe(); take(o.d["a"]); }`, "", absent},
+		{"a mixed union", `if (typeof o.mix === "string") { wipe(); console.log(o.mix, typeof o.mix); const y: string = o.mix; console.log(y); }`, "5 number\n", lost},
+		{"a subclass", `if (o.ab instanceof B) { wipe(); console.log(o.ab.z); }`, "", lost},
+		{"an error class", `if (o.e instanceof E1) { wipe(); console.log(o.e.code); }`, "", lost},
+		{"a union member", `if (o.u.kind === "a") { wipe(); console.log(o.u.kind, o.u.x); const y: { kind: "a"; x: number } = o.u; console.log(y); }`, "b 6\n", lost},
+		{"assigning through a union", `if (o.u.kind === "a") { wipe(); o.u.x = 1; }`, "", lost},
+		{"an accessor", `const c = new Acc(); c.v = 5; console.log(c.v); const y: number = c.v; console.log(y);`, "undefined\n", absent + " (null or undefined)"},
+		{"an interface's accessor", `const c: HasV = new Impl(); c.v = 5; console.log(c.v); const y: number = c.v; console.log(y);`, "undefined\n", absent + " (null or undefined)"},
+		{"a reference narrowed to never", `function fail(x: never): never { throw new Error("no"); }
+switch (o.u.kind) { case "a": wipe(); console.log(o.u.kind); if (o.u.kind !== "a") { fail(o.u); } break; case "b": break; default: fail(o.u); }`, "b\n", unreachable},
+		{"a switch without a case", `console.log(pick());`, "", unreachable},
+		{"a literal passed on", `function f(x: "a" | "b"): number { switch (x) { case "a": return 1; case "b": return 2; } }
+if (o.k !== "c") { wipe(); console.log(f(o.k)); }`, "", unreachable},
+	} {
+		stdout, stderr, code := run(t, decls+tt.source+"\n")
+		if want := "weasel: runtime error: " + tt.trap + "\n    at main.wsl.ts:"; code != 70 || stdout != tt.stdout || !strings.HasPrefix(stderr, want) {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want exit 70, stdout %q, stderr %q", tt.name, code, stdout, stderr, tt.stdout, want)
+		}
+	}
+}
+
+// TestStaleDiagnostic covers the diagnostic for a stale variable, once for
+// each use.
+func TestStaleDiagnostic(t *testing.T) {
+	_, diags, _ := lowerSource(t, `let k: number | undefined = 1;
+function clearK(): void { k = undefined; }
+function f(): number { k = 1; clearK(); return k; }
+console.log(f());
+`)
+	if len(diags) != 1 {
+		t.Fatalf("diagnostics: %v; want one", diags)
+	}
+	got := diags[0].String()
+	for _, want := range []string{"(3,48)", "WSL2010", "'k' is used here as 'number'", "'number | undefined'", "const kNow = k;", "test 'k' again"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diagnostic %q lacks %q", got, want)
+		}
+	}
+}

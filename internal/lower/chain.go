@@ -95,6 +95,9 @@ func (l *lowerer) typeAt(n *tsast.Node) tsc.Type {
 // immediately invoked function literal (see the top of this file).
 func (l *lowerer) optionalChain(top *tsast.Node) value {
 	rep := l.valueRepOf(l.c.TypeAtLocation(top), top)
+	if l.unnarrowed[top] {
+		rep = l.declaredRead(top)
+	}
 	if !rep.HasGoType() {
 		l.internal(top, "an optional chain of representation %s used as a value", rep.Describe())
 		return bad(rep)
@@ -124,9 +127,6 @@ func (l *lowerer) deliverOptionalChain(top *tsast.Node, s sink) []ast.Stmt {
 		}
 		n = inner
 	}
-	if l.chains == nil {
-		l.chains, l.present, l.bound, l.unnarrowed = map[*tsast.Node]bool{}, map[*tsast.Node]bool{}, map[*tsast.Node]value{}, map[*tsast.Node]bool{}
-	}
 	l.chains[top] = true
 	defer delete(l.chains, top)
 	stmts := l.chainLinks(top, links, s, absent)
@@ -143,16 +143,21 @@ func (l *lowerer) deliverOptionalChain(top *tsast.Node, s sink) []ast.Stmt {
 // after the if statement.
 func (l *lowerer) chainLinks(top *tsast.Node, links []*tsast.Node, s sink, absent func() []ast.Stmt) []ast.Stmt {
 	if len(links) == 0 {
-		return l.deliverValue(l.expr(top), s, top)
+		v := l.open(top)
+		if s.kind == sinkDiscard {
+			v.stale = nil
+		}
+		return l.deliverValue(v, s, top)
 	}
 	link := links[0]
 	recvNode := link.Expression()
-	if narrowedPresent(l.c, recvNode) && !(tsast.IsIdentifier(recvNode) && l.a.isConst(refSymbol(l.c, recvNode))) {
+	stale := l.staleRef(recvNode)
+	if stale == nil && narrowedPresent(l.c, recvNode) && !(tsast.IsIdentifier(recvNode) && l.a.isConst(refSymbol(l.c, recvNode))) {
 		// Test the variable or property itself (see narrowedPresent).
 		l.unnarrowed[recvNode] = true
 		defer delete(l.unnarrowed, recvNode)
 	}
-	recv := l.expr(recvNode)
+	recv := l.open(recvNode)
 	stmt := &ast.IfStmt{}
 	present := recv
 	switch {
@@ -174,9 +179,18 @@ func (l *lowerer) chainLinks(top *tsast.Node, links []*tsast.Node, s sink, absen
 			present = value{x: ident(v), rep: recv.rep, pure: true}
 		}
 		stmt.Cond = binary(present.x, token.NEQ, ident("nil"))
+	case isMixed(recv.rep) && stale != nil:
+		v := l.scope.Fresh("v")
+		stmt.Init = assignStmt(ident(v), token.DEFINE, recv.x)
+		stmt.Cond = unary(token.NOT, rtCall("IsNullish", ident(v)))
+		present = value{x: ident(v), rep: recv.rep, pure: true}
 	default:
 		// A receiver that cannot be null or undefined: the chain goes on.
 		stmt = nil
+	}
+	if stale != nil {
+		present.stale = recv.stale.without()
+		present = l.convert(present, l.valueRepOf(l.c.NonNullableType(l.typeAt(stale)), stale), stale)
 	}
 	l.bound[recvNode], l.present[recvNode] = present, true
 	body := l.chainLinks(top, links[1:], s, absent)

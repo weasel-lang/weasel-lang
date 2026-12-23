@@ -127,7 +127,7 @@ func TestRegistry(t *testing.T) {
 		t.Error("Lookup found an unregistered code")
 	}
 	for _, c := range []Code{RequiredOption, MultipleSourceFiles, InvalidProjectPath, OutputUnusable,
-		UnsupportedType, UnsupportedSyntax, UnsupportedLibrary, AnyType, Eval, FunctionConstructor, TypeAssertion, NonNullAssertion, LooseEquality,
+		UnsupportedType, UnsupportedSyntax, UnsupportedLibrary, AnyType, Eval, FunctionConstructor, TypeAssertion, NonNullAssertion, LooseEquality, StaleNarrowing,
 		Internal, SelfCheck, GoBuild, NotImplemented} {
 		if _, ok := Lookup(c.ID); !ok {
 			t.Errorf("%s is not registered", c.ID)

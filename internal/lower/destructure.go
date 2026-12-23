@@ -323,7 +323,7 @@ func (l *lowerer) destructure(p *pattern, src value) []ast.Stmt {
 			l.internal(e.node, "%s has no field for the property '%s'", r, e.key)
 			continue
 		}
-		read := value{x: &ast.SelectorExpr{X: operand(src.x, precPrimary), Sel: ident(f.GoName)}, rep: f.Rep, pure: true}
+		read := value{x: &ast.SelectorExpr{X: operand(src.x, precPrimary), Sel: ident(f.GoName)}, rep: f.Rep, pure: true, stale: l.staleElem(e.node)}
 		out = append(out, l.bind(e, func() value { return read })...)
 	}
 	return out
@@ -369,7 +369,7 @@ func (l *lowerer) destructureArray(p *pattern, src value) []ast.Stmt {
 			raw = methodCall(src.x, "Get", intLit(int64(i)))
 		}
 		full, x := fullRead(raw, elem)
-		read := value{x: x, rep: full, pure: it == ""}
+		read := value{x: x, rep: full, pure: it == "", stale: l.staleElem(e.node)}
 		out = append(out, l.bind(e, func() value { return read })...)
 	}
 	return out
@@ -383,11 +383,11 @@ func (l *lowerer) destructureLiteral(p *pattern, lit *tsast.Node) []ast.Stmt {
 	var out []ast.Stmt
 	vals := make([]value, len(elems))
 	for i, e := range elems {
-		v := l.expr(e)
+		v := l.open(e)
 		if v.x != nil && v.k == nil && !(v.pure && isLiteralExpr(v.x)) {
 			tmp := l.scope.Fresh("v")
 			out = append(out, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, v.rep, e)), e))
-			v = value{x: ident(tmp), rep: v.rep, pure: true}
+			v = value{x: ident(tmp), rep: v.rep, pure: true, stale: v.stale}
 		}
 		vals[i] = v
 	}
@@ -474,8 +474,9 @@ func (l *lowerer) bind(e patElem, read func() value) []ast.Stmt {
 			tmp := l.scope.Fresh("v")
 			out = append(out, at(l, varDecl(tmp, l.goType(r, e.node), nil), e.node))
 			out = append(out, l.storeDefault(sink{kind: sinkStore, rep: r, name: tmp}, raw, e.def, e.node)...)
-			v = value{x: ident(tmp), rep: r, pure: true}
+			v = value{x: ident(tmp), rep: r, pure: true, stale: raw.stale.defined()}
 		}
+		v = l.staleSub(e, v)
 		pre, src := l.subSource(e.sub, v, e.node)
 		out = append(out, pre...)
 		return append(out, l.destructure(e.sub, src)...)
@@ -569,10 +570,10 @@ func canBeUndefined(r typemap.Rep) bool {
 // undefined of a value of representation want and the default d is a
 // literal, which may be evaluated whether it is needed or not.
 func (l *lowerer) literalDefault(raw value, want typemap.Rep, def *tsast.Node) (ast.Expr, bool) {
-	if raw.x == nil || raw.rep.Kind() != typemap.KindOpt || raw.rep.Absent().Kind() != typemap.KindUndefined || !raw.rep.Elem().Equal(want) || !isLiteral(def) {
+	if raw.x == nil || raw.stale.defined() != nil || raw.rep.Kind() != typemap.KindOpt || raw.rep.Absent().Kind() != typemap.KindUndefined || !raw.rep.Elem().Equal(want) || !isLiteral(def) {
 		return nil, false
 	}
-	v := l.convert(l.expr(def), want, def)
+	v := l.slot(def, want)
 	return methodCall(raw.x, "ValueOr", v.x), true
 }
 
@@ -599,6 +600,7 @@ func (l *lowerer) storeDefault(s sink, raw value, def *tsast.Node, node *tsast.N
 		return []ast.Stmt{at(l, assignStmt(ident(s.name), token.ASSIGN, lit), node)}
 	}
 	defer l.enter()()
+	stale := raw.stale.defined()
 	v := l.scope.Fresh("v")
 	stmt := &ast.IfStmt{}
 	var present value
@@ -617,7 +619,8 @@ func (l *lowerer) storeDefault(s sink, raw value, def *tsast.Node, node *tsast.N
 		stmt.Cond = binary(ident(v), token.NEQ, ident("nil"))
 		present = value{x: ident(v), rep: raw.rep, pure: true}
 	}
-	if present.rep.Kind() == typemap.KindNullish && s.rep.Kind() != typemap.KindNullish {
+	present.stale = stale
+	if stale == nil && present.rep.Kind() == typemap.KindNullish && s.rep.Kind() != typemap.KindNullish {
 		// Not undefined: null or the value, which s.rep holds.
 		conv, ok := typemap.Convert(present.rep, s.rep)
 		if !ok {

@@ -114,3 +114,25 @@ func TestSignatureQueries(t *testing.T) {
 		t.Error("queries on the zero Signature must be empty")
 	}
 }
+
+// TestTruthiness checks what a type says about the truthiness of its values.
+func TestTruthiness(t *testing.T) {
+	p, ds := load(t, "truthiness")
+	if len(ds) != 0 {
+		t.Fatalf("want no diagnostics, got:\n%s", formatted(ds))
+	}
+	c := p.Checker()
+	for name, want := range map[string]struct{ truthy, falsy bool }{
+		"object": {true, false}, "fn": {true, false}, "one": {true, false}, "text": {true, false}, "yes": {true, false},
+		"zero": {false, true}, "empty": {false, true}, "no": {false, true}, "undef": {false, true}, "nul": {false, true},
+		"num": {false, false}, "str": {false, false},
+	} {
+		ty := c.TypeOfSymbol(c.SymbolAtLocation(p.Identifiers(name)[0]))
+		if ty.IsTruthy() != want.truthy || ty.IsFalsy() != want.falsy {
+			t.Errorf("%s (%s): truthy %v, falsy %v; want %v, %v", name, c.TypeToString(ty), ty.IsTruthy(), ty.IsFalsy(), want.truthy, want.falsy)
+		}
+		if name == "undef" && ty != c.UndefinedType() {
+			t.Error("UndefinedType is not the type of a variable of type undefined")
+		}
+	}
+}

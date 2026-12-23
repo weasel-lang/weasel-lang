@@ -167,6 +167,11 @@ func (l *lowerer) analyzeObjects() {
 					f.collectPrinted(l.yielded(e))
 					continue
 				}
+				if ref := l.staleRef(e); ref != nil {
+					for _, r := range l.st.keys[l.st.nodes[ref].key].reps {
+						f.collectPrinted(r)
+					}
+				}
 				r, err := l.m.ValueOf(l.typeAt(e))
 				if err != nil {
 					continue
@@ -284,6 +289,9 @@ func (l *lowerer) spreadSiteOf(n *tsast.Node, s *typemap.Shape) (spreadSite, boo
 		part, ok := sourcePart(r)
 		if !ok {
 			continue // the literal undefined or null: nothing to spread
+		}
+		if ref := l.staleRef(p.Expression()); ref != nil && l.staleValues(ref).absent() {
+			part.absent = true
 		}
 		site.parts = append(site.parts, part)
 	}

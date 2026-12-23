@@ -57,7 +57,7 @@ func (l *lowerer) newCollection(n *tsast.Node) value {
 	}
 	args := n.Arguments()
 	if len(args) == 1 {
-		if v := skipParens(args[0]); v.Kind == tsast.KindNullKeyword || tsast.IsIdentifier(v) && l.expr(v).x == nil {
+		if v := skipParens(args[0]); v.Kind == tsast.KindNullKeyword || tsast.IsIdentifier(v) && l.staleRef(v) == nil && l.expr(v).x == nil {
 			args = nil // new Map(null), new Set(undefined)
 		}
 	}
@@ -115,7 +115,7 @@ func (l *lowerer) collectionValue(e *tsast.Node, slot typemap.Rep) value {
 		l.expected[x] = want
 		defer delete(l.expected, x)
 	}
-	return l.expr(e)
+	return l.open(e)
 }
 
 func (l *lowerer) newSet(n *tsast.Node, args []*tsast.Node, rep typemap.Rep) value {
@@ -326,12 +326,12 @@ func (l *lowerer) collectionCall(n, recv *tsast.Node, member string, args []*tsa
 		case member == "forEach":
 			return l.callback(e, typemap.FuncOf([]typemap.Rep{r.Elem(), key, r.Present()}, typemap.Void))
 		case i == 2: // m.set(k, v)
-			return l.convert(l.expr(e), r.Elem(), e)
+			return l.slot(e, r.Elem())
 		case r.Kind() == typemap.KindSet && len(name) > 3 && member != "delete":
 			// The methods that take a set, of the same Go type.
 			return l.expr(e)
 		}
-		return l.convert(l.expr(e), key, e)
+		return l.slot(e, key)
 	})
 	xs := make([]ast.Expr, len(args))
 	for i := range args {

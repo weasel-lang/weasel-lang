@@ -83,7 +83,7 @@ func (l *lowerer) errorArgs(args []*tsast.Node, n *tsast.Node) ([]ast.Expr, bool
 		l.internal(n, "an error constructed with %d arguments", len(args))
 		return nil, false
 	}
-	m := l.expr(args[0])
+	m := l.errorMessage(args[0])
 	switch {
 	case m.rep.Kind() == typemap.KindString:
 		return []ast.Expr{m.x}, true
@@ -157,7 +157,7 @@ func (l *lowerer) nameAssignment(n, lhs, rhs *tsast.Node) ([]ast.Stmt, bool) {
 		out = append(out, l.deliver(rhs, sink{kind: sinkStore, rep: typemap.String, name: tmp})...)
 		return append(out, at(l, assignStmt(target, token.ASSIGN, ident(tmp)), n)), true
 	}
-	v := l.convert(l.expr(rhs), typemap.String, rhs)
+	v := l.slot(rhs, typemap.String)
 	return []ast.Stmt{at(l, assignStmt(target, token.ASSIGN, l.typed(v, typemap.String, rhs)), n)}, true
 }
 

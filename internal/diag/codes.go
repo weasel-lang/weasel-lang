@@ -93,6 +93,10 @@ var (
 	// primitive type.
 	LooseEquality = register("WSL2009", "'==' and '!=' are not allowed except between operands of the same primitive type.")
 
+	// StaleNarrowing: a variable used as the type that a test or an
+	// assignment has narrowed it to, after a call that may have assigned it.
+	StaleNarrowing = register("WSL2010", "A narrowed variable that a call may have changed cannot be used as its narrowed type.")
+
 	// Internal: a bug in weasel-ts or an unexpected failure inside the
 	// TypeScript compiler.
 	Internal = register("WSL9001", "Internal compiler error.")

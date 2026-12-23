@@ -279,7 +279,7 @@ func (l *lowerer) classStmt(n *tsast.Node) []ast.Stmt {
 			out = append(out, l.deliver(init, sink{kind: sinkStore, rep: mem.Rep, name: mem.GoName})...)
 			continue
 		}
-		v := l.convert(l.expr(init), mem.Rep, init)
+		v := l.slot(init, mem.Rep)
 		out = append(out, at(l, assignStmt(ident(mem.GoName), token.ASSIGN, l.typed(v, mem.Rep, init)), mem.Node))
 	}
 	if info.tdz != "" {
@@ -488,7 +488,7 @@ func (l *lowerer) storeField(mem typemap.Member, init *tsast.Node) []ast.Stmt {
 		out = append(out, l.deliver(init, sink{kind: sinkStore, rep: mem.Rep, name: tmp})...)
 		return append(out, at(l, assignStmt(thisField(mem), token.ASSIGN, ident(tmp)), mem.Node))
 	}
-	v := l.convert(l.expr(init), mem.Rep, init)
+	v := l.slot(init, mem.Rep)
 	return []ast.Stmt{at(l, assignStmt(thisField(mem), token.ASSIGN, l.typed(v, mem.Rep, init)), mem.Node)}
 }
 
@@ -679,7 +679,7 @@ func (l *lowerer) narrowResult(n *tsast.Node, v value) value {
 // (rt.InstanceOf[*C](x)).
 func (l *lowerer) instanceOfClass(n *tsast.Node, info *classInfo) value {
 	b := n.AsBinaryExpression()
-	v := l.expr(b.Left)
+	v := l.raw(b.Left)
 	x := l.classTDZ(v.x, info, b.Right)
 	switch {
 	case v.rep.Kind() == typemap.KindUnknown && info.hier:
@@ -766,7 +766,7 @@ func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 			if i == 0 {
 				return acc.recv(x)
 			}
-			return l.convert(l.expr(x), acc.rep, x)
+			return l.slot(x, acc.rep)
 		})
 		call := &ast.CallExpr{Fun: acc.set(vals[0].x, lhs.Expression()), Args: []ast.Expr{l.typed(vals[1], acc.rep, rhs)}}
 		return []ast.Stmt{at(l, &ast.ExprStmt{X: call}, n)}, value{}
@@ -774,13 +774,14 @@ func (l *lowerer) accessorAssign(n *tsast.Node, op tsast.Kind, lhs, rhs *tsast.N
 	obj, pre := l.accessorObject(lhs, rhs, acc)
 	var v value
 	if op == tsast.KindEqualsToken {
-		v = l.convert(l.expr(rhs), acc.rep, rhs)
+		v = l.slot(rhs, acc.rep)
 	} else {
 		cur := l.scope.Fresh("cur")
 		get := &ast.CallExpr{Fun: acc.get(obj, lhs.Expression())}
-		pre = append(pre, at(l, assignStmt(ident(cur), token.DEFINE, l.narrowRead(lhs, get, acc.rep, false).x), n))
-		curRep := l.valueRepOf(l.typeAt(lhs), lhs)
-		v = l.convert(l.combine(op, value{x: ident(cur), rep: curRep, pure: true}, rhs), acc.rep, n)
+		read := l.staleLoad(lhs, func() value { return l.narrowRead(lhs, get, acc.rep, false) })
+		pre = append(pre, at(l, assignStmt(ident(cur), token.DEFINE, read.x), n))
+		read.x, read.pure = ident(cur), true
+		v = l.convert(l.combine(op, read, rhs), acc.rep, n)
 	}
 	tmp := l.scope.Fresh("v")
 	pre = append(pre, at(l, assignStmt(ident(tmp), token.DEFINE, l.typed(v, acc.rep, n)), n))
@@ -823,7 +824,7 @@ func (l *lowerer) accessorInc(n, operand *tsast.Node, acc accessor, asValue bool
 	obj, stmts := l.accessorObject(operand, nil, acc)
 	old := l.scope.Fresh("old")
 	get := &ast.CallExpr{Fun: acc.get(obj, operand.Expression())}
-	cur := l.convert(l.narrowRead(operand, get, acc.rep, false), typemap.Float64, operand)
+	cur := l.numeric(l.staleLoad(operand, func() value { return l.narrowRead(operand, get, acc.rep, false) }), operand)
 	stmts = append(stmts, at(l, assignStmt(ident(old), token.DEFINE, cur.x), n))
 	one := value{x: &ast.BasicLit{Kind: token.INT, Value: "1"}, rep: typemap.Float64, k: newNumConst(1), pure: true}
 	next := l.arith(arith, value{x: ident(old), rep: typemap.Float64}, one)

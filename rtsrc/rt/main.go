@@ -230,7 +230,9 @@ func (o *output) flush() {
 // Unreachable traps: generated code calls it where it reads a value of
 // type never (a variable narrowed to never, as in the default clause of a
 // switch that handles every member of a union), which the TypeScript
-// checker proves no program run reaches.
+// checker proves no program run reaches. The checker keeps a narrowing across
+// a call that undoes it (see stale.go), so a run may still get here, also at
+// the end of a function whose switch handles every member.
 func Unreachable() {
 	Trapf("reached code that the type checker proves unreachable (a value of type never)")
 }

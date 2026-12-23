@@ -71,7 +71,7 @@ type sink struct {
 // returns an operand (see logical.go).
 func (l *lowerer) branches(e *tsast.Node) bool {
 	c := skipParens(e)
-	return c.Kind == tsast.KindConditionalExpression || l.isValueLogical(c) || isChainTop(c) && !l.chains[c]
+	return c.Kind == tsast.KindConditionalExpression || l.isValueLogical(c) || isChainTop(c) && !l.chains[c] && l.staleRef(c) == nil
 }
 
 // deliver lowers the expression e into statements that deliver its value to
@@ -88,12 +88,12 @@ func (l *lowerer) deliver(e *tsast.Node, s sink) []ast.Stmt {
 	if l.isValueLogical(c) {
 		return l.deliverLogical(c, s)
 	}
-	if isChainTop(c) && !l.chains[c] {
+	if isChainTop(c) && !l.chains[c] && (s.kind == sinkDiscard || l.staleRef(c) == nil) {
 		return l.deliverOptionalChain(c, s)
 	}
 	switch s.kind {
 	case sinkReturn, sinkStore:
-		return l.deliverValue(l.expr(e), s, e)
+		return l.deliverValue(l.open(e), s, e)
 	}
 	return l.exprStmt(e)
 }
@@ -219,16 +219,21 @@ func isLiteral(e *tsast.Node) bool {
 // nullish lowers a ?? b used as a value (see the top of this file).
 func (l *lowerer) nullish(n *tsast.Node) value {
 	b := n.AsBinaryExpression()
+	if l.staleRef(b.Left) != nil && !l.holds(l.slotRep(n), b.Right) {
+		// The checker takes the left operand to be present and leaves the
+		// type of the right one out: k ?? "x" is a number.
+		return l.slot(b.Left, l.slotRep(n))
+	}
 	if isLiteral(b.Right) {
 		own := l.valueRepOf(l.typeAt(n), n)
-		left := l.expr(b.Left)
-		if (left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish) && left.rep.Elem().Equal(own) {
-			right := l.convert(l.expr(b.Right), own, b.Right)
+		left := l.open(b.Left)
+		if left.stale.without() == nil && (left.rep.Kind() == typemap.KindOpt || left.rep.Kind() == typemap.KindNullish) && left.rep.Elem().Equal(own) {
+			right := l.slot(b.Right, own)
 			return value{x: methodCall(left.x, "ValueOr", right.x), rep: own}
 		}
 		return l.nullishFunc(n, left)
 	}
-	return l.nullishFunc(n, l.expr(b.Left))
+	return l.nullishFunc(n, l.open(b.Left))
 }
 
 // nullishFunc lowers a ?? b, whose left operand is lowered already, to an
@@ -241,6 +246,7 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 	}
 	rep := l.slotRep(n)
 	defer l.enter()()
+	stale := left.stale.without()
 	v := l.scope.Fresh("v")
 	var test *ast.IfStmt
 	switch {
@@ -259,9 +265,10 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 		l.internal(b.Left, "'??' on a value of representation %s", left.rep)
 		return bad(rep)
 	}
+	left.stale = stale
 	present := l.convert(left, rep, b.Left)
 	test.Body = &ast.BlockStmt{List: []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{present.x}}, b.Left)}}
-	body := append([]ast.Stmt{at(l, test, n)}, l.deliverValue(l.expr(b.Right), sink{kind: sinkReturn, rep: rep}, b.Right)...)
+	body := append([]ast.Stmt{at(l, test, n)}, l.deliverValue(l.open(b.Right), sink{kind: sinkReturn, rep: rep}, b.Right)...)
 	return value{x: iife(l.goType(rep, n), body...), rep: rep}
 }
 
@@ -269,7 +276,7 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 // { b }.
 func (l *lowerer) nullishStmts(n *tsast.Node) []ast.Stmt {
 	b := n.AsBinaryExpression()
-	left := l.expr(b.Left)
+	left := l.raw(b.Left)
 	if left.x == nil {
 		return l.exprStmt(b.Right)
 	}

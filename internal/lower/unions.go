@@ -271,7 +271,7 @@ func (l *lowerer) inExpr(n *tsast.Node) value {
 		return l.inDict(n)
 	}
 	name := skipParens(b.Left).Text()
-	v := l.expr(b.Right)
+	v := l.staleObject(b.Right)
 	has := func(o ast.Expr, s *typemap.Shape) (ast.Expr, bool) {
 		if f, ok := s.Field(name); ok {
 			return hasField(o, f)

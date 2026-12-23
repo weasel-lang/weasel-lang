@@ -65,7 +65,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 				spread[i] = true
 				return l.spreadElems(e, elem)
 			}
-			return l.convert(l.expr(e), elem, e)
+			return l.slot(e, elem)
 		case "forEach":
 			return l.callback(e, typemap.FuncOf(l.callbackParams(elem, arr), typemap.Void))
 		case "map":
@@ -77,7 +77,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 				params := append([]typemap.Rep{result}, l.callbackParams(elem, arr)...)
 				return l.callback(e, typemap.FuncOf(params, result))
 			}
-			return l.convert(l.expr(e), result, e)
+			return l.slot(e, result)
 		case "sort":
 			v := l.expr(e)
 			if v.rep.Kind() == typemap.KindUndefined {
@@ -86,7 +86,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 			return l.callback(e, typemap.FuncOf([]typemap.Rep{elem, elem}, typemap.Float64))
 		case "indexOf", "lastIndexOf", "includes", "fill":
 			if j == 0 {
-				return l.convert(l.expr(e), elem, e)
+				return l.slot(e, elem)
 			}
 			return l.indexArg(e, member == "fill" && j == 2)
 		case "slice":
@@ -94,6 +94,9 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 		case "at":
 			return l.indexArg(e, false)
 		case "join":
+			if l.staleRef(e) != nil {
+				return value{x: rtCall("SeparatorAny", l.boxedValue(l.open(e), e).x), rep: typemap.String}
+			}
 			v := l.expr(e)
 			switch v.rep.Kind() {
 			case typemap.KindUndefined:
@@ -226,7 +229,7 @@ func (l *lowerer) callback(e *tsast.Node, want typemap.Rep) value {
 			return value{x: &ast.FuncLit{Type: typ, Body: body}, rep: want}
 		}
 	}
-	return l.convert(l.expr(e), want, e)
+	return l.slot(e, want)
 }
 
 // predicate lowers the predicate e of an array method, which gets the
@@ -260,6 +263,13 @@ func (l *lowerer) predicate(e *tsast.Node, params []typemap.Rep) value {
 // (ToIntegerOrInfinity(undefined) is 0: lastIndexOf(x, undefined) searches
 // from 0, and splice(s, undefined) deletes nothing).
 func (l *lowerer) indexArg(e *tsast.Node, end bool) value {
+	if l.staleRef(e) != nil {
+		fn := "AnyToNumber" // whose NaN counts as 0
+		if end {
+			fn = "EndIndexAny"
+		}
+		return value{x: rtCall(fn, l.boxedValue(l.open(e), e).x), rep: typemap.Float64}
+	}
 	v := l.expr(e)
 	def := func() ast.Expr {
 		if end {

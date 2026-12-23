@@ -527,7 +527,7 @@ func (l *lowerer) arrayFromLength(n, lit *tsast.Node, args []*tsast.Node, rep ty
 			if props[0].Kind == tsast.KindShorthandPropertyAssignment {
 				return l.convert(l.referenceTo(l.c.ShorthandAssignmentValueSymbol(props[0]), e), typemap.Float64, e)
 			}
-			return l.convert(l.expr(e), typemap.Float64, e)
+			return l.slot(e, typemap.Float64)
 		}
 		f := skipParens(e)
 		if f.Kind != tsast.KindArrowFunction {

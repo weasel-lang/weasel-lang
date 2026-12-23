@@ -178,12 +178,16 @@ func (l *lowerer) numberLibraryCall(n, callee *tsast.Node, args []*tsast.Node) (
 			return l.spreadElems(e, typemap.Float64)
 		case name == "toFixed" && i == 1, (name == "parseInt" || name == "Number.parseInt") && i == 1:
 			return l.optionalNumber(e)
+		case name == "String" && l.staleRef(e) != nil:
+			return l.stringFrom(l.open(e), e)
+		case name == "Number" && l.staleRef(e) != nil:
+			return l.number(e)
 		case name == "String" || name == "Number" || recv != nil:
 			return l.expr(e) // a number, a string or a boolean
 		case strings.HasSuffix(name, "parseInt") || strings.HasSuffix(name, "parseFloat"):
-			return l.convert(l.expr(e), typemap.String, e)
+			return l.slot(e, typemap.String)
 		}
-		return l.convert(l.expr(e), typemap.Float64, e)
+		return l.slot(e, typemap.Float64)
 	})
 	xs := func() []ast.Expr {
 		out := make([]ast.Expr, len(vals))
@@ -258,6 +262,9 @@ func (l *lowerer) numberLibraryCall(n, callee *tsast.Node, args []*tsast.Node) (
 // parseInt, the digits of toFixed), for which undefined is the same as 0:
 // the literal undefined becomes 0 and a number | undefined x.ValueOr(0).
 func (l *lowerer) optionalNumber(e *tsast.Node) value {
+	if l.staleRef(e) != nil {
+		return l.number(e) // NaN counts as 0 too
+	}
 	v := l.expr(e)
 	switch v.rep.Kind() {
 	case typemap.KindUndefined:
