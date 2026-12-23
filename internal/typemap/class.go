@@ -521,10 +521,10 @@ func overrideProblem(mem, bm Member) string {
 		return fmt.Sprintf("its field '%s' redeclares the field of '%s' without an initializer: JavaScript defines the field again, as undefined, when super(…) returns. Give it an initializer, or leave the redeclaration out", mem.Name, base)
 	case kind(mem) != kind(bm):
 		return fmt.Sprintf("its member '%s' is %s where it overrides %s of '%s', which is not supported: declare it as '%s' does", mem.Name, kind(mem), kind(bm), base, base)
-	case !mem.Rep.Equal(bm.Rep) && mem.Kind == tsc.MemberMethod:
-		return fmt.Sprintf("its method '%s' overrides the method of '%s' with a different signature (in Go), which is not supported: give it the same parameter and result types", mem.Name, base)
-	case !mem.Rep.Equal(bm.Rep):
-		return fmt.Sprintf("its member '%s' redeclares the member of '%s' with a different type (in Go), which is not supported: give it the same type", mem.Name, base)
+	case mem.Kind == tsc.MemberMethod && !mem.Rep.Fits(bm.Rep):
+		return fmt.Sprintf("its method '%s' overrides the method of '%s' with a different signature (in Go), which is not supported: give it the same parameter and result types, those of arrays included", mem.Name, base)
+	case mem.Kind != tsc.MemberMethod && !mem.Rep.Equal(bm.Rep):
+		return fmt.Sprintf("its member '%s' redeclares the member of '%s' with a different type (in Go), which is not supported: give it the same type, that of an array included", mem.Name, base)
 	}
 	return ""
 }

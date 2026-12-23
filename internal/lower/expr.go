@@ -133,9 +133,10 @@ func present(r typemap.Rep) typemap.Rep {
 
 // fitsAs reports whether a function literal with the signature own can be
 // lowered with the signature want instead: want has own's parameters and
-// maybe more, and own's result or none. A rest parameter must be one in
-// both, at the same position; one that only want has must come after own's
-// parameters.
+// maybe more, which fit own's, and own's result, or one of the same Go type,
+// to which each return statement converts its value, or none. A rest
+// parameter must be one in both, at the same position; one that only want has
+// must come after own's parameters.
 func fitsAs(own, want typemap.Rep) bool {
 	op, wp := own.Params(), want.Params()
 	switch {
@@ -145,11 +146,11 @@ func fitsAs(own, want typemap.Rep) bool {
 		return false
 	}
 	for i := range op {
-		if !op[i].Equal(wp[i]) {
+		if !fitsParam(want, i, op[i]) {
 			return false
 		}
 	}
-	return want.Result().Equal(own.Result()) || want.Result().Kind() == typemap.KindVoid
+	return want.Result().Like(own.Result()) || want.Result().Kind() == typemap.KindVoid
 }
 
 // reference lowers a reference to a variable, parameter or function (or to
@@ -230,6 +231,7 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	if v.stale != nil {
 		return l.fit(v, to, node)
 	}
+	v = refit(v, to)
 	if v.rep.Equal(to) {
 		return v
 	}
@@ -244,6 +246,10 @@ func (l *lowerer) convert(v value, to typemap.Rep, node *tsast.Node) value {
 	}
 	conv, ok := typemap.Convert(v.rep, to)
 	if !ok {
+		if present(v.rep).Like(present(to)) {
+			l.aliasRule5(node, v.rep, to)
+			return bad(to)
+		}
 		if v.rep.Kind() == typemap.KindFunc && to.Kind() == typemap.KindFunc {
 			return l.adapt(v, to, node)
 		}
@@ -659,7 +665,7 @@ func (l *lowerer) equality(n *tsast.Node, tok token.Token) value {
 		// Values of a mixed union compare as Go any, the other operand
 		// converted to one.
 		x, y = l.convert(x, typemap.MixedOf(0), b.Left), l.convert(y, typemap.MixedOf(0), b.Right)
-	case x.rep.Equal(y.rep) && !(x.rep.IsReference() && differentAbsent(x.rep, y.rep)):
+	case x.rep.Like(y.rep) && !(x.rep.IsReference() && differentAbsent(x.rep, y.rep)):
 	case x.rep.Kind() == typemap.KindNullish:
 		y = l.convert(y, x.rep, b.Right)
 	case y.rep.Kind() == typemap.KindNullish:
@@ -1254,8 +1260,14 @@ func (l *lowerer) arrayLiteral(n *tsast.Node) value {
 	vals, spread := l.literalElems(n, elem, func(e *tsast.Node, elem typemap.Rep) value {
 		return l.slot(e, elem)
 	})
+	inner := maxFresh
+	for i, v := range vals {
+		if inner = min(inner, v.fresh); spread[i] {
+			inner = 0
+		}
+	}
 	args, ellipsis := l.elements(vals, spread, l.goType(elem, n), nil)
-	return value{x: newArray(l.goType(elem, n), args, ellipsis), rep: rep}
+	return value{x: newArray(l.goType(elem, n), args, ellipsis), rep: rep, fresh: 1 + inner}
 }
 
 // undefinedOf returns the value undefined in rep, an rt.Opt for undefined,

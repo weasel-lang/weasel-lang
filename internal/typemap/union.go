@@ -355,7 +355,7 @@ func literalValues(c *tsc.Checker, t tsc.Type) []string {
 func (m *Mapper) Unions() []*Union { return slices.Clone(m.unionOrder) }
 
 // UnionMember returns what the property or method name of every member
-// of u is: a method, and its Func, the same in every member class; or a
+// of u is: a method, and the Func that its Func in every member class fits; or a
 // property, and the representation of its value as a value of the union t
 // (the union of its types in the members, with undefined added where it
 // is optional in some), to which each member's field or getter converts.
@@ -377,10 +377,12 @@ func (m *Mapper) UnionMember(u *Union, name string, t tsc.Type) (bool, Rep, stri
 			}
 			switch {
 			case mem.Kind == tsc.MemberMethod:
-				if methods > 0 && !mem.Rep.Equal(fn) {
+				switch {
+				case methods == 0 || fn.Fits(mem.Rep):
+					fn = mem.Rep
+				case !mem.Rep.Fits(fn):
 					return false, Rep{}, fmt.Sprintf("the method '%s' has different signatures (in Go) in the member classes", name)
 				}
-				fn = mem.Rep
 				methods++
 			case mem.IsAccessor() && !mem.HasGet:
 				return false, Rep{}, fmt.Sprintf("the class '%s' has a setter but no getter for '%s'", mr.Class().Name(), name)

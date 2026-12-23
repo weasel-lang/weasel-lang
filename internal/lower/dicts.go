@@ -103,7 +103,7 @@ func (l *lowerer) dictOperands(n, rhs *tsast.Node, lower func(elem typemap.Rep) 
 			d := l.expr(x)
 			if d.rep.Kind() != typemap.KindDict {
 				l.internal(x, "a dictionary of representation %s", d.rep.Describe())
-				return bad(typemap.DictOf(typemap.Float64, ""))
+				return bad(typemap.DictOf(typemap.Float64))
 			}
 			elem, ok = d.rep.Elem(), true
 			return d
@@ -423,7 +423,7 @@ func (l *lowerer) dictSpread(e *tsast.Node, elem typemap.Rep) value {
 		l.internal(e, "spreading a value of representation %s into a dictionary", v.rep.Describe())
 		return bad(elem)
 	}
-	if v.rep.Elem().Equal(elem) {
+	if v.rep.Elem().Fits(elem) {
 		return value{x: methodCall(v.x, "Entries"), rep: elem}
 	}
 	return value{x: rtCall("DictSpread", v.x, l.converter(v.rep.Elem(), elem, e)), rep: elem}

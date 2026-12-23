@@ -131,7 +131,7 @@ var mapCases = []struct {
 	{ts: "number | undefined", want: "rt.Opt[float64]", desc: "rt.Opt[float64](undefined)"},
 	{ts: "number | null", want: "rt.Opt[float64]", desc: "rt.Opt[float64](null)"},
 	{ts: "boolean | null", want: "rt.Opt[bool]", desc: "rt.Opt[bool](null)"},
-	{ts: `"a" | "b" | null`, want: "rt.Opt[string]", desc: "rt.Opt[string](null)"},
+	{ts: `"a" | "b" | null`, want: "rt.Opt[string]", desc: `rt.Opt[string("a"|"b")](null)`},
 	{ts: "number[]", want: "*rt.Array[float64]", desc: "*rt.Array[float64]"},
 	{ts: "number[] | undefined", want: "*rt.Array[float64]", desc: "*rt.Array[float64](undefined)"},
 	{ts: "number[] | null", want: "*rt.Array[float64]", desc: "*rt.Array[float64](null)"},
@@ -143,7 +143,7 @@ var mapCases = []struct {
 	// mixed unions of primitives: Go any, absent values included
 	{ts: "string | number", want: "any", desc: "any(number|string)"},
 	{ts: "number | boolean | undefined", want: "any", desc: "any(number|boolean|undefined)"},
-	{ts: `"a" | 1 | true | null | undefined`, want: "any", desc: "any(number|string|boolean|undefined|null)"},
+	{ts: `"a" | 1 | true | null | undefined`, want: "any", desc: `any(number|string|boolean|undefined|null)("a"|1|true)`},
 	{ts: "(string | number)[]", want: "*rt.Array[any]", desc: "*rt.Array[any(number|string)]"},
 	{ts: "(x?: string | number) => string | boolean", want: "func(any) any", desc: "func(any(number|string|undefined)) any(string|boolean)"},
 	{ts: "number[] | null | undefined", want: "rt.Nullish[*rt.Array[float64]]", desc: "rt.Nullish[*rt.Array[float64]]"},
@@ -155,10 +155,10 @@ var mapCases = []struct {
 	{ts: "TypeError", want: "*rt.Error"},
 	{ts: "RangeError", want: "*rt.Error"},
 	{ts: "Error | undefined", want: "*rt.Error", desc: "*rt.Error(undefined)"},
-	{ts: "RangeError | null", want: "*rt.Error", desc: "*rt.Error(null)"},
+	{ts: "RangeError | null", want: "*rt.Error", desc: "*rt.Error(RangeError)(null)"},
 	{ts: "Error | null | undefined", want: "rt.Nullish[*rt.Error]"},
 	{ts: "TypeError | RangeError", want: "*rt.Error"},
-	{ts: "(TypeError | RangeError | undefined)[]", want: "*rt.Array[*rt.Error]", desc: "*rt.Array[*rt.Error(undefined)]"},
+	{ts: "(TypeError | RangeError | undefined)[]", want: "*rt.Array[*rt.Error]", desc: "*rt.Array[*rt.Error(RangeError|TypeError)(undefined)]"},
 	{ts: "Error[]", want: "*rt.Array[*rt.Error]"},
 	{ts: "(e: Error, m?: string) => TypeError", want: "func(*rt.Error, rt.Opt[string]) *rt.Error"},
 
@@ -168,7 +168,7 @@ var mapCases = []struct {
 	{ts: "Set<string | number>", want: "*rt.Set[any]", desc: "*rt.Set[any(number|string)]"},
 	{ts: "ReadonlySet<number[]>[]", want: "*rt.Array[*rt.Set[*rt.Array[float64]]]"},
 	{ts: "Map<Point, Map<boolean, string | null>>", want: "*rt.Map[*Obj_x_y, *rt.Map[bool, rt.Opt[string]]]"},
-	{ts: `Map<"a" | "b", 1 | undefined>`, want: "*rt.Map[string, rt.Opt[float64]]", desc: `*rt.Map[string, rt.Opt[float64](undefined)]("a" | "b", 1)`},
+	{ts: `Map<"a" | "b", 1 | undefined>`, want: "*rt.Map[string, rt.Opt[float64]]", desc: `*rt.Map[string("a"|"b"), rt.Opt[float64(1)](undefined)]`},
 	{ts: "Map<string, () => void>", want: "*rt.Map[string, func()]"},
 	{ts: "Map<() => void, number>", err: "Type 'Map<() => void, number>' is not supported yet: the keys of a Map may not be '() => void': weasel-ts cannot compare functions, whose Go values have no identity."},
 	{ts: "Set<string | undefined>", err: "Type 'Set<string | undefined>' is not supported yet: the values of a Set may not be 'string | undefined': keys that may be undefined or null are not supported yet."},
@@ -235,7 +235,7 @@ var mapCases = []struct {
 	{ts: "SyntaxError", err: "Type 'SyntaxError' is not supported yet."},
 	{ts: "ErrorConstructor", err: "Type 'ErrorConstructor' is not supported yet."},
 	{ts: "typeof TypeError", err: "Type 'TypeErrorConstructor' is not supported yet."},
-	{ts: `1 | "a"`, want: "any", desc: "any(number|string)"},
+	{ts: `1 | "a"`, want: "any", desc: `any(number|string)("a"|1)`},
 	{ts: "number[] | string[]", parts: []string{"Type '", "number[]", "string[]", "' is not supported yet: unions other than"}},
 	{ts: "[number, string]", want: "*Tuple_number_string"},
 	{ts: "readonly [a: number, b: string] | undefined", want: "*Tuple_number_string"},
@@ -1698,5 +1698,87 @@ declare const conflict: Map<(string | null)[], (string | undefined)[]>;
 	}
 	if mask, ok := of("conflict").NullMask(); ok {
 		t.Errorf("conflict: NullMask = %b, want none", mask)
+	}
+}
+
+// TestArrayFits compares the representations of array types that are one Go
+// type (WSL-T-0044): which are Equal, and which value fits which slot.
+func TestArrayFits(t *testing.T) {
+	const (
+		same   = iota // Equal, and each fits the other
+		toOnly        // the first fits the second, not the reverse
+		none          // neither fits the other
+	)
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{`("a" | "b")[]`, `("b" | "a")[]`, same},
+		{`string[]`, `Array<string>`, same},
+		{`boolean[]`, `(true | false)[]`, same},
+		{`(boolean | string)[]`, `(string | true | false)[]`, same},
+		{`(string | "a")[]`, `string[]`, same},
+		{`(Error | TypeError)[]`, `Error[]`, same},
+		{`P[]`, `readonly P[]`, same}, // no other elements have *P
+		{`string[][]`, `readonly string[][]`, same},
+		{`("a" | "b")[]`, `string[]`, none},
+		{`1[]`, `(1 | 2)[]`, none},
+		{`true[]`, `boolean[]`, none},
+		{`(string | number)[]`, `(string | number | boolean)[]`, none},
+		{`("a" | number)[]`, `(string | number)[]`, none},
+		{`(string | number)[]`, `(string | number | undefined)[]`, none},
+		{`("a" | undefined)[]`, `(string | undefined)[]`, none},
+		{`("a" | null | undefined)[]`, `(string | null | undefined)[]`, none},
+		{`P[]`, `(P | null)[]`, none},
+		{`TypeError[]`, `Error[]`, none},
+		{`(TypeError | RangeError)[]`, `Error[]`, none},
+		{`(() => "a")[]`, `(() => string)[]`, none},
+		{`((x: string) => void)[]`, `((x: "a") => void)[]`, none},
+		{`(() => never)[]`, `(() => void)[]`, none},
+		{`("a" | "b")[][]`, `string[][]`, none},
+		{`("a" | "b")[][]`, `readonly string[][]`, none},
+		{`string[][]`, `(readonly string[])[]`, none},
+		{`("a" | "b")[] | null`, `string[] | null`, none},
+		{`Map<string, string[]>`, `Map<string, readonly string[]>`, none},
+		{`{ xs: string[] }`, `{ xs: readonly string[] }`, none},
+		{`{ f: () => "a" }`, `{ f: () => string }`, none},
+		{`[string[], number]`, `[readonly string[], number]`, none},
+		{`string[]`, `readonly string[]`, toOnly},
+		{`("a" | "b")[]`, `readonly string[]`, toOnly},
+		{`"a"[]`, `readonly ("a" | "b" | 1)[]`, none}, // string and any
+		{`("a" | 1)[]`, `readonly (string | number)[]`, toOnly},
+		{`readonly "a"[]`, `readonly string[]`, toOnly},
+		{`"ab"[]`, "readonly `a${string}`[]", toOnly},
+		{`P[]`, `readonly (P | null)[]`, toOnly},
+		{`(string | number)[]`, `readonly (string | number | undefined)[]`, toOnly},
+		{`("a" | "b")[][]`, `readonly (readonly string[])[]`, toOnly},
+		{`(xs: readonly string[]) => void`, `(xs: "a"[]) => void`, toOnly},
+		{`(xs: string[]) => void`, `(xs: "a"[]) => void`, none},
+		{`() => "a"[]`, `() => string[]`, none},
+		{`() => "a"[]`, `() => readonly string[]`, toOnly},
+		{`(...xs: string[]) => void`, `(...xs: "a"[]) => void`, same}, // the elements, which are copied
+		{`(...xs: string[][]) => void`, `(...xs: "a"[][]) => void`, none},
+	}
+	var src strings.Builder
+	src.WriteString("interface P { x: number }\n")
+	for i, tc := range tests {
+		fmt.Fprintf(&src, "declare const a%d: %s;\ndeclare const b%d: %s;\n", i, tc.a, i, tc.b)
+	}
+	p := load(t, src.String())
+	m := typemap.New(p.Checker())
+	for i, tc := range tests {
+		a, err1 := m.Of(declaredType(t, p, fmt.Sprintf("a%d", i)))
+		b, err2 := m.Of(declaredType(t, p, fmt.Sprintf("b%d", i)))
+		if err1 != nil || err2 != nil {
+			t.Errorf("%s and %s: %v, %v", tc.a, tc.b, err1, err2)
+			continue
+		}
+		ab, ba := a.Fits(b), b.Fits(a)
+		if ab != (tc.want == same || tc.want == toOnly) || ba != (tc.want == same) {
+			t.Errorf("%s (%s) and %s (%s): fits %t, reverse %t", tc.a, a.Describe(), tc.b, b.Describe(), ab, ba)
+		}
+		if a.Equal(b) && !(ab && ba) {
+			t.Errorf("%s and %s are Equal but do not fit each other", tc.a, tc.b)
+		}
 	}
 }

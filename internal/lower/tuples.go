@@ -356,6 +356,8 @@ func (l *lowerer) tupleRule5(node *tsast.Node, src, dst, name string, from, to t
 		why := "the types of their elements have different representations"
 		if a, b, i, ok := tupleLiteralDifference(f.Tuple(), t.Tuple()); ok {
 			why = fmt.Sprintf("element %d has the type '%s' in one and '%s' in the other, and a tuple seen through the wider type could be given a value that the narrower one leaves out", i, a, b)
+		} else if i, ok := aliasDifference(f.Tuple(), t.Tuple()); ok {
+			why = fmt.Sprintf("element %s holds an array or a function whose type differs in the two, in the elements or in 'readonly', so that one put in the tuple through one type could be one that the other rules out", i)
 		} else if f.Tuple().Recursive() || t.Tuple().Recursive() {
 			why = "a tuple type that refers to itself has a struct of its own"
 		}
@@ -409,7 +411,7 @@ func tupleLiteralDifference(a, b *typemap.Shape) (string, string, int, bool) {
 	}
 	at := -1
 	for i := range fa {
-		if !fa[i].Rep.Equal(fb[i].Rep) {
+		if !fa[i].Rep.Like(fb[i].Rep) {
 			return "", "", 0, false
 		}
 		if at < 0 && (fa[i].Literal != fb[i].Literal || isMixed(fa[i].Rep) && fa[i].Rep.Members() != fb[i].Rep.Members()) {

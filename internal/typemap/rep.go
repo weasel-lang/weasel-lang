@@ -1,7 +1,6 @@
 package typemap
 
 import (
-	"fmt"
 	"go/ast"
 	"strings"
 )
@@ -167,10 +166,15 @@ type Rep struct {
 	// mixed is the set of members of a KindMixed (see MixedOf). It is not
 	// part of the Go type.
 	mixed MixedMembers
-	// literals are the literal types of the key and the value of a KindMap,
-	// or of the value of a KindSet (see MapOf). They are not part of the Go
-	// type.
-	literals [2]string
+	// literal are the members of the type of a primitive or a KindMixed, if
+	// some are literal types (see literalMembers), the errors of a KindError
+	// other than Error itself, and "never" for the KindVoid of a function that
+	// does not return. It is not part of the Go type, nor of a value's
+	// representation, only of what an object holds (see alias.go).
+	literal []string
+	// readonly reports a readonly KindArray (see ReadonlyArrayOf). It is not
+	// part of the Go type.
+	readonly bool
 }
 
 // The representations without components.
@@ -223,40 +227,34 @@ func (s MixedMembers) String() string {
 // MixedOf returns the representation of a mixed union of primitives with
 // the members s: Go any. Every mixed union has the same Go type and the
 // same encoding of each member, so Equal does not compare the members;
-// they are part of a data shape's structure (see shapeKey), so that an
-// object is never seen through a type that leaves out a member it may
-// hold.
+// they are part of what an array or a data shape holds (see alias.go and
+// shapeKey), so that an object is never seen through a type that leaves out
+// a member it may hold.
 func MixedOf(s MixedMembers) Rep { return Rep{kind: KindMixed, mixed: s} }
 
 // Members returns the members of a Mixed representation.
 func (r Rep) Members() MixedMembers { return r.mixed }
 
-// ArrayOf returns *rt.Array[elem].
+// ArrayOf returns *rt.Array[elem], for the array type T[], which can be
+// written to (see ReadonlyArrayOf).
 func ArrayOf(elem Rep) Rep { return Rep{kind: KindArray, elem: &elem} }
 
-// MapOf returns *rt.Map[key, value]. keyLiteral and valueLiteral are the
-// literal types of the key and the value, or "" (see Field.Literal). They
-// are part of the representation, as are the members of a mixed union and
-// the absent values of a reference in the key or the value: a map can be
-// written through each of its types, so a Map<"a" | "b", number> used as a
-// Map<string, number>, which TypeScript allows, could get a key that its
-// other type leaves out. Equal tells such maps apart, and rule 5 of
-// WSL-A-0003 rejects the assignment.
-func MapOf(key, value Rep, keyLiteral, valueLiteral string) Rep {
-	return Rep{kind: KindMap, params: []Rep{key}, elem: &value, literals: [2]string{keyLiteral, valueLiteral}}
+// MapOf returns *rt.Map[key, value]. The literal types and the members of
+// mixed unions in the key or the value are part of the representation, as
+// are the absent values of a reference: a map can be written through each of
+// its types, so a Map<"a" | "b", number> used as a Map<string, number>,
+// which TypeScript allows, could get a key that its other type leaves out.
+// Equal tells such maps apart, and rule 5 of WSL-A-0003 rejects the
+// assignment.
+func MapOf(key, value Rep) Rep {
+	return Rep{kind: KindMap, params: []Rep{key}, elem: &value}
 }
 
-// SetOf returns *rt.Set[value]; literal is the literal type of the value, or
-// "" (see MapOf).
-func SetOf(value Rep, literal string) Rep {
-	return Rep{kind: KindSet, elem: &value, literals: [2]string{literal}}
-}
+// SetOf returns *rt.Set[value] (see MapOf).
+func SetOf(value Rep) Rep { return Rep{kind: KindSet, elem: &value} }
 
-// DictOf returns *rt.Dict[value]; literal is the literal type of the value,
-// or "" (see MapOf).
-func DictOf(value Rep, literal string) Rep {
-	return Rep{kind: KindDict, elem: &value, literals: [2]string{literal}}
-}
+// DictOf returns *rt.Dict[value] (see MapOf).
+func DictOf(value Rep) Rep { return Rep{kind: KindDict, elem: &value} }
 
 // Key returns the key of a Map, or the zero Rep for other kinds.
 func (r Rep) Key() Rep {
@@ -482,49 +480,6 @@ func (r Rep) HasGoType() bool {
 	return r.IsValue() || r.IsReference() || r.kind == KindUnknown || r.kind == KindNever || r.kind == KindMixed
 }
 
-// Equal reports whether r and o are the same representation: the same Go
-// type, for an Opt the same absent value, and for a Func the same rest
-// parameter (func(*rt.Array[float64]) is (xs: number[]) => … or
-// (...xs: number[]) => …, which are called differently). The absent value of a
-// reference is not compared: number[] and number[] | null are the same Go
-// value, and assignable to each other's slots in both directions as far as
-// Go is concerned. For a Map, a Set or a Dict, everything in it is compared, literal
-// types, mixed members and absent values too (see MapOf).
-func (r Rep) Equal(o Rep) bool {
-	if r.kind != o.kind {
-		return false
-	}
-	switch r.kind {
-	case KindOpt:
-		return r.absent == o.absent && r.elem.Equal(*o.elem)
-	case KindArray, KindNullish:
-		return r.elem.Equal(*o.elem)
-	case KindMap, KindSet, KindDict:
-		var a, b strings.Builder
-		r.present().key(&a)
-		o.present().key(&b)
-		return a.String() == b.String()
-	case KindStruct, KindTuple:
-		return r.shape == o.shape
-	case KindClass:
-		return r.class == o.class
-	case KindIface:
-		return r.iface == o.iface
-	case KindUnion:
-		return r.union == o.union
-	case KindFunc:
-		if len(r.params) != len(o.params) || r.rest != o.rest || !r.result.Equal(*o.result) {
-			return false
-		}
-		for i := range r.params {
-			if !r.params[i].Equal(o.params[i]) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // GoType returns a new go/ast expression for r's Go type, with runtime types
 // qualified by RuntimePackage: float64, *rt.Array[string], *rt.Error, rt.Opt[bool],
 // rt.Nullish[float64], func(float64, *rt.Array[string]) bool, any. It returns nil if r has no Go type
@@ -655,7 +610,8 @@ func (r Rep) write(b *strings.Builder) {
 // Describe returns r as String does, followed by the absent value of each
 // Opt and absent-able reference in it in parentheses, such as
 // "rt.Opt[float64](null)" or "*rt.Array[rt.Opt[string](undefined)](null)",
-// with the literal types of a Map, a Set or a Dict after it,
+// with the literal types of a primitive after it,
+// "readonly" before a readonly array whose elements may be narrower,
 // and with "..." before a rest parameter, as in
 // "func(float64, ...*rt.Array[float64])": for tests and internal error
 // messages.
@@ -679,11 +635,16 @@ func (r Rep) describe(b *strings.Builder) {
 		b.WriteString(RuntimePackage + ".Never")
 	case KindError:
 		b.WriteString("*" + RuntimePackage + ".Error")
+		r.describeLiteral(b)
 	case KindUnknown:
 		b.WriteString("any")
 	case KindMixed:
 		b.WriteString("any(" + r.mixed.String() + ")")
+		r.describeLiteral(b)
 	case KindArray:
+		if r.readonly {
+			b.WriteString("readonly ")
+		}
 		b.WriteString("*" + RuntimePackage + ".Array[")
 		r.elem.describe(b)
 		b.WriteString("]")
@@ -693,17 +654,14 @@ func (r Rep) describe(b *strings.Builder) {
 		b.WriteString(", ")
 		r.elem.describe(b)
 		b.WriteString("]")
-		r.describeLiterals(b)
 	case KindSet:
 		b.WriteString("*" + RuntimePackage + ".Set[")
 		r.elem.describe(b)
 		b.WriteString("]")
-		r.describeLiterals(b)
 	case KindDict:
 		b.WriteString("*" + RuntimePackage + ".Dict[")
 		r.elem.describe(b)
 		b.WriteString("]")
-		r.describeLiterals(b)
 	case KindOpt:
 		b.WriteString(RuntimePackage + ".Opt[")
 		r.elem.describe(b)
@@ -730,15 +688,17 @@ func (r Rep) describe(b *strings.Builder) {
 		}
 	default:
 		b.WriteString(r.kind.String())
+		r.describeLiteral(b)
 	}
 	if r.absent != KindInvalid {
 		b.WriteString("(" + r.absent.String() + ")")
 	}
 }
 
-// describeLiterals writes the literal types of a Map or a Set.
-func (r Rep) describeLiterals(b *strings.Builder) {
-	if r.literals != [2]string{} {
-		fmt.Fprintf(b, "(%s)", strings.Trim(strings.Join(r.literals[:], ", "), ", "))
+// describeLiteral writes the literal types of a primitive or a mixed union,
+// or the members of a union of errors.
+func (r Rep) describeLiteral(b *strings.Builder) {
+	if r.literal != nil {
+		b.WriteString("(" + strings.Join(r.literal, "|") + ")")
 	}
 }

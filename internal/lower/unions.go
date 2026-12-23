@@ -666,7 +666,7 @@ func literalDifference(a, b *typemap.Shape) (string, string, string, bool) {
 	name, la, lb := "", "", ""
 	for _, fa := range a.Fields() {
 		fb, ok := b.Field(fa.Name)
-		if !ok || fa.Optional != fb.Optional || !fa.Rep.Equal(fb.Rep) {
+		if !ok || fa.Optional != fb.Optional || !fa.Rep.Like(fb.Rep) {
 			return "", "", "", false
 		}
 		if fa.Literal != fb.Literal && name == "" {

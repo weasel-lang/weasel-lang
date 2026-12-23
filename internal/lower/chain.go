@@ -103,8 +103,9 @@ func (l *lowerer) optionalChain(top *tsast.Node) value {
 		return bad(rep)
 	}
 	defer l.enter()()
-	stmts := l.deliverOptionalChain(top, sink{kind: sinkReturn, rep: rep})
-	return value{x: iife(l.goType(rep, top), stmts...), rep: rep}
+	fresh := maxFresh
+	stmts := l.deliverOptionalChain(top, sink{kind: sinkReturn, rep: rep, fresh: &fresh})
+	return value{x: iife(l.goType(rep, top), stmts...), rep: rep, fresh: fresh}
 }
 
 // deliverOptionalChain lowers the optional chain top into statements that deliver

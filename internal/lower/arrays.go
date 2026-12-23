@@ -37,7 +37,9 @@ import (
 // arguments args: the receiver first, then the arguments left to right (see
 // operands).
 func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.Node) value {
-	var arr, elem typemap.Rep // the receiver's representation, as an array
+	// The receiver's representation, that of a new array of its elements, and
+	// that of the elements.
+	var seen, arr, elem typemap.Rep
 	nodes := append([]*tsast.Node{recv}, args...)
 	spread := make([]bool, len(nodes))
 	result := typemap.Void // the representation of the call's result
@@ -53,6 +55,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 			}
 			elem = v.rep.Elem()
 			arr = typemap.ArrayOf(elem)
+			seen = v.rep
 			return v
 		}
 		j := i - 1 // the argument's index
@@ -67,14 +70,14 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 			}
 			return l.slot(e, elem)
 		case "forEach":
-			return l.callback(e, typemap.FuncOf(l.callbackParams(elem, arr), typemap.Void))
+			return l.callback(e, typemap.FuncOf(l.callbackParams(elem, seen), typemap.Void))
 		case "map":
-			return l.callback(e, typemap.FuncOf(l.callbackParams(elem, arr), result.Elem()))
+			return l.callback(e, typemap.FuncOf(l.callbackParams(elem, seen), result.Elem()))
 		case "filter", "some", "every", "find", "findLast", "findIndex", "findLastIndex":
-			return l.predicate(e, l.callbackParams(elem, arr))
+			return l.predicate(e, l.callbackParams(elem, seen))
 		case "reduce":
 			if j == 0 {
-				params := append([]typemap.Rep{result}, l.callbackParams(elem, arr)...)
+				params := append([]typemap.Rep{result}, l.callbackParams(elem, seen)...)
 				return l.callback(e, typemap.FuncOf(params, result))
 			}
 			return l.slot(e, result)
@@ -106,8 +109,19 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 			}
 			return l.convert(v, typemap.String, e)
 		case "concat":
-			v := l.expr(e)
-			if v.rep.Equal(arr) {
+			if lit := skipParens(e); lit.Kind == tsast.KindArrayLiteralExpression {
+				// The parameter's type does not say that it is a T[].
+				if l.expected == nil {
+					l.expected = map[*tsast.Node]typemap.Rep{}
+				}
+				l.expected[lit] = arr
+				defer delete(l.expected, lit)
+			}
+			v := refit(l.expr(e), arr)
+			if v.rep.Like(arr) {
+				if !v.rep.Elem().Fits(elem) {
+					l.aliasRule5(e, v.rep, arr)
+				}
 				return v
 			}
 			v = l.convert(v, elem, e)
@@ -144,16 +158,16 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 	case "splice":
 		elems, ellipsis := items(2)
 		call := methodCall(xs, "Splice", append([]ast.Expr{opt(0, zero), opt(1, inf)}, elems...)...)
-		return value{x: variadic(call, ellipsis), rep: arr}
+		return value{x: variadic(call, ellipsis), rep: arr, fresh: 1}
 	case "forEach":
 		return value{x: methodCall(xs, "ForEach", x(0)), rep: typemap.Void}
 	case "map":
-		return value{x: rtCall("ArrayMap", xs, x(0)), rep: result}
+		return value{x: rtCall("ArrayMap", xs, x(0)), rep: result, fresh: 1}
 	case "filter":
-		if result.Elem().Equal(elem) {
-			return value{x: methodCall(xs, "Filter", x(0)), rep: result}
+		if elem.Fits(result.Elem()) {
+			return value{x: methodCall(xs, "Filter", x(0)), rep: result, fresh: 1}
 		}
-		return value{x: rtCall("ArrayFilterAs", xs, x(0), l.converter(elem, result.Elem(), n)), rep: result}
+		return value{x: rtCall("ArrayFilterAs", xs, x(0), l.converter(elem, result.Elem(), n)), rep: result, fresh: 1}
 	case "some", "every":
 		return value{x: methodCall(xs, map[string]string{"some": "Some", "every": "Every"}[member], x(0)), rep: typemap.Bool}
 	case "findIndex", "findLastIndex":
@@ -168,7 +182,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 		if len(args) == 1 {
 			// The overload without an initial value: the result is an
 			// element.
-			if !result.Equal(elem) {
+			if !elem.Fits(result) {
 				l.internal(n, "reduce without an initial value to %s on elements of %s", result.Describe(), elem.Describe())
 			}
 			return value{x: methodCall(xs, "Reduce", x(0)), rep: result}
@@ -183,19 +197,19 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 	case "lastIndexOf":
 		return value{x: rtCall("ArrayLastIndexOf", xs, x(0), opt(1, inf)), rep: typemap.Float64}
 	case "slice":
-		return value{x: methodCall(xs, "Slice", opt(0, zero), opt(1, inf)), rep: arr}
+		return value{x: methodCall(xs, "Slice", opt(0, zero), opt(1, inf)), rep: arr, fresh: 1}
 	case "fill":
-		return value{x: methodCall(xs, "Fill", x(0), opt(1, zero), opt(2, inf)), rep: arr}
+		return value{x: methodCall(xs, "Fill", x(0), opt(1, zero), opt(2, inf)), rep: arr, fresh: vals[0].fresh}
 	case "concat":
 		var parts []ast.Expr
 		for j := range args {
 			parts = append(parts, x(j))
 		}
-		return value{x: methodCall(xs, "Concat", parts...), rep: arr}
+		return value{x: methodCall(xs, "Concat", parts...), rep: arr, fresh: 1}
 	case "join":
 		return value{x: methodCall(xs, "Join", opt(0, func() ast.Expr { return strLit(",") })), rep: typemap.String}
 	case "reverse":
-		return value{x: methodCall(xs, "Reverse"), rep: arr}
+		return value{x: methodCall(xs, "Reverse"), rep: arr, fresh: vals[0].fresh}
 	case "sort":
 		name := "Sort"
 		var cmp []ast.Expr
@@ -205,7 +219,7 @@ func (l *lowerer) arrayMethod(n, recv *tsast.Node, member string, args []*tsast.
 		if elem.Absent().Kind() == typemap.KindNull {
 			name += "Nulls"
 		}
-		return value{x: methodCall(xs, name, cmp...), rep: arr}
+		return value{x: methodCall(xs, name, cmp...), rep: arr, fresh: vals[0].fresh}
 	}
 	l.internal(n, "unexpected array method '%s'", member)
 	return bad(result)

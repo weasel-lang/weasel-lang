@@ -358,7 +358,7 @@ func (l *lowerer) destructureArray(p *pattern, src value) []ast.Stmt {
 			} else {
 				x = methodCall(src.x, "Rest", intLit(int64(i)))
 			}
-			rest := value{x: x, rep: typemap.ArrayOf(elem)}
+			rest := value{x: x, rep: typemap.ArrayOf(elem), fresh: 1}
 			out = append(out, l.bind(e, func() value { return rest })...)
 			continue
 		}

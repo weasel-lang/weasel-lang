@@ -2,6 +2,7 @@ package typemap
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/diag"
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
@@ -249,11 +250,11 @@ func (m *Mapper) because(t tsc.Type, inner *Unsupported) result {
 func (m *Mapper) compute(t tsc.Type) result {
 	switch t.Kind() {
 	case tsc.KindNumber, tsc.KindNumberLiteral:
-		return result{rep: Float64}
+		return result{rep: Float64.withLiterals(m.c, []tsc.Type{t})}
 	case tsc.KindBoolean, tsc.KindBooleanLiteral:
-		return result{rep: Bool}
+		return result{rep: Bool.withLiterals(m.c, []tsc.Type{t})}
 	case tsc.KindString, tsc.KindStringLiteral, tsc.KindTemplateLiteral:
-		return result{rep: String}
+		return result{rep: String.withLiterals(m.c, []tsc.Type{t})}
 	case tsc.KindUnion:
 		return m.union(t)
 	case tsc.KindObject:
@@ -302,7 +303,7 @@ func (m *Mapper) union(t tsc.Type) result {
 		// TypeError | RangeError, as the type of c ? new TypeError(…) :
 		// new RangeError(…), or NotFound | TypeError with a subclass of
 		// Error, which flows in as the rt.Error inside it.
-		base = result{rep: Error}
+		base = result{rep: m.errorUnion(rest)}
 	default:
 		if r, ok := m.tupleUnion(rest); ok {
 			base = r
@@ -324,12 +325,12 @@ func (m *Mapper) union(t tsc.Type) result {
 			if hasNull {
 				members |= MixedNull
 			}
-			return result{rep: MixedOf(members)}
+			return result{rep: MixedOf(members).withLiterals(m.c, rest)}
 		}
 		if !ok {
 			return m.unsupported(t, unionReason(m.c, rest))
 		}
-		base = result{rep: prim}
+		base = result{rep: prim.withLiterals(m.c, rest)}
 	}
 	if base.err != nil {
 		return m.because(t, base.err)
@@ -422,7 +423,7 @@ func mixedMembers(ts []tsc.Type) (MixedMembers, bool) {
 // yet.
 func (m *Mapper) object(t tsc.Type) result {
 	if IsErrorType(t) {
-		return result{rep: Error}
+		return result{rep: m.errorUnion([]tsc.Type{t})}
 	}
 	if sym := t.Symbol(); sym.IsClass() && !sym.IsInDeclarationFile() {
 		if len(m.c.ConstructSignatures(t)) > 0 {
@@ -434,6 +435,9 @@ func (m *Mapper) object(t tsc.Type) result {
 		elem := m.of(m.c.ElementTypeOfArrayType(t))
 		if elem.err != nil {
 			return m.because(t, elem.err)
+		}
+		if t.Symbol().Name() == "ReadonlyArray" {
+			return result{rep: ReadonlyArrayOf(elem.rep)}
 		}
 		return result{rep: ArrayOf(elem.rep)}
 	}
@@ -519,6 +523,9 @@ func (m *Mapper) signature(sig tsc.Signature) result {
 	var res result
 	if k := ret.Kind(); k == tsc.KindVoid || k == tsc.KindNever {
 		res = result{rep: Void}
+		if k == tsc.KindNever {
+			res.rep.literal = []string{"never"} // the code after a call never runs
+		}
 	} else {
 		res = m.of(ret)
 	}
@@ -586,4 +593,28 @@ func (m *Mapper) allErrors(ts []tsc.Type) bool {
 		}
 	}
 	return true
+}
+
+// errorUnion returns the representation of a union of the error types ts
+// (see allErrors), with the names of its members unless Error, which every
+// error is, is one of them. A class is named by its id too.
+func (m *Mapper) errorUnion(ts []tsc.Type) Rep {
+	var out []string
+	for _, t := range ts {
+		name := t.Symbol().Name()
+		if IsErrorType(t) {
+			if name == "Error" {
+				return Error
+			}
+		} else {
+			name = fmt.Sprintf("%s#%d", name, m.of(t).rep.class.id)
+		}
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	r := Error
+	r.literal = out
+	return r
 }

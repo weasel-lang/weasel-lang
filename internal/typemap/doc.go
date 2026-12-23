@@ -55,6 +55,12 @@
 // (number[] and number[] | null are assignable to each other in Go).
 // Rep.Describe shows it.
 //
+// A Rep also holds what a narrowing can rely on beside the Go type: literal
+// types, the members of unions, and whether an array is readonly. An array
+// is of one representation with another only if the elements are the same in
+// all of this, and a readonly one takes arrays of narrower elements (alias.go:
+// Rep.Like, Rep.Equal and Rep.Fits; WSL-A-0003 rule 5).
+//
 // A function type must have exactly one call signature and nothing else (no
 // construct signatures, properties or index signatures). Its signature must
 // not be generic and must not have a this parameter. Parameter types are
@@ -169,8 +175,8 @@
 // through every type it is seen through, readonly types included (the
 // object behind them is shared), so a Map<"a", number> seen as a
 // Map<string, number> could be given a key "b" that code using the first
-// type rules out. Arrays inside K or V are compared as arrays are
-// (the hole of WSL-T-0044). Mapper.EntryOf is the tuple of a map's entries,
+// type rules out. The elements of arrays inside K or V are
+// part of it too. Mapper.EntryOf is the tuple of a map's entries,
 // and Rep.NullMask what printing needs to know of the absent values inside
 // any representation.
 //

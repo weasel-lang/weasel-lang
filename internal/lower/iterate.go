@@ -136,7 +136,7 @@ func (l *lowerer) single(it iterable, to typemap.Rep, node *tsast.Node) ast.Expr
 		return rtCall("Joined", it.seq, l.pairFunc(it, []ast.Expr{l.goType(to, node)}, node, func(k, v value) []ast.Expr {
 			return []ast.Expr{l.convert(l.joined(it, k, v, to, node), to, node).x}
 		}))
-	case it.elem.Equal(to):
+	case it.elem.Fits(to):
 		return it.seq
 	}
 	return rtCall("Mapped", it.seq, l.converter(it.elem, to, node))
@@ -166,7 +166,7 @@ func (l *lowerer) paired(it iterable, key, elem typemap.Rep, node *tsast.Node) a
 func (l *lowerer) pairedWith(it iterable, key, elem typemap.Rep, node *tsast.Node, toKey func(value) value) ast.Expr {
 	results := func() []ast.Expr { return []ast.Expr{l.goType(key, node), l.goType(elem, node)} }
 	if it.pairs {
-		if it.key.Equal(key) && it.elem.Equal(elem) {
+		if it.key.Fits(key) && it.elem.Fits(elem) {
 			return it.seq
 		}
 		return rtCall("MappedPairs", it.seq, l.pairFunc(it, results(), node, func(k, v value) []ast.Expr {
@@ -249,7 +249,7 @@ func (l *lowerer) pairPattern(p *pattern, reps [2]typemap.Rep) ([2]string, []ast
 		if e.decl != nil && e.def == nil {
 			// A plain name is the variable itself.
 			sym := l.a.symbolOf(e.decl)
-			if l.declaredRep(sym, e.decl).Equal(reps[i]) && !l.a.ahead[sym] && !l.a.crossClause[sym] {
+			if reps[i].Fits(l.declaredRep(sym, e.decl)) && !l.a.ahead[sym] && !l.a.crossClause[sym] {
 				p.elems[i].hole = true
 				if len(l.a.refs[sym]) == 0 {
 					continue
@@ -343,7 +343,7 @@ func (l *lowerer) arrayFrom(n *tsast.Node, args []*tsast.Node) value {
 		if !ok {
 			return bad(rep)
 		}
-		return value{x: newArray(l.goType(elem, n), []ast.Expr{l.collected(it, elem, args[0]).x}, true), rep: rep}
+		return value{x: newArray(l.goType(elem, n), []ast.Expr{l.collected(it, elem, args[0]).x}, true), rep: rep, fresh: 1}
 	}
 	var it iterable
 	ok, fn := false, "ArrayFrom"
@@ -373,7 +373,7 @@ func (l *lowerer) arrayFrom(n *tsast.Node, args []*tsast.Node) value {
 	if fn == "ArrayFrom" && it.pairs {
 		it.seq = l.single(it, it.entry, args[0])
 	}
-	return value{x: rtCall(fn, it.seq, vals[1].x), rep: rep}
+	return value{x: rtCall(fn, it.seq, vals[1].x), rep: rep, fresh: 1}
 }
 
 // arrayFromRep returns the representation of the array that the call n of
@@ -461,7 +461,7 @@ func (l *lowerer) paramsFit(f *tsast.Node, want typemap.Rep) bool {
 		if d.DotDotDotToken != nil || d.Initializer != nil || d.QuestionToken != nil {
 			return false
 		}
-		if r, err := l.m.ValueOf(l.typeAt(p.Name())); err != nil || !r.Equal(want.Params()[i]) {
+		if r, err := l.m.ValueOf(l.typeAt(p.Name())); err != nil || !want.Params()[i].Fits(r) {
 			return false
 		}
 	}
@@ -543,7 +543,7 @@ func (l *lowerer) arrayFromLength(n, lit *tsast.Node, args []*tsast.Node, rep ty
 		})
 		return value{x: &ast.FuncLit{Type: typ, Body: body}, rep: want}
 	})
-	return value{x: rtCall("ArrayFromLength", vals[0].x, vals[1].x), rep: rep}
+	return value{x: rtCall("ArrayFromLength", vals[0].x, vals[1].x), rep: rep, fresh: 1}
 }
 
 // collected returns the values of it as a new Go slice of the representation

@@ -100,9 +100,13 @@ func (v *validator) arrayCall(n *ast.Node, member string) bool {
 			r, err := v.m.ValueOf(t)
 			switch {
 			case err != nil:
-			case r.Equal(recv) && hasNullish(t):
+			case r.Like(recv) && hasNullish(t):
 				v.report(diag.UnsupportedLibrary, a, "'concat' of a value of type '%s' is not supported yet: it is an array that may be absent, which JavaScript spreads or adds as an element depending on its value. Narrow it first.", v.str(t))
-			case r.Equal(recv):
+			case r.Like(recv):
+				// The lowering checks that the arrays inside it may be
+				// shared (WSL-A-0003 rule 5).
+			case ast.SkipParentheses(a).Kind == ast.KindArrayLiteralExpression && r.Kind() == typemap.KindArray && r.Elem().Kind() == elem.Kind():
+				// The lowering builds it for the receiver's elements.
 			case nested:
 				v.report(diag.UnsupportedLibrary, a, "'concat' of a single element to an array of arrays or tuples is not supported: JavaScript spreads every argument that is an array. Wrap the element in an array, as in 'xss.concat([xs])'.")
 			case v.isTuple(t):

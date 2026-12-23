@@ -34,18 +34,18 @@ func (s *Shape) rep() Rep {
 }
 
 // TupleOf returns the representation of a tuple of elements of the
-// representations elems (whose types are not literal types): the same
-// struct as the tuple type with these elements.
+// representations elems: the same struct as the tuple type with these
+// elements.
 func (m *Mapper) TupleOf(elems ...Rep) Rep {
 	fields := make([]Field, len(elems))
 	for i, e := range elems {
-		fields[i] = tupleField(i, e, "")
+		fields[i] = tupleField(i, e)
 	}
 	return m.tupleShape(fields).rep()
 }
 
-func tupleField(i int, rep Rep, literal string) Field {
-	return Field{Name: strconv.Itoa(i), GoName: TupleFieldPrefix + strconv.Itoa(i), Rep: rep, Index: i, Literal: literal}
+func tupleField(i int, rep Rep) Field {
+	return Field{Name: strconv.Itoa(i), GoName: TupleFieldPrefix + strconv.Itoa(i), Rep: rep, Index: i, Literal: rep.fieldLiteral()}
 }
 
 // tuple maps a tuple type (see above). Optional and rest elements, and the
@@ -74,7 +74,7 @@ func (m *Mapper) tuple(t tsc.Type) result {
 		if r.err != nil {
 			return m.because(t, r.err)
 		}
-		fields[i] = tupleField(i, r.rep, strings.Join(literalValues(m.c, e.Type), " | "))
+		fields[i] = tupleField(i, r.rep)
 	}
 	if building.recursive {
 		building.fields, building.hint = fields, tupleName(fields)

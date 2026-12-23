@@ -187,6 +187,11 @@ type value struct {
 	// that may be absent, whose TypeError names the key: at is the read in
 	// its declared representation (see checkedAt).
 	at *value
+	// fresh is not 0 if x is a new array that nothing else refers to: a
+	// literal, or the result of slice, map and the like. It can then be of
+	// any type that its elements fit (see refit). It counts the arrays that
+	// are new: 2 for [[1]], whose elements are new too.
+	fresh int
 }
 
 // --- Diagnostics ---

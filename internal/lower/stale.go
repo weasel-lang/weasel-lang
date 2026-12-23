@@ -631,7 +631,7 @@ func accepts(to, r typemap.Rep) bool {
 			typemap.KindFloat64: typemap.MixedNumber, typemap.KindString: typemap.MixedString, typemap.KindBool: typemap.MixedBoolean,
 		}[r.Kind()]
 		return want != 0 && (p.Members() == 0 || p.Members()&want != 0)
-	case p.Equal(r):
+	case r.Fits(p):
 		return true
 	case p.Kind() == typemap.KindClass:
 		return r.Kind() == typemap.KindClass && r.Class().Inherits(p.Class())

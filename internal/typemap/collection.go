@@ -40,13 +40,12 @@ func (m *Mapper) collection(t tsc.Type, name string) result {
 		return m.unsupported(t, "") // the generic type itself
 	}
 	reps := make([]Rep, len(args))
-	literals := make([]string, len(args))
 	for i, a := range args {
 		r := m.of(a)
 		if r.err != nil {
 			return m.because(t, r.err)
 		}
-		reps[i], literals[i] = r.rep, strings.Join(literalValues(m.c, a), " | ")
+		reps[i] = r.rep
 	}
 	what := "the keys of a Map"
 	if name == "Set" {
@@ -56,9 +55,9 @@ func (m *Mapper) collection(t tsc.Type, name string) result {
 		return m.unsupported(t, fmt.Sprintf("%s may not be '%s': %s", what, m.c.TypeToString(args[0]), why))
 	}
 	if name == "Set" {
-		return result{rep: SetOf(reps[0], literals[0])}
+		return result{rep: SetOf(reps[0])}
 	}
-	return result{rep: MapOf(reps[0], reps[1], literals[0], literals[1])}
+	return result{rep: MapOf(reps[0], reps[1])}
 }
 
 // keyReason returns why r cannot represent the keys of a map or the values
@@ -78,5 +77,5 @@ func keyReason(r Rep) string {
 // EntryOf returns the representation of an entry [K, V] of a map of
 // representation r: the struct of that tuple type.
 func (m *Mapper) EntryOf(r Rep) Rep {
-	return m.tupleShape([]Field{tupleField(0, r.Key(), r.literals[0]), tupleField(1, r.Elem(), r.literals[1])}).rep()
+	return m.TupleOf(r.Key(), r.Elem())
 }

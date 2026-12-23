@@ -53,7 +53,7 @@ func (l *lowerer) newCollection(n *tsast.Node) value {
 	}
 	if !isCollection(rep) {
 		l.internal(n, "a new Map or Set of representation %s", rep.Describe())
-		return bad(typemap.SetOf(typemap.Float64, ""))
+		return bad(typemap.SetOf(typemap.Float64))
 	}
 	args := n.Arguments()
 	if len(args) == 1 {
@@ -133,7 +133,7 @@ func (l *lowerer) newSet(n *tsast.Node, args []*tsast.Node, rep typemap.Rep) val
 		switch {
 		case !ok:
 			return bad(rep)
-		case it.set != nil && it.elem.Equal(elem):
+		case it.set != nil && it.elem.Fits(elem):
 			return value{x: rtCall("SetCopy", it.set.x), rep: rep}
 		case it.set != nil:
 			return value{x: rtCall("SetCopyFunc", it.set.x, l.converter(it.elem, elem, args[0])), rep: rep}

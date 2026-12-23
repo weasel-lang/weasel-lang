@@ -64,6 +64,9 @@ type sink struct {
 	rep typemap.Rep
 	// name is the Go name of the variable, for sinkStore.
 	name string
+	// fresh, if not nil, becomes the least value.fresh of the values
+	// returned, null and undefined left out: that of the whole expression.
+	fresh *int
 }
 
 // branches reports whether e, in parentheses or not, is an expression that
@@ -112,6 +115,9 @@ func (l *lowerer) deliverValue(v value, s sink, e *tsast.Node) []ast.Stmt {
 	}
 	switch s.kind {
 	case sinkReturn:
+		if s.fresh != nil && !isAbsentRep(v.rep) {
+			*s.fresh = min(*s.fresh, v.fresh)
+		}
 		v = l.convert(v, s.rep, e)
 		return []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{v.x}}, e)}
 	case sinkStore:
@@ -157,8 +163,9 @@ func (l *lowerer) conditional(n *tsast.Node) value {
 	if rep.Kind() == typemap.KindVoid {
 		return value{x: iife(nil, l.deliver(n, sink{kind: sinkDiscard})...), rep: rep}
 	}
-	stmts := l.deliver(n, sink{kind: sinkReturn, rep: rep})
-	return value{x: iife(l.goType(rep, n), stmts...), rep: rep}
+	fresh := maxFresh
+	stmts := l.deliver(n, sink{kind: sinkReturn, rep: rep, fresh: &fresh})
+	return value{x: iife(l.goType(rep, n), stmts...), rep: rep, fresh: fresh}
 }
 
 // slotRep returns the representation in which a conditional or '??' used as
@@ -254,10 +261,10 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 		ok := l.scope.Fresh("ok")
 		get := &ast.AssignStmt{Lhs: []ast.Expr{ident(v), ident(ok)}, Tok: token.DEFINE, Rhs: []ast.Expr{methodCall(left.x, "Get")}}
 		test = &ast.IfStmt{Init: get, Cond: ident(ok)}
-		left = value{x: ident(v), rep: left.rep.Elem(), pure: true}
+		left = value{x: ident(v), rep: left.rep.Elem(), pure: true, fresh: left.fresh}
 	case left.rep.IsReference():
 		test = &ast.IfStmt{Init: assignStmt(ident(v), token.DEFINE, left.x), Cond: binary(ident(v), token.NEQ, ident("nil"))}
-		left = value{x: ident(v), rep: left.rep, pure: true}
+		left = value{x: ident(v), rep: left.rep, pure: true, fresh: left.fresh}
 	case isMixed(left.rep):
 		test = &ast.IfStmt{Init: assignStmt(ident(v), token.DEFINE, left.x), Cond: unary(token.NOT, rtCall("IsNullish", ident(v)))}
 		left = value{x: ident(v), rep: left.rep, pure: true}
@@ -266,10 +273,11 @@ func (l *lowerer) nullishFunc(n *tsast.Node, left value) value {
 		return bad(rep)
 	}
 	left.stale = stale
+	fresh := left.fresh
 	present := l.convert(left, rep, b.Left)
 	test.Body = &ast.BlockStmt{List: []ast.Stmt{at(l, &ast.ReturnStmt{Results: []ast.Expr{present.x}}, b.Left)}}
-	body := append([]ast.Stmt{at(l, test, n)}, l.deliverValue(l.open(b.Right), sink{kind: sinkReturn, rep: rep}, b.Right)...)
-	return value{x: iife(l.goType(rep, n), body...), rep: rep}
+	body := append([]ast.Stmt{at(l, test, n)}, l.deliverValue(l.open(b.Right), sink{kind: sinkReturn, rep: rep, fresh: &fresh}, b.Right)...)
+	return value{x: iife(l.goType(rep, n), body...), rep: rep, fresh: fresh}
 }
 
 // nullishStmts lowers a ?? b used as a statement: if a is null or undefined

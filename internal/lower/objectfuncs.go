@@ -66,7 +66,7 @@ func (l *lowerer) objectCall(n *tsast.Node, name string) value {
 		if !ok {
 			return bad(rep)
 		}
-		return value{x: newArray(l.goType(elem, n), []ast.Expr{l.collected(it, elem, n).x}, true), rep: rep}
+		return value{x: newArray(l.goType(elem, n), []ast.Expr{l.collected(it, elem, n).x}, true), rep: rep, fresh: 1}
 	}
 	arg := n.Arguments()[0]
 	v := l.expr(arg)
@@ -91,10 +91,10 @@ func (l *lowerer) objectCall(n *tsast.Node, name string) value {
 		l.internal(arg, "Object.%s of a value of representation %s", name, v.rep.Describe())
 		return bad(rep)
 	}
-	if !own.Equal(elem) {
+	if !own.Fits(elem) {
 		x = newArray(l.goType(elem, n), []ast.Expr{l.spreadValue(value{x: x, rep: typemap.ArrayOf(own)}, elem, n).x}, true)
 	}
-	return value{x: x, rep: rep}
+	return value{x: x, rep: rep, fresh: 1}
 }
 
 // dictPairs lowers the call n of Object.entries to the pairs that the
@@ -110,7 +110,7 @@ func (l *lowerer) dictPairs(n *tsast.Node) (iterable, bool) {
 		return iterable{}, false
 	}
 	it := iterable{seq: methodCall(d.x, "Pairs"), pairs: true, key: typemap.String, elem: d.rep.Elem(), entry: entry}
-	if f := entry.Tuple().Fields(); !f[1].Rep.Equal(it.elem) {
+	if f := entry.Tuple().Fields(); !it.elem.Fits(f[1].Rep) {
 		it.seq = l.paired(it, f[0].Rep, f[1].Rep, n)
 		it.key, it.elem = f[0].Rep, f[1].Rep
 	}
@@ -124,7 +124,7 @@ func (l *lowerer) fromEntries(n *tsast.Node) value {
 	rep := l.fromEntriesRep(n)
 	if rep.Kind() != typemap.KindDict {
 		l.internal(n, "the result of Object.fromEntries of representation %s", rep.Describe())
-		return bad(typemap.DictOf(typemap.Float64, ""))
+		return bad(typemap.DictOf(typemap.Float64))
 	}
 	arg := n.Arguments()[0]
 	elem := rep.Elem()

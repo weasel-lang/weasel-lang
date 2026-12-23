@@ -81,13 +81,13 @@ func (l *lowerer) parameters(n *tsast.Node, sig typemap.Rep) (*ast.FieldList, []
 				prologue = append(prologue, stmts...)
 			} else {
 				goName = l.declare(p, false)
-				if local := l.declaredRep(l.a.symbolOf(p), p); !local.Equal(rep) {
+				if local := l.declaredRep(l.a.symbolOf(p), p); !fitsParam(sig, i, local) {
 					l.internal(p, "the parameter has the representation %s in the signature and %s in the function", rep.Describe(), local.Describe())
 				}
 			}
 		}
 		// Consecutive parameters of one type share it: func(a, b float64).
-		if i > 0 && rep.Equal(prev) {
+		if i > 0 && rep.Like(prev) {
 			f := fields.List[len(fields.List)-1]
 			f.Names = append(f.Names, ident(goName))
 			continue
@@ -96,6 +96,17 @@ func (l *lowerer) parameters(n *tsast.Node, sig typemap.Rep) (*ast.FieldList, []
 		prev = rep
 	}
 	return fields, prologue
+}
+
+// fitsParam reports whether what a caller passes for the parameter i of a
+// function of representation sig can be used as a local: a rest parameter,
+// which is a new array, if its elements can.
+func fitsParam(sig typemap.Rep, i int, local typemap.Rep) bool {
+	rep := sig.Params()[i]
+	if sig.HasRest() && i == len(sig.Params())-1 && local.Kind() == typemap.KindArray {
+		rep, local = rep.Elem(), local.Elem()
+	}
+	return rep.Fits(local)
 }
 
 // defaultParam declares the parameter p, which has a default value and the
@@ -108,7 +119,7 @@ func (l *lowerer) defaultParam(p *tsast.Node, rep typemap.Rep, ok *string) (stri
 	local := l.declaredRep(sym, p)
 	init := p.Initializer()
 	name := l.declare(p, false)
-	if rep.IsReference() && rep.Equal(local) {
+	if rep.IsReference() && rep.Fits(local) {
 		// The same Go type: complete the parameter in place.
 		body := l.deliver(init, sink{kind: sinkStore, rep: local, name: name})
 		test := binary(ident(name), token.EQL, ident("nil"))
@@ -264,7 +275,8 @@ func (l *lowerer) spreadValue(src value, elem typemap.Rep, e *tsast.Node) value 
 		l.internal(e, "spreading a value of representation %s", src.rep.Describe())
 		return bad(elem)
 	}
-	if src.rep.Elem().Equal(elem) {
+	src = refit(src, typemap.ArrayOf(elem))
+	if src.rep.Elem().Fits(elem) {
 		return value{x: methodCall(src.x, "Spread"), rep: elem}
 	}
 	return value{x: rtCall("SpreadMap", src.x, l.converter(src.rep.Elem(), elem, e)), rep: elem}

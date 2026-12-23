@@ -886,7 +886,7 @@ func (v *validator) samePresent(a, b tsc.Type) bool {
 		// compares the rt.Error inside the object.
 		return pb.Class().IsError()
 	}
-	return pa.Equal(pb)
+	return pa.Like(pb) // the same array may have two types (see typemap's alias.go)
 }
 
 func (v *validator) prefixUnary(n *ast.Node) bool {

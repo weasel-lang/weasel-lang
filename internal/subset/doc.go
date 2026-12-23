@@ -131,6 +131,10 @@
 //     for…of over a tuple and spreading one are WSL2002. Assigning a tuple
 //     to an array type, or to a tuple type of another structure (WSL-A-0003
 //     rule 5), is reported by the lowering (WSL2002);
+//   - an array where one with elements of a wider type is expected
+//     (WSL-T-0044, rule 5), as a ("a" | "b")[] where a string[] is, unless
+//     that is readonly or the array is new, is reported by the lowering
+//     (WSL2002);
 //   - maps and sets (collections.go, WSL-T-0046): Map, Set, ReadonlyMap and
 //     ReadonlySet of the standard library; keys that are functions or may be
 //     undefined or null are WSL2001. new Map and new Set take nothing, null,

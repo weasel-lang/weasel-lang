@@ -184,8 +184,9 @@ func shapeKey(fields []Field) string {
 }
 
 // key writes a key of r that tells every two different representations
-// apart: Describe, with a Struct written by its Shape's id (names may change
-// until the shapes are named).
+// apart, and every two of one Go type that an object may not be seen through
+// both of (see alias.go): Describe, with a Struct written by its Shape's id
+// (names may change until the shapes are named).
 func (r Rep) key(b *strings.Builder) {
 	switch r.kind {
 	case KindStruct, KindTuple:
@@ -197,6 +198,9 @@ func (r Rep) key(b *strings.Builder) {
 	case KindUnion:
 		fmt.Fprintf(b, "union#%d", r.union.id)
 	case KindArray, KindOpt, KindNullish:
+		if r.readonly {
+			b.WriteString("readonly ")
+		}
 		fmt.Fprintf(b, "%s[", r.kind)
 		r.elem.key(b)
 		b.WriteString("]")
@@ -208,9 +212,10 @@ func (r Rep) key(b *strings.Builder) {
 			}
 			e.key(b)
 		}
-		fmt.Fprintf(b, "]=%q", r.literals)
+		b.WriteString("]")
 	case KindMixed:
 		b.WriteString("mixed(" + r.mixed.String() + ")")
+		r.literalKey(b)
 	case KindFunc:
 		b.WriteString("func(")
 		for i, p := range r.params {
@@ -226,9 +231,16 @@ func (r Rep) key(b *strings.Builder) {
 		r.result.key(b)
 	default:
 		b.WriteString(r.kind.String())
+		r.literalKey(b)
 	}
 	if r.absent != KindInvalid {
 		b.WriteString("(" + r.absent.String() + ")")
+	}
+}
+
+func (r Rep) literalKey(b *strings.Builder) {
+	if r.literal != nil {
+		fmt.Fprintf(b, "=%q", r.literal)
 	}
 }
 
@@ -302,7 +314,7 @@ func (m *Mapper) shape(t tsc.Type) result {
 			rep = rep.WithUndefined()
 		}
 		fields = append(fields, Field{Name: name, GoName: scope.Declare(name, false), Rep: rep, Optional: optional, Index: len(fields),
-			Literal: strings.Join(literalValues(m.c, pt), " | ")})
+			Literal: rep.fieldLiteral()})
 	}
 	if building.recursive {
 		building.fields, building.hint = fields, synthesizedName(fields)

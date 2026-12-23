@@ -476,7 +476,7 @@ func (l *lowerer) satisfaction(cls *typemap.Class, i *typemap.Iface) string {
 			if mem.GoName != im.GoName {
 				return collision
 			}
-			if !mem.Rep.Equal(im.Rep) {
+			if !mem.Rep.Fits(im.Rep) {
 				return fmt.Sprintf("its method '%s' has another signature in Go (%s) than the interface's (%s): give it the same parameters and result type as the interface's method, as weasel-ts does not adapt one to the other yet.", im.Name, mem.Rep.Describe(), im.Rep.Describe())
 			}
 		case im.Method:
@@ -498,7 +498,7 @@ func (l *lowerer) satisfaction(cls *typemap.Class, i *typemap.Iface) string {
 				return fmt.Sprintf("its accessor '%s' has a setter but no getter, so reading the property through the interface would give undefined.", im.Name)
 			case mem.GoName != im.GoName:
 				return collision
-			case !mem.Rep.Equal(im.Rep):
+			case !mem.Rep.Fits(im.Rep) || im.SetGoName != "" && !mem.Rep.Equal(im.Rep):
 				return fmt.Sprintf("its accessor '%s' has another type in Go (%s) than the interface's property (%s): give them the same type.", im.Name, mem.Rep.Describe(), im.Rep.Describe())
 			case im.SetGoName != "" && !mem.HasSet:
 				return fmt.Sprintf("its accessor '%s' has a getter but no setter, where the interface lets the property be assigned (JavaScript would throw a TypeError). Declare the property readonly in the interface, or give the accessor a setter.", im.Name)
@@ -521,21 +521,21 @@ func (l *lowerer) fieldAccessor(mem typemap.Member, goName string, rep typemap.R
 	if owner == nil {
 		return fmt.Sprintf("the class of its field '%s' is not known.", mem.Name)
 	}
-	for _, s := range owner.synth {
-		if s.goName != goName {
-			continue
-		}
-		if s.field.Name == mem.Name && s.rep.Equal(rep) && s.setter == setter {
-			return ""
-		}
-		return fmt.Sprintf("two interfaces reach its field '%s' with different types (in Go), or another field with the same Go name ('%s'), which weasel-ts does not support yet: give the interfaces' properties the same type.", mem.Name, goName)
-	}
 	from, to := mem.Rep, rep
 	if setter {
 		from, to = rep, mem.Rep
 	}
 	if _, ok := typemap.Convert(from, to); !ok {
 		return fmt.Sprintf("its field '%s' has another type in Go (%s) than the interface's property (%s), which weasel-ts does not convert: give them the same type.", mem.Name, mem.Rep.Describe(), rep.Describe())
+	}
+	for _, s := range owner.synth {
+		if s.goName != goName {
+			continue
+		}
+		if s.field.Name == mem.Name && s.rep.Like(rep) && s.setter == setter {
+			return ""
+		}
+		return fmt.Sprintf("two interfaces reach its field '%s' with different types (in Go), or another field with the same Go name ('%s'), which weasel-ts does not support yet: give the interfaces' properties the same type.", mem.Name, goName)
 	}
 	taken := owner.cls.NameTaken(goName)
 	for _, d := range owner.below() {
@@ -573,7 +573,7 @@ func (l *lowerer) absentMember(cls *typemap.Class, im typemap.IfaceMember) strin
 	add := func(goName string, setter bool) string {
 		for _, s := range info.synth {
 			if s.goName == goName {
-				if s.absent && s.rep.Equal(im.Rep) && s.setter == setter {
+				if s.absent && s.rep.Like(im.Rep) && s.setter == setter {
 					return ""
 				}
 				return fmt.Sprintf("two interfaces reach its missing property '%s' with different types (in Go), which weasel-ts does not support yet.", im.Name)

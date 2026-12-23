@@ -310,6 +310,16 @@
 // non-object into a shape, has no conversion: convert reports it (rule5,
 // WSL2002) with a suggestion to build the object explicitly.
 //
+// # Arrays seen through a wider type
+//
+// A ("a" | "b")[] and a string[] are one Go type, but an element pushed
+// through the second would break what the first promises, so convert rejects
+// the one where the other is expected (alias.go, WSL2002, WSL-A-0003 rule 5)
+// and suggests a readonly type or a copy. A new array (value.fresh: a
+// literal, or the result of slice, map, filter, concat and the like, also
+// through ?:, ?? and ?.) takes the type expected instead, as nothing else
+// refers to it.
+//
 // # Printing objects and property order
 //
 // console.log prints an object's properties in the order JavaScript gives

@@ -419,7 +419,7 @@ func (l *lowerer) forOfStmt(n *tsast.Node) ast.Stmt {
 	}
 	name := l.declare(d, false)
 	sym := l.a.symbolOf(d)
-	if rep := l.declaredRep(sym, d); !rep.Equal(elem) {
+	if rep := l.declaredRep(sym, d); !elem.Fits(rep) {
 		l.internal(d, "the loop variable is %s, the elements %s", rep, elem)
 	}
 	if len(l.a.refs[sym]) > 0 {

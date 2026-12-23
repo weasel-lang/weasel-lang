@@ -137,12 +137,14 @@ func (i *Iface) Member(name string) (IfaceMember, bool) {
 // Implements reports whether the Go method set of i includes that of j,
 // so that a value of i is one of j in Go as it is (an implicit conversion):
 // every member of j is a member of i of the same kind, with the same Go
-// names and representation, and with a setter where j's has one.
+// names and type, and with a setter where j's has one. What i's member gives
+// must fit j's (Rep.Fits), and for a property that can be assigned be the
+// same.
 func (i *Iface) Implements(j *Iface) bool {
 	for _, jm := range j.members {
 		im, ok := i.Member(jm.Name)
-		if !ok || im.Method != jm.Method || im.GoName != jm.GoName || !im.Rep.Equal(jm.Rep) ||
-			jm.SetGoName != "" && im.SetGoName != jm.SetGoName {
+		if !ok || im.Method != jm.Method || im.GoName != jm.GoName || !im.Rep.Fits(jm.Rep) ||
+			jm.SetGoName != "" && (im.SetGoName != jm.SetGoName || !im.Rep.Equal(jm.Rep)) {
 			return false
 		}
 	}

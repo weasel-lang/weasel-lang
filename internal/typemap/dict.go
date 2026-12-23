@@ -3,7 +3,6 @@ package typemap
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/weasel/internal/tsc"
 )
@@ -62,5 +61,5 @@ func (m *Mapper) dict(t tsc.Type) result {
 	if r.err != nil {
 		return m.because(t, r.err)
 	}
-	return result{rep: DictOf(r.rep, strings.Join(literalValues(m.c, v), " | "))}
+	return result{rep: DictOf(r.rep)}
 }

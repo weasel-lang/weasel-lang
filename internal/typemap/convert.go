@@ -221,7 +221,9 @@ func (c Conversion) String() string {
 // For Rule 0, from is the declared representation (Mapper.Of of the declared
 // type) and to the narrowed one (Mapper.ValueOf of the type at the
 // reference). For a value flowing into a slot, from is the value's
-// representation and to the slot's.
+// representation and to the slot's. Where the two have one Go type, there is a
+// conversion (None) only if from Fits to: an array does not convert to one
+// whose elements have a wider type, unless that is readonly (see alias.go).
 //
 // A to of Undefined, Null or NullOrUndefined (a reference narrowed to an
 // absent value) keeps the value as it is (None): an empty rt.Opt, a nil
@@ -236,7 +238,7 @@ func Convert(from, to Rep) (Conversion, bool) {
 	switch {
 	case from.IsZero() || to.IsZero() || from.Kind() == KindVoid || to.Kind() == KindVoid:
 		return 0, false
-	case from.Equal(to):
+	case from.Fits(to):
 		return None, true
 	case to.Kind() == KindUndefined || to.Kind() == KindNull || to.Kind() == KindNullOrUndefined:
 		if from.Kind() == KindOpt || from.Kind() == KindNullish || from.IsReference() || from.Kind() == KindMixed {
@@ -343,30 +345,30 @@ func Convert(from, to Rep) (Conversion, bool) {
 				return UnboxNullish, true
 			}
 		}
-	case from.Kind() == KindOpt && from.Elem().Equal(to):
+	case from.Kind() == KindOpt && from.Elem().Fits(to):
 		return UnwrapOpt, true
-	case to.Kind() == KindOpt && to.Elem().Equal(from):
+	case to.Kind() == KindOpt && from.Fits(to.Elem()):
 		return WrapSome, true
 	case to.Kind() == KindNullish:
 		switch {
-		case from.Kind() == KindOpt && from.Elem().Equal(to.Elem()) && from.absent == KindNull:
+		case from.Kind() == KindOpt && from.Elem().Fits(to.Elem()) && from.absent == KindNull:
 			return OptOrNull, true
-		case from.Kind() == KindOpt && from.Elem().Equal(to.Elem()):
+		case from.Kind() == KindOpt && from.Elem().Fits(to.Elem()):
 			return OptOrUndefined, true
-		case from.IsReference() && from.Equal(to.Elem()) && from.absent == KindNull:
+		case from.IsReference() && from.Fits(to.Elem()) && from.absent == KindNull:
 			return RefOrNull, true
-		case from.IsReference() && from.Equal(to.Elem()) && from.absent == KindUndefined:
+		case from.IsReference() && from.Fits(to.Elem()) && from.absent == KindUndefined:
 			return RefOrUndefined, true
-		case from.Equal(to.Elem()):
+		case from.Fits(to.Elem()):
 			return WrapNullish, true
 		}
 	case from.Kind() == KindNullish:
 		switch {
-		case to.IsReference() && from.Elem().Equal(to) && to.absent != KindInvalid:
+		case to.IsReference() && from.Elem().Fits(to) && to.absent != KindInvalid:
 			return NullishRef, true
-		case from.Elem().Equal(to):
+		case from.Elem().Fits(to):
 			return UnwrapOpt, true
-		case to.Kind() == KindOpt && from.Elem().Equal(to.Elem()):
+		case to.Kind() == KindOpt && from.Elem().Fits(to.Elem()):
 			return NullishOpt, true
 		}
 	}
